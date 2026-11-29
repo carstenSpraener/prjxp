@@ -306,6 +306,58 @@ class JavaCodeGraphBuilderTest {
     }
 
     @Test
+    void build_resolvesUncoveredReceiverBranches() throws Exception {
+        // demo.sub.Sub is known to the mapper but deliberately NOT imported into demo, so
+        // the receiver type stays the simple name "Sub" and lookup must fall back to the
+        // simpleNameToFqn map. NoExt has no superclass, so its super-call resolves to null.
+        Files.createDirectories(root.resolve("demo/sub"));
+        Files.writeString(root.resolve("demo/sub/Sub.java"), """
+                package demo.sub;
+                public class Sub {
+                    public String value() { return ""; }
+                }
+                """);
+        Files.writeString(root.resolve("demo/NoExt.java"), """
+                package demo;
+                public class NoExt {
+                    public void s() { super.toString(); }
+                    public void chain() { super.toString().length(); }
+                }
+                """);
+        Files.writeString(root.resolve("demo/Tricky.java"), """
+                package demo;
+                public class Tricky {
+                    private Helper helper;
+                    public String selfCall() { return this.toString(); }
+                    public void brokenChain() { nonexistent().value(); }
+                    public void arrayCall() { Helper[] arr = { helper }; arr[0].value(); }
+                    public void mystery() { Helper temp = helper; ghost.value(); }
+                    public String subCall(Sub s) { return s.value(); }
+                }
+                """);
+        // Re-fill the mapper: setUp filled it before Sub/Tricky/NoExt existed.
+        mapper.fillFQNamesMap(new SpringPreWalkEvent<>(new PrjXPConfig(), pd));
+
+        builder.beginRun();
+        builder.process(root.resolve("demo/Base.java").toFile());
+        builder.process(root.resolve("demo/Helper.java").toFile());
+        builder.process(root.resolve("demo/Service.java").toFile());
+        builder.process(root.resolve("demo/Tricky.java").toFile());
+        builder.process(root.resolve("demo/NoExt.java").toFile());
+        builder.process(root.resolve("demo/sub/Sub.java").toFile());
+        CodeGraph graph = builder.build();
+
+        // The simple-name receiver resolves through simpleNameToFqn to the FQN index.
+        assertThat(hasEdge(graph, "demo.Tricky#subCall(Sub)", "demo.sub.Sub#value()", EdgeType.CALL)).isTrue();
+        // this-receiver, super-without-extends, unresolved chains, array scope and unknown
+        // variables must all resolve to "no edge" instead of throwing or guessing.
+        assertThat(graph.edges()).noneMatch(e -> e.type() == EdgeType.CALL
+                && (e.source().contains("selfCall") || e.source().contains("brokenChain")
+                    || e.source().contains("arrayCall") || e.source().contains("mystery")
+                    || e.source().startsWith("demo.NoExt#")));
+    }
+
+    @Test
     void build_withoutRootDir_usesAbsoluteFilePaths() {
         JavaCodeGraphBuilder noRoot = new JavaCodeGraphBuilder(mapper, new LeidenWeighter(), vetoRegistry, new JavaParserFactory());
         // no setRootDir call

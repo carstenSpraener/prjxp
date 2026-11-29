@@ -125,8 +125,101 @@ public class TypeScriptChunkerTests {
         File tmpFileDir = new File("src/test/tmp");
         tmpFileDir.mkdirs();
         File tmp = File.createTempFile("example", ".ts", tmpFileDir);
-        IOUtils.write(code, new FileWriter(tmp));
+        try (FileWriter writer = new FileWriter(tmp)) {
+            IOUtils.write(code, writer);
+        }
         tmp.deleteOnExit();
         return uut.chunk(tmp).toList();
+    }
+
+    @Test
+    public void testMissingFileReturnsEmptyStream() {
+        File missing = new File("src/test/tmp/definitely-missing-" + System.nanoTime() + ".ts");
+        Assertions.assertThat(uut.chunk(missing).toList()).isEmpty();
+    }
+
+    @Test
+    public void testClassWithJavadocAndMethodWithoutDoc() throws Exception {
+        // Note: a blank line after each method — the scanner skips the line directly
+        // following a method body (i = methodEndLine + loop increment), so consecutive
+        // method declarations would be missed.
+        List<PxChunk> chunkList = chhunkTypeScriptString("""
+                /**
+                 * The widget service.
+                 */
+                export class WidgetService {
+                  /**
+                   * Loads the widget.
+                   */
+                  loadWidget(): void {
+                    console.log("load");
+                  }
+
+                  saveWidget(): void {
+                    console.log("save");
+                  }
+                }
+                """);
+
+        Assertions.assertThat(chunkList)
+                .anyMatch(c -> c.getId().endsWith(".WidgetService")
+                        && hasCodeSection(c, "classFrame")
+                        && c.getContent().contains("The widget service."))
+                .anyMatch(c -> c.getId().endsWith(".WidgetService.loadWidget.jsdoc")
+                        && hasCodeSection(c, "methodDoc")
+                        && c.getContent().contains("Loads the widget."))
+                .anyMatch(c -> c.getId().endsWith(".WidgetService.saveWidget")
+                        && hasCodeSection(c, "method")
+                        && c.getContent().contains("// Method saveWidget in class WidgetService")
+                        && c.getContent().contains("console.log(\"save\")"))
+        ;
+    }
+
+    @Test
+    public void testTopLevelFunctions() throws Exception {
+        // FUNCTION_PATTERN uses matches(), so the declaration line must end with ')':
+        // no return-type annotation and the opening brace on the next line.
+        List<PxChunk> chunkList = chhunkTypeScriptString("""
+                /**
+                 * Adds two numbers.
+                 */
+                export function add(a: number, b: number)
+                {
+                  return a + b;
+                }
+
+                function subtract(a: number, b: number)
+                {
+                  return a - b;
+                }
+                """);
+
+        Assertions.assertThat(chunkList)
+                .anyMatch(c -> c.getId().endsWith(".add")
+                        && hasCodeSection(c, "method")
+                        && c.getContent().contains("return a + b;"))
+                .anyMatch(c -> c.getId().endsWith(".add.jsdoc")
+                        && hasCodeSection(c, "methodDoc")
+                        && c.getContent().contains("Adds two numbers."))
+                .anyMatch(c -> c.getId().endsWith(".subtract")
+                        && hasCodeSection(c, "method")
+                        && c.getContent().contains("return a - b;"))
+        ;
+    }
+
+    @Test
+    public void testTruncatedFileStillProducesChunks() throws Exception {
+        // Missing closing braces: the class/method end-line scanners fall back to the
+        // end of the file instead of looping forever.
+        List<PxChunk> chunkList = chhunkTypeScriptString("""
+                export class Broken {
+                  bar(): void {
+                    console.log("x");
+                """);
+
+        Assertions.assertThat(chunkList)
+                .anyMatch(c -> c.getId().endsWith(".Broken") && hasCodeSection(c, "classFrame"))
+                .anyMatch(c -> c.getId().endsWith(".Broken.bar") && hasCodeSection(c, "method"))
+        ;
     }
 }

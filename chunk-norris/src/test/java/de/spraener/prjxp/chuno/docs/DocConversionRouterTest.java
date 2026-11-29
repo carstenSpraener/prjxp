@@ -12,12 +12,20 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -138,5 +146,113 @@ public class DocConversionRouterTest {
 
         Assertions.assertThat(md)
                 .contains("Some markdown content");
+    }
+
+    @Test
+    public void predefinedRouteShortCircuitsTheGraphSearch() {
+        agents.add(agentPDF2HTML);
+        agents.add(agentHTML2MD);
+        when(conversionRoutesConfig.findPredefinedRouteAgents(DocArtifaktType.PDF, DocArtifaktType.MARK_DOWN))
+                .thenReturn(List.of(agentPDF2HTML));
+
+        File fMock = mock(File.class);
+        when(fMock.getAbsolutePath()).thenReturn("mockedFilePath/test.pdf");
+        when(fMock.getName()).thenReturn("test.pdf");
+
+        List<DocConversionAgent<?, ?>> path = uut.findBestPath(fMock, DocArtifaktType.PDF, DocArtifaktType.MARK_DOWN, ConversionAccuracy.ANALYTIC);
+
+        assertThat(path).containsExactly(agentPDF2HTML);
+        // the graph-based agent must never even be costed
+        verify(agentHTML2MD, never()).estimateCosts(any());
+    }
+
+    @Test
+    public void inaccurateAgentGetsTheSurchargeAndLosesTheRouting() {
+        // direct PDF->MD with full accuracy vs. a lossy PDF->HTML step: the surcharge must
+        // make the lossy route unattractive
+        DocConversionAgent lossyPdf2Html = mockAgent(DocArtifaktType.PDF, DocArtifaktType.HTML, 1.0, 1);
+        when(lossyPdf2Html.accuracy()).thenReturn(ConversionAccuracy.INFORMATION_LOST);
+        DocConversionAgent directPdf2Md = mockAgent(DocArtifaktType.PDF, DocArtifaktType.MARK_DOWN, 1.0, 1);
+        agents.add(lossyPdf2Html);
+        agents.add(agentHTML2MD);
+        agents.add(directPdf2Md);
+        ReflectionTestUtils.setField(uut, "inaccurateSurcharge", 5000.0);
+
+        File fMock = mock(File.class);
+        when(fMock.getAbsolutePath()).thenReturn("mockedFilePath/test.pdf");
+        when(fMock.getName()).thenReturn("test.pdf");
+
+        List<DocConversionAgent<?, ?>> path = uut.findBestPath(fMock, DocArtifaktType.PDF, DocArtifaktType.MARK_DOWN, ConversionAccuracy.ANALYTIC);
+
+        assertThat(path).containsExactly(directPdf2Md);
+    }
+
+    @Test
+    public void agentPathIsLoggedAtFineLevel() throws Exception {
+        agents.add(agentPDF2HTML);
+        agents.add(agentHTML2MD);
+        when(beanNameFinder.findBeanName(agentPDF2HTML)).thenReturn("beanX");
+        when(beanNameFinder.findBeanName(agentHTML2MD)).thenReturn(null);   // fallback to the class name
+
+        Logger logger = (Logger) ReflectionTestUtils.getField(uut, "log");
+        List<String> fineMessages = new ArrayList<>();
+        Handler capture = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel() == Level.FINE) {
+                    fineMessages.add(record.getMessage());
+                }
+            }
+            @Override
+            public void close() {
+            }
+            @Override
+            public void flush() {
+            }
+        };
+        Level originalLevel = logger.getLevel();
+        logger.setLevel(Level.FINE);
+        logger.addHandler(capture);
+        try {
+            File fMock = mock(File.class);
+            when(fMock.getAbsolutePath()).thenReturn("mockedFilePath/test.pdf");
+            when(fMock.getName()).thenReturn("test.pdf");
+
+            uut.doConversion(fMock, DocArtifaktType.PDF, DocArtifaktType.MARK_DOWN, ConversionAccuracy.ANALYTIC);
+        } finally {
+            logger.removeHandler(capture);
+            logger.setLevel(originalLevel);
+        }
+
+        assertThat(fineMessages)
+                .anyMatch(m -> m.contains("Selected conversion path is:")
+                        && m.contains("beanX[PDF>>HTML]")
+                        && m.contains("-> "));
+    }
+
+    @Test
+    public void doConversionWithCollectorCollectsTheConvertedArtifakts() {
+        agents.add(agentPDF2HTML);
+
+        File fMock = mock(File.class);
+        when(fMock.getAbsolutePath()).thenReturn("mockedFilePath/test.pdf");
+        when(fMock.getName()).thenReturn("test.pdf");
+
+        List<DocArtifakt> collected = new ArrayList<>();
+        uut.doConversion(fMock, DocArtifaktType.PDF, DocArtifaktType.HTML, ConversionAccuracy.ANALYTIC, collected::add);
+
+        assertThat(collected).hasSize(1);
+        assertThat(collected.get(0).getFormat()).isEqualTo(DocArtifaktType.HTML);
+    }
+
+    @Test
+    public void unreadableTextSourceThrowsUncheckedIOException() {
+        // a TEXT->MD agent so the routing graph contains the source vertex; the conversion
+        // itself must fail in loadTextContent because the file does not exist
+        agents.add(mockAgent(DocArtifaktType.TEXT, DocArtifaktType.MARK_DOWN, 1.0, 1));
+        File missing = new File("/does/not/exist-12345.txt");
+
+        assertThatThrownBy(() -> uut.doConversion(missing, DocArtifaktType.TEXT, DocArtifaktType.MARK_DOWN, ConversionAccuracy.ANALYTIC))
+                .isInstanceOf(UncheckedIOException.class);
     }
 }

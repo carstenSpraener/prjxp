@@ -3,7 +3,9 @@ package de.spraener.prjxp.chuno.veto;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -128,5 +130,35 @@ class StandardVetosTest {
         vetos = new StandardVetos(mock(PrjXPConfig.class), ctx);
 
         assertThat(vetos.notListedInWhiteList(Path.of("src/Main.vb"))).isFalse();
+    }
+
+    // ------------------------------------------------------------------ fileIsToLarge
+
+    @Test
+    void fileLargerThanMaxSizeIsVetoed() throws Exception {
+        ReflectionTestUtils.setField(vetos, "maxSize", 10L);
+        Path big = Files.createTempFile("veto", ".txt").toAbsolutePath();
+        Files.writeString(big, "x".repeat(11));
+
+        assertThat(vetos.fileIsToLarge(big)).isTrue();
+    }
+
+    @Test
+    void fileWithinMaxSizeIsNotVetoed() throws Exception {
+        ReflectionTestUtils.setField(vetos, "maxSize", 100L);
+        Path small = Files.createTempFile("veto", ".txt").toAbsolutePath();
+        Files.writeString(small, "tiny");
+
+        assertThat(vetos.fileIsToLarge(small)).isFalse();
+    }
+
+    // ------------------------------------------------------------------ isImage
+
+    @Test
+    void imageExtensionsAreVetoed() {
+        assertThat(vetos.isImage(Path.of("img.png"))).isTrue();
+        assertThat(vetos.isImage(Path.of("img.jpg"))).isTrue();
+        assertThat(vetos.isImage(Path.of("img.jpeg"))).isTrue();
+        assertThat(vetos.isImage(Path.of("img.txt"))).isFalse();
     }
 }

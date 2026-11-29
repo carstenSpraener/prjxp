@@ -106,4 +106,14 @@ class ChunkerFactoryTest {
 
         assertThat(stream).anyMatch(c -> c instanceof JavaDependenciesChunker);
     }
+
+    @Test
+    void serviceLoaderBrokersArePickedUpByTheFactory() throws Exception {
+        // SpiTestChunkerBroker is registered via META-INF/services on the test classpath —
+        // the ServiceLoader loop in initBrokerList must contribute its marker chunker.
+        List<PxChunker> chunkers = createChunkers(".spi-test");
+
+        assertThat(chunkers).anyMatch(c -> c instanceof SpiTestChunkerBroker.SpiMarkerChunker);
+        assertThat(chunkers).anyMatch(c -> c instanceof FullTextChunker);
+    }
 }

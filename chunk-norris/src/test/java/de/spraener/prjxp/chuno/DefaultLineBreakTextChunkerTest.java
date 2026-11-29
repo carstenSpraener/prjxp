@@ -128,4 +128,12 @@ class DefaultLineBreakTextChunkerTest {
 
         assertThat(uut.chunk(dir.toFile())).isEmpty();
     }
+
+    @Test
+    void matchesIsAlwaysTrueAsCatchAllFallback() throws Exception {
+        File f = tempDir.resolve("anything.xyz").toFile();
+        Files.writeString(f.toPath(), "irrelevant");
+
+        assertThat(uut.matches(f)).isTrue();
+    }
 }

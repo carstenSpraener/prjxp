@@ -8,6 +8,7 @@ import de.spraener.prjxp.common.errorlog.PxLogService;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.util.BeanNameFinder;
 import de.spraener.prjxp.common.util.ContentSplitter;
+import de.spraener.prjxp.common.util.LineScanner;
 import de.spraener.prjxp.common.util.SpringContextSupplier;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,14 +16,17 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationContext;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -293,6 +297,130 @@ class MarkdownChunkerTest {
             assertEquals(expectedHierarchy, c.getMetadata().get("hierarchy"),
                     "Content '" + contentMarker + "' must have hierarchy '" + expectedHierarchy + "'");
         }
+    }
+
+    @Test
+    void unknownFileExtensionYieldsNoChunks() throws Exception {
+        this.mdContent = "irrelevant";
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, mock(MetaInfReader.class));
+
+        assertThat(chunker.processFile(new File("dummy.xyz"))).isEmpty();
+    }
+
+    @Test
+    void blankConversionResultYieldsNoChunks() throws Exception {
+        this.mdContent = "   ";
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, mock(MetaInfReader.class));
+
+        assertThat(chunker.processFile(new File("dummy.md"))).isEmpty();
+    }
+
+    @Test
+    void nullConversionResultYieldsNoChunks() throws Exception {
+        this.mdContent = null;
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, mock(MetaInfReader.class));
+
+        assertThat(chunker.processFile(new File("dummy.md"))).isEmpty();
+    }
+
+    @Test
+    void conversionExceptionIsLoggedAndSwallowed() throws Exception {
+        Mockito.when(emptyConverter.doConversion(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new RuntimeException("conversion boom"));
+        PxLogService logService = mock(PxLogService.class);
+        MarkdownChunker chunker = new MarkdownChunker(logService, emptyConverter, mock(MetaInfReader.class));
+
+        assertThat(chunker.processFile(new File("dummy.md"))).isEmpty();
+        Mockito.verify(logService, Mockito.atLeastOnce()).error(Mockito.any(Throwable.class), Mockito.anyString(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void metaInfExceptionIsLoggedAndSwallowed() throws Exception {
+        this.mdContent = "Some markdown content that is long enough to be chunked by the markdown chunker.";
+        MetaInfReader metaInfReader = mock(MetaInfReader.class);
+        Mockito.when(metaInfReader.readMetaInf(Mockito.any())).thenThrow(new RuntimeException("meta boom"));
+        PxLogService logService = mock(PxLogService.class);
+        MarkdownChunker chunker = new MarkdownChunker(logService, emptyConverter, metaInfReader);
+
+        assertThat(chunker.processFile(new File("dummy.md"))).isEmpty();
+        Mockito.verify(logService, Mockito.atLeastOnce()).error(Mockito.any(Throwable.class), Mockito.anyString(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void headerAtEndOfDocumentSkipsToEof() throws Exception {
+        // The '#'-header is the last line: skipToNextNonEmptyLine must hit the EOF branch.
+        this.mdContent = String.join("\n",
+                "Intro text that is long enough to be included in a chunk, definitely more than forty characters.",
+                "# Last");
+        MetaInfReader metaInfReader = mock(MetaInfReader.class);
+        when(metaInfReader.readMetaInf(any())).thenReturn(Map.of());
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, metaInfReader);
+
+        List<PxChunk> chunks = chunker.processFile(new File("dummy.md")).toList();
+
+        assertThat(chunks).anyMatch(c -> "SECTION".equals(c.getMetadata().get("pxchunk_type"))
+                && "Last".equals(c.getContent()));
+    }
+
+    @Test
+    void tableSeparatorAfterBlankLineGetsASyntheticHeaderRow() throws Exception {
+        // blank line before the separator -> isTabelStart; the next line has no '**'
+        // -> a synthetic header row is prepended via createTableHeader.
+        this.mdContent = String.join("\n",
+                "| Name | Value |",
+                "",
+                "|------|-------|",
+                "| a    | 1     |");
+        MetaInfReader metaInfReader = mock(MetaInfReader.class);
+        when(metaInfReader.readMetaInf(any())).thenReturn(Map.of());
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, metaInfReader);
+
+        List<PxChunk> chunks = chunker.processFile(new File("dummy.md")).toList();
+
+        assertThat(chunks).anyMatch(c -> c.getContent() != null && c.getContent().contains("|   |   |"));
+    }
+
+    @Test
+    void tableSeparatorFollowedByBoldLineGetsSwapped() throws Exception {
+        // blank line before the separator -> isTabelStart; the next line contains '**'
+        // -> the two lines are swapped instead of synthesizing a header.
+        this.mdContent = String.join("\n",
+                "| Name | Value |",
+                "",
+                "|------|-------|",
+                "**bold** | 1");
+        MetaInfReader metaInfReader = mock(MetaInfReader.class);
+        when(metaInfReader.readMetaInf(any())).thenReturn(Map.of());
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, metaInfReader);
+
+        List<PxChunk> chunks = chunker.processFile(new File("dummy.md")).toList();
+
+        // Observable effect of the swap: the separator line is emitted twice (once as the
+        // preprocessed line, once when the scanner advances onto the swapped-down copy),
+        // while the bold line itself is skipped.
+        assertThat(chunks).anyMatch(c -> c.getContent() != null
+                && c.getContent().contains("|------|-------|\n|------|-------|"));
+    }
+
+    @Test
+    void isTableOfContentsDetectsHeaderNextToEntries() throws Exception {
+        LineScanner scanner = new LineScanner(
+                new ByteArrayInputStream("1 Introduction\n\n2 Examples\n".getBytes(StandardCharsets.UTF_8)),
+                new File("dummy.md"), 4);
+        scanner.nextLine();   // now on the blank line between the two numbered headers
+
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, mock(MetaInfReader.class));
+        assertThat(chunker.isTableOfContents(scanner)).isTrue();
+    }
+
+    @Test
+    void isTableOfContentsIsFalseForPlainText() throws Exception {
+        LineScanner scanner = new LineScanner(
+                new ByteArrayInputStream("plain text line\nanother plain line\n".getBytes(StandardCharsets.UTF_8)),
+                new File("dummy.md"), 4);
+
+        MarkdownChunker chunker = new MarkdownChunker(mock(PxLogService.class), emptyConverter, mock(MetaInfReader.class));
+        assertThat(chunker.isTableOfContents(scanner)).isFalse();
     }
 
     /**

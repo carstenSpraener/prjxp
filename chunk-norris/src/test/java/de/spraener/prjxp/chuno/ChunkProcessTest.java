@@ -1,5 +1,7 @@
 package de.spraener.prjxp.chuno;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
@@ -25,6 +27,7 @@ import org.mockito.Mockito;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.AbstractEnvironment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -41,6 +44,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ChunkProcessTest {
     @TempDir
@@ -466,6 +470,107 @@ class ChunkProcessTest {
 
         String content = Files.readString(tempDir.resolve("out.jsonl"));
         assertThat(content).contains("\"id\":\"com.example.Foo\"");
+    }
+
+    // ------------------------------------------------------------------ error paths
+
+    @Test
+    void execute_withoutActiveProject_throwsIllegalStateException() {
+        PrjXPConfig cfg = new PrjXPConfig();
+        ProjectDefinition pd = new ProjectDefinition();
+        pd.setName("cwd");
+        cfg.getProjects().add(pd);
+        cfg.setActiveProject("missing");
+        cfg.getTransfer().setPasswordEnv("PRJXP_TEST_NO_PASSWORD_XYZ");
+
+        assertThatThrownBy(() -> uut(cfg, null).execute())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing");
+    }
+
+    @Test
+    void execute_withJsonlTargetBeingADirectory_fallsBackToStdout() throws Exception {
+        // FileOutputStream on a directory throws FileNotFoundException -> stdout fallback
+        Path dir = tempDir.resolve("outdir");
+        Files.createDirectories(dir);
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ", dir.toString());
+
+        uut(cfg, null).execute();
+
+        assertThat(capturedOut.toString()).contains("\"content\":\"hello world content\"");
+    }
+
+    @Test
+    void execute_withChunkWithoutFile_keepsNullFileAndSkipsRebase() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        ChunkerFactory factory = Mockito.mock(ChunkerFactory.class);
+        Mockito.when(factory.createChunker(Mockito.any(File.class))).thenAnswer(inv -> Stream.of(new PxChunker() {
+            @Override
+            public Stream<PxChunk> chunk(File f) {
+                return Stream.of(PxChunk.create(c -> {
+                    c.setId("README.md:1");   // basename-based id
+                    c.setMimeType("text/plain");
+                    // deliberately no file -> null
+                    c.setContent("content without file");
+                }));
+            }
+
+            @Override
+            public boolean matches(File f) {
+                return true;
+            }
+        }));
+        Mockito.when(factory.listPostWalkChunker()).thenReturn(Stream.empty());
+
+        uut(cfg, null, factory).execute();
+
+        String content = Files.readString(tempDir.resolve("out.jsonl"));
+        assertThat(content).contains("\"content\":\"content without file\"");
+        // null file -> null relPath -> the id must NOT have been rebased
+        assertThat(content).contains("\"id\":\"README.md:1\"");
+    }
+
+    @Test
+    void execute_withUnwritableGraphTarget_swallowsTheArtifactError() throws Exception {
+        Path blocker = tempDir.resolve("blocker");
+        Files.writeString(blocker, "i am a file, not a directory");
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        cfg.getActiveProject().orElseThrow().setGraphFile(blocker.resolve("out.graph.json").toString());
+
+        uut(cfg, null, stubFactory(), registryWith(sampleGraph())).execute();
+
+        // the run must complete despite the artifact failure
+        assertThat(Files.readString(tempDir.resolve("out.jsonl"))).contains("\"content\":\"hello world content\"");
+    }
+
+    @Test
+    void checkVetosSingleArgDelegatesToTheVetoRegistry() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        Path vetoed = tempDir.resolve("vetoed.txt");
+        VetoRegistry vetos = Mockito.mock(VetoRegistry.class);
+        Mockito.when(vetos.shouldVeto(Mockito.any(Path.class))).thenReturn(false);
+        Mockito.when(vetos.shouldVeto(vetoed)).thenReturn(true);   // more specific, declared last -> wins
+
+        ChunkProcess p = new ChunkProcess(
+                Mockito.mock(PxLogService.class), stubFactory(),
+                Mockito.mock(ApplicationEventPublisher.class), vetos,
+                cfg, resolverWith("PRJXP_TEST_NO_PASSWORD_XYZ", null), emptyRegistry());
+
+        assertThat(p.checkVetos(vetoed)).isFalse();
+        assertThat(p.checkVetos(tempDir.resolve("other.txt"))).isTrue();
+    }
+
+    @Test
+    void toJSONL_withFailingMapper_returnsEmptyString() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        ChunkProcess p = uut(cfg, null);
+        JsonMapper badMapper = Mockito.mock(JsonMapper.class);
+        Mockito.when(badMapper.writeValueAsString(Mockito.any())).thenThrow(new JsonProcessingException(new RuntimeException("boom")) {
+        });
+        ReflectionTestUtils.setField(p, "jsonMapper", badMapper);
+
+        PxChunk chunk = PxChunk.create(c -> c.setId("x"));
+        assertThat(p.toJSONL(chunk)).isEmpty();
     }
 
     private VetoRegistry noVeto() {
