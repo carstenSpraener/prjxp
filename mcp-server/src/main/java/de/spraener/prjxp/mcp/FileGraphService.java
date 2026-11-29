@@ -177,7 +177,9 @@ public class FileGraphService {
             id = symbol;
         } else {
             List<String> matches = byId.keySet().stream()
-                    .filter(nid -> nid.endsWith(symbol) || nid.endsWith("." + symbol) || nid.endsWith("#" + symbol))
+                    .filter(nid -> nid.endsWith(symbol) || nid.endsWith("." + symbol)
+                            || nid.endsWith("#" + symbol)
+                            || isBareMethodMatch(nid, symbol))
                     .sorted()
                     .toList();
             if (matches.isEmpty()) {
@@ -436,6 +438,19 @@ public class FileGraphService {
         String base = paren >= 0 ? id.substring(0, paren) : id;
         int dot = base.lastIndexOf('.');
         return dot > 0 ? base.substring(0, dot) : base;
+    }
+
+    /**
+     * Matches a bare method name against a method id: the id's part before {@code (} ends
+     * with {@code .name} (C#) or {@code #name} (Java). Exact ids win before this is used,
+     * so an overload set still yields the candidate list.
+     */
+    private static boolean isBareMethodMatch(String nodeId, String symbol) {
+        if (symbol.indexOf('(') >= 0 || nodeId.indexOf('(') < 0) {
+            return false;
+        }
+        String head = nodeId.substring(0, nodeId.indexOf('('));
+        return head.endsWith("." + symbol) || head.endsWith("#" + symbol);
     }
 
     private int cap(Integer maxEdges) {
