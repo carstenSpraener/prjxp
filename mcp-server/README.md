@@ -192,8 +192,9 @@ The server exposes **14 tools** via the MCP protocol (`POST /mcp`) and as native
 
 | Tool | Description |
 |------|-------------|
-| `graphFile` | Typed code-graph neighbours of a file (imports, inheritance, calls). |
-| `graphNode` | Typed neighbours of a class or method node. |
+| `graphFile` | Typed code-graph neighbours of a file (imports, inheritance, calls). Available for languages with a graph builder (Java, C#). |
+| `graphNode` | Typed neighbours of a class or method node; bare method names resolve (`CloneState`, `A#foo()`). |
+| `graphSearch` | Bounded subgraph around keyword-matched seeds (`mode=bfs|dfs`, `depth` 1–6, optional `contextFilter` on edge types). |
 | `graphCluster` | Important members of a Leiden cluster, ranked by degree. |
 | `graphClusterOverview` | Largest typed-code clusters with sizes and top members. Architecture exploration without a starting class. |
 

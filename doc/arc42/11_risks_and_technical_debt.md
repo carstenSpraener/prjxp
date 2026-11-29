@@ -25,6 +25,10 @@
 | TD-8 | **`PxChunk.fromContentAndMap` NPE risk** on missing `pxchunk_id` (unconditional `.toString()`). | `PxChunk.java:92` | Low (guard like the other fields). |
 | TD-9 | **`getModelName` in `PxChunkDaoProvider` returns the project name** (copy-paste smell; method name lies). | `PxChunkDaoProvider.java:47` | Low (rename/fix or delete if unused). |
 | TD-10 | **`createMetaChunk` in `JavaCodeChunker` returns an empty list** — dead code path left from earlier design. | `JavaCodeChunker.java:237` | Low (remove or implement). |
+| TD-11 | **Search capabilities exist only for Java.** `SearchCapabilitiesRegistry` collects host Spring beans; `ChunkerSearchCapabilitiesProvider` has a single implementation (`JavaSearchCapabilitiesProvider`), because language section enums like `CSharpCodeSection` live in the plugin and cannot be referenced from the host. Consequence: `byIndex` filters (`symbolType`, `methodName`, `containerFqn`) are Java-only. | `mcp-server/.../SearchCapabilitiesRegistry.java:20`, `JavaSearchCapabilitiesProvider.java`; `lp-csharp/.../CSharpCodeSection.java` | Medium — either move the section enums to `prjxp-common` and add host providers, or make the capability SPI plugin-loadable. |
+| TD-12 | **Graph helpers still assume Java-shaped ids in places.** `FileGraphService.graphFile` picks the type id as "first id without `#`" (for C# no id contains `#`, so it relies on the chunker emitting the type frame first); `PointerRenderer.fqnOf` cuts at `#` only, so pointer hints for C# methods point at the method instead of the declaring type. | `FileGraphService.java` (type-id selection), `PointerRenderer.java:174` | Low–Medium (prefer `GraphNode.isMethod()==false`, strip `(…)` for dot ids). |
+| TD-13 | **C# graph quality depends on parse recovery.** Unsupported syntax (`out` arguments, nested generics `>>`, nullable generic arguments, discards, target-typed `new()`) makes the ANTLR parser recover mid-class; the remaining members are then attached to the namespace instead of the class (≈1.5 % of members, dangling `CONTAINS` sources). | `CSharpCodeGraphBuilder` (namespace-level containers), reproduced on a real corpus | Medium |
+| TD-14 | **Chunks whose unit has no graph node** (C# fields, properties, events, indexers) still carry `graph_node`, i.e. an id the graph does not know. Consumers that resolve `graph_node` unconditionally get nothing; Leiden enrichment skips them. | `CSharpCodeChunker` (member stamping) vs. builder node set | Low (either drop the stamp or create member nodes). |
 
 ## 11.3 Watch List (not debt, but to monitor)
 
@@ -35,3 +39,8 @@
   wide `@ComponentScan("de.spraener.prjxp")` — keep an eye on startup logs for overrides.
 - **JSONL contract evolution:** adding/renaming `PxChunk` fields affects old index data
   and transfer files; keep backward-compatible defaults.
+- **Graph cluster quality:** the Leiden weighting is dominated by high-cardinality
+  `PARAM` edges, so a large share of nodes end up as singleton clusters (observed: ~77 %
+  singletons, max cluster size 49 on a 3 300-node C# corpus). Clusters are therefore not
+  an architecture map yet — use them as a local neighbourhood hint. Re-validate if the
+  weighting or edge mix changes.

@@ -98,6 +98,31 @@ graph. Cluster ids of multi-language projects are prefixed with the language
 (`java:c0`, `csharp:c1`). If your language cannot build a graph, omit the override
 (the default returns `Optional.empty()`).
 
+### Code graph contract
+
+The graph only becomes useful if the host can tie nodes to chunks:
+
+1. **Graph node ids must be byte-identical to your chunk ids.** The host stamps
+   `graph_node` from the graph onto matching chunks and derives `leiden_cluster_id` /
+   `leiden_weight` from it. If the two id schemes drift, chunks are enriched with ids
+   that do not exist in the graph.
+2. **Stamp `graph_node` in your chunker** (`GraphMetadata.GRAPH_NODE`) for type frames
+   and members. Only type-level chunks are ranked (`ChunkProcess.enrichWithLeiden`
+   skips method nodes by design), so a type frame per type is mandatory.
+3. **Build the raw graph, not a rated one.** Weighting, per-language normalization,
+   multi-language merging and clustering happen in the host
+   (`CodeGraphCoordinator`). Do not pre-sort or pre-filter nodes.
+4. **Precision first.** An unresolved or ambiguous name must produce *no* edge. The
+   host cannot tell a wrong edge from a right one, so a missing edge is cheaper than
+   a fabricated one.
+5. **Edges are language-neutral** (`CONTAINS`, `EXTENDS`, `IMPLEMENTS`, `FIELD`,
+   `PARAM`, `RETURN`, `GENERIC_ARG`, `ANNOTATION`, `CALL`, `IMPORT`). Classify
+   inheritance by the *resolved target* (interface → `IMPLEMENTS`, class → `EXTENDS`),
+   not by position in the base list.
+6. **Search capabilities are host-side.** `ChunkerSearchCapabilitiesProvider`
+   implementations are Spring beans in the host, not plugin contributions — a plugin
+   cannot extend `byIndex` filters today (see arc42 TD-11).
+
 ## Delegation rule
 
 Each plugin JAR gets its own isolating class loader with this delegation:

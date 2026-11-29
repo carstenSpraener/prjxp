@@ -103,7 +103,9 @@ flowchart LR
 - **Code languages:** Java (full: methods, javadoc, class frames, symbol metadata),
   TypeScript, Visual Basic (code sections + file views; no `symbol_*` metadata yet),
   C# (via the external `lp-csharp` plugin pack: type frames, methods, XML docs,
-  symbol metadata — loaded from a plugin JAR, not compiled into the host).
+  symbol metadata **and a code graph** — loaded from a plugin JAR, not compiled into the
+  host), GDScript (separate plugin pack: header/fields/func sections; no symbol metadata,
+  no code graph).
 - **Document formats:** Markdown, plain text, PDF (chapter chunking + Tika conversion),
   DOCX/DOC, HTML, RTF — via the doc-conversion router (agents per format).
 - **Interfaces:** MCP streamable HTTP, REST API, CLI (`chunk`/`embed` modes), hub web UI.

@@ -4,6 +4,41 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
+## [Unreleased]
+
+### Added
+
+- **C# code graph (language pack capability):** the external `lp-csharp` plugin now
+  implements `LanguagePack#codeGraph()`. Graph node ids are identical to the chunk ids
+  (`Namespace.Type`, `Namespace.Type.Method(int a, int b)`), so the host stamps
+  `graph_node` and the Leiden rating directly onto C# chunks. Edges: `CONTAINS`,
+  `EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`, `GENERIC_ARG`, `ANNOTATION` and
+  precision-first `CALL` (this/base/new/static/typed locals, fields and parameters;
+  `var`, call chains, extension methods and LINQ are skipped by design). Usings and
+  aliases only aid resolution and emit no `IMPORT` edge.
+- **`CSharpMemberIds`** as the single source of truth for parameter-list text, keeping
+  chunk ids and graph node ids byte-identical.
+
+### Fixed
+
+- **Base-list edges are classified by the resolved target:** a class whose only base is
+  an interface now emits `IMPLEMENTS` instead of `EXTENDS` (on a real corpus: `EXTENDS`
+  244 → 206, `IMPLEMENTS` 28 → 66), while interface-to-interface inheritance still stays
+  `EXTENDS`.
+- **`graphNode` resolves bare method names** (`CloneState`, `foo`) instead of returning
+  "node not found", for both Java (`FQN#name(`) and C# (`Type.Name(`) id shapes; overload
+  sets still return the candidate list.
+
+### Documentation
+
+- arc42: new cross-cutting section **8.9 Code Graph**, runtime scenario **6.7 Code Graph
+  Build during Chunking**, design decision **D16**, a level-2 whitebox for `lp-csharp`,
+  plus glossary entries and technical debt TD-11…TD-14 (search capabilities are
+  Java-only, id-shape assumptions in graph helpers, C# parse-recovery artifacts, chunks
+  without a graph node).
+- `doc/LanguagePack_Plugin_Guide.md`: added the **code graph contract** (node id = chunk
+  id, `graph_node` stamping, raw graph, precision-first, host-side capabilities).
+
 ## [0.9.1] — 2026-11-26
 
 First release that ships prebuilt container images. The setup wizard now

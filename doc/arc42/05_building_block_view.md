@@ -53,12 +53,12 @@ loaded at runtime into an isolating class loader (see [09](09_design_decisions.m
 
 | Black box | Purpose / Responsibility | Interface(s) | Quality characteristics |
 |---|---|---|---|
-| **prjxp-common** (`de.spraener.prjxp.common`) | Shared kernel: `PxChunk` model + metadata keys, config binding (`PrjXPConfig`, `ProjectDefinition`, store/chat/MCP references), chat abstraction (`KIChat`, `KIChatProvider` + per-server suppliers: Ollama, OpenAI-compatible, Gemini, LM Studio, Azure), **MCP client infrastructure** (`McpClientManager` with stdio + **Streamable HTTP transport**, `McPEnablingKIChatDecorator` for tool-enabled LLMs with system prompts), store abstractions (`PxChunkDao`, `PxChunkDaoProvider`), **language pack infrastructure** (`LanguagePack`, `LanguagePackProvider`, `LanguagePackRegistry`, `LanguagePackPluginLoader` + `ApplicationContextInitializer` bootstrap, isolating `PluginClassLoader`), transfer crypto (AES-256-GCM/PBKDF2), annotations (`@Chunker`, `@ChunkVeto`, `@Retriever`, `@PreWalk`, `@PostWalkChunker`, `@ChunkNorrisComponent`), capability registry types, reader SPI (`FileViewProvider`), error log service. | Java API (no own process) | Dependency of all modules; keeps the `PxChunk` contract in exactly one place. LangChain4j MCP **1.21.0-beta31** for `StreamableHttpMcpTransport`. |
-| **chunk-norris** (`de.spraener.prjxp.chuno`) | CLI chunking framework: walks a project tree, applies vetoes, selects & runs chunkers per file (SPI + `LanguagePackBroker` for built-in/plugin packs), writes JSONL (optionally encrypted). | `ChunkNorris` main; `ChunkerBroker` SPI (`META-INF/services/de.spraener.chuno.ChunkerBroker`); `PxChunker`; `@Chunker`/`@PostWalkChunker` discovery; `VetoRegistry`; `LanguagePackBroker`. | Parallel file processing; per-file fault isolation (parse errors → empty stream, run continues). |
+| **prjxp-common** (`de.spraener.prjxp.common`) | Shared kernel: `PxChunk` model + metadata keys, config binding (`PrjXPConfig`, `ProjectDefinition`, store/chat/MCP references), chat abstraction (`KIChat`, `KIChatProvider` + per-server suppliers: Ollama, OpenAI-compatible, Gemini, LM Studio, Azure), **MCP client infrastructure** (`McpClientManager` with stdio + **Streamable HTTP transport**, `McPEnablingKIChatDecorator` for tool-enabled LLMs with system prompts), store abstractions (`PxChunkDao`, `PxChunkDaoProvider`), **language pack infrastructure** (`LanguagePack`, `LanguagePackProvider`, `LanguagePackRegistry`, `LanguagePackPluginLoader` + `ApplicationContextInitializer` bootstrap, isolating `PluginClassLoader`), **code-graph contract** (`CodeGraphBuilder`, `CodeGraph`, `GraphNode`/`GraphEdge`/`EdgeType`, `GraphMetadata`), transfer crypto (AES-256-GCM/PBKDF2), annotations (`@Chunker`, `@ChunkVeto`, `@Retriever`, `@PreWalk`, `@PostWalkChunker`, `@ChunkNorrisComponent`), capability registry types, reader SPI (`FileViewProvider`), error log service. | Java API (no own process) | Dependency of all modules; keeps the `PxChunk` contract in exactly one place. LangChain4j MCP **1.21.0-beta31** for `StreamableHttpMcpTransport`. |
+| **chunk-norris** (`de.spraener.prjxp.chuno`) | CLI chunking framework: walks a project tree, applies vetoes, selects & runs chunkers per file (SPI + `LanguagePackBroker` for built-in/plugin packs), writes JSONL (optionally encrypted). Builds the per-run **code graph** from all pack builders (`CodeGraphCoordinator`: per-language weighting, multi-language merge), writes `*.graph.json` + `*.ast-neighbours.json`, and enriches chunks with `graph_node`/`leiden_cluster_id`/`leiden_weight`. | `ChunkNorris` main; `ChunkerBroker` SPI (`META-INF/services/de.spraener.chuno.ChunkerBroker`); `PxChunker`; `@Chunker`/`@PostWalkChunker` discovery; `VetoRegistry`; `LanguagePackBroker`; `CodeGraphCoordinator`. | Parallel file processing; per-file fault isolation (parse errors → empty stream, run continues); graph build never aborts a run. |
 | **lucene-store** (`de.spraener.prjxp.lucene`) | File-based vector + full-text index: `LuceneEmbeddingStore` (LangChain4j `EmbeddingStore`, KNN search, filter-based delete), `LucenePxChunkDao` (project-scoped DAO: vector/full-text/index search, find-by-id/metadata), Spring auto-configuration. | `EmbeddingStore<TextSegment>`, `PxChunkDao`; `LuceneStoreAutoConfiguration`. | Single-writer index; stale-lock recovery; read/write locking. |
 | **tibed** (`de.spraener.prjxp.tibed`) | Batch embedding engine: reads JSONL in batches, embeds via LangChain4j `EmbeddingModel`, writes to the store. Modes: **STORE** (default), **EXPORT** (chunks → `embedding.jsonl` with vectors, encrypted transfer), **IMPORT** (`embedding.jsonl` → store). | `TiBedCliApp` main; `EmbeddingService.executeForProject()` (in-process use by hub). | Incremental embed (`StoreIdChecker` skips existing ids); project-scoped reset; batch size per project. |
 | **golden-retriever** (`de.spraener.prjxp.gldrtrvr`) | RAG engine: `RetrieverRegistry` (merged view over pack-provided + plain `GoldenRetriever` beans), per-language retriever packs (Java, TypeScript, Visual Basic) + Markdown retriever, chunk ranking services/rankers, prompt sessions with **Forest of Trees** reconstruction, `GRPromptEnrichment` (search + fallback iteration + budgets), per-language `FileViewProvider`s, Javadoc enricher. | `RetrieverRegistry.all()`, `GoldenRetriever` (buildPromptForFindings / retrieveSearchHits), `GRPromptEnrichment.enrich(...)`, `FileViewProvider` beans. | Deterministic context construction; global content budget across retrievers. |
-| **mcp-server** (`de.spraener.prjxp.mcp`) | Runtime: Spring AI MCP server (streamable) with tools `vectorSearch`, `grep`, `readFile`, `readBySignature`, `listProjects`; REST API + OpenAPI; project registry (`HubProjectRegistry`); search capability registry; reader services (language-agnostic `SymbolReaderService`); `LanguagePackRegistry` (plugin packs visible to grep language filter + retrieval); **hub package** (import poller, tar extractor with security limits, pipeline orchestrator, lifecycle service, projects REST + web UI). | `McpServer` main; MCP endpoint `/mcp`; REST `/prjxp/*`; web UI `/`. | Strictest coverage ratchet (0.80); compatibility filter for legacy MCP protocol versions. |
+| **mcp-server** (`de.spraener.prjxp.mcp`) | Runtime: Spring AI MCP server (streamable) with tools `vectorSearch`, `grep`, `readFile`, `readBySignature`, `listProjects` and the **typed-graph tools** `graphFile`, `graphNode`, `graphCluster`, `graphClusterOverview`, `graphSearch`; REST API + OpenAPI; project registry (`HubProjectRegistry`); search capability registry; reader services (language-agnostic `SymbolReaderService`); `LanguagePackRegistry` (plugin packs visible to grep language filter + retrieval); `ProjectGraphStore` + `FileGraphService` (lazy, mtime-invalidated per-project graph, `FULL` and `AGGREGATED` content levels); **hub package** (import poller, tar extractor with security limits, pipeline orchestrator, lifecycle service, projects REST + web UI). | `McpServer` main; MCP endpoint `/mcp`; REST `/prjxp/*`; web UI `/`. | Strictest coverage ratchet (0.80); compatibility filter for legacy MCP protocol versions. |
 | **docpipe** (`de.spraener.prjxp.docpipe`) | Documentation pipeline: reads jobs from `.dp/documents.json`, resolves Handlebars prompt templates via pluggable resolvers (`gr` → golden-retriever enrichment, `source-dump`, `source-skeleton`, `groovy` scripts, `url`, `current-file`, **`mcp-project`** → project context for MCP tool usage), calls LLMs by stereotype, writes output files. The LLM can use **MCP tools over HTTP** (via `McPEnablingKIChatDecorator`) to query the prjxp MCP server (`vectorSearch`, `grep`, `readFile`, `readBySignature`) for embedded project information during content generation. | `DocPipeCliApp` main; `.dp/` job configuration directory. | Parallel task execution (fixed pool, `prjxp.docpipe.maxthreads`); misconfigured jobs degrade to empty job instead of aborting; MCP tool loop runs transparently inside `String chat(String)`. |
 | **oragel** (`de.spraener.prjxp.oragel`, *incubator*) | Experimental interactive CLI: prompt sources + enrichment events, console log listener. Scans `gldrtrvr` beans. | `OragelCliApp` main. | **Not included** in the default `settings.gradle`; experimental, no stability promise. |
 
@@ -173,6 +173,13 @@ flowchart LR
 - **Document pipeline:** `DocConversionRouter` + `ConversionRoutesConfig` route formats to
   conversion agents (accuracy/cost-estimated routes); results feed the Markdown/Text/PDF
   chunkers. `MetaInfReader` handles META-INF resources.
+- **Code graph:** `ChunkProcess` lets the `CodeGraphCoordinator` drive every
+  `pack.codeGraph()` builder with one walk (`beginRun` → `process(file)` → `build()`),
+  weights each language's raw graph, merges them (node ids are the chunk ids; only
+  cluster ids get a `language:` prefix in multi-language projects), writes
+  `*.graph.json` + `*.ast-neighbours.json` next to the JSONL, and stamps
+  `graph_node`/`leiden_*` onto the chunks during post-walk enrichment. Graph building is
+  best-effort: a failing builder never aborts the chunking run.
 
 ### 5.2.3 lucene-store
 
@@ -339,6 +346,28 @@ flowchart LR
     RUN --> cfg & content
     CCS --> prompt & LLM & io
 ```
+
+### 5.2.8 lp-csharp — the external C# language pack
+
+`lp-csharp` is the reference for a **plugin** pack: a standalone Gradle build against
+`prjxp-common` (published to Maven local, `compileOnly`) that ships one fat JAR
+(`lp-csharp-plugin.jar`) into `./language-packs`. The pack is loaded into an isolating
+class loader and provides everything the host contract allows:
+
+| Part | Class | Responsibility |
+|---|---|---|
+| Pack | `CSharpLanguagePack` | `language()="csharp"`, `mimeType()="text/x-csharp-code"`, chunker, retriever (+`bind()`), file-view provider, `codeGraph()` |
+| Chunker | `CSharpCodeChunker` | ANTLR walk over the Roslyn-derived `CSharp.g4`; section metadata `csharp_code_section` (`usings`, `typeFrame`, `method`, `constructor`, `field`, `property`, `event`, `indexer`, `enumConstants`, `typeDoc`, `methodDoc`, `rawFile`); stamps `graph_node` on type and member chunks |
+| Id helper | `CSharpMemberIds` | single source of truth for the parameter-list text, so **chunk id and graph node id stay byte-identical** (`Namespace.Type.Method(int a, int b)`) |
+| Graph builder | `CSharpCodeGraphBuilder` | type and method/ctor nodes, `CONTAINS` plus resolved structural edges and precision-first `CALL`; project-wide index (`simpleName → FQNs`, method index, field/property types, first base type, interface set) |
+| Retriever / reader | `CSharpRetriever`, `CSharpFileViewProvider` | C#-specific parent enrichment and file rendering |
+
+**Deliberate v1 limits:** fields, properties, events and indexers are edge *sources* but
+get no node of their own (their chunks still carry `graph_node`, which then points to a
+non-existent node); `var`, call chains, extension methods and LINQ produce no `CALL`
+edge; delegates are modelled as types; parser recovery on unsupported syntax (`out`
+arguments, nested generics `>>`, nullable generic arguments, discards) can attach the
+remaining members of a file to the namespace instead of their class.
 
 ## 5.3 Level 3 — Selected Deep Dives
 
