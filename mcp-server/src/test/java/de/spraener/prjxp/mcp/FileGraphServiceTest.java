@@ -483,6 +483,36 @@ class FileGraphServiceTest {
     }
 
     @Test
+    void graphNodeAggregatedCollapsesDotMethodIds() {
+        // C#-style ids: methods are `Namespace.Type.Method(params)` (no '#'), types stay as-is.
+        CodeGraph csharp = new CodeGraph(
+                List.of(
+                        new GraphNode("Acme.Services.Service", "Acme/Services/Service.cs", "csharp", false, "c0", 0.9),
+                        new GraphNode("Acme.Model.User", "Acme/Model/User.cs", "csharp", false, "c1", 0.5),
+                        new GraphNode("Acme.Model.User.Load(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.4),
+                        new GraphNode("Acme.Model.User.Save(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.3),
+                        new GraphNode("Acme.Model.Role", "Acme/Model/Role.cs", "csharp", false, "c1", 0.2)),
+                List.of(
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.User.Load(int id)", EdgeType.CALL, false),
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.User.Save(int id)", EdgeType.CALL, false),
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.Role", EdgeType.FIELD, false)));
+        when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(csharp));
+
+        GraphView view = service.graphNode("Acme.Services.Service", "demo", null, false, null, ContentLevel.AGGREGATED);
+
+        assertThat(view.error()).isNull();
+        GraphAggregate group = view.outgoingByModule().get(0);
+        assertThat(group.topClasses())
+                .extracting(GraphAggregate.ClassCount::className, GraphAggregate.ClassCount::count)
+                .containsExactly(
+                        tuple("Acme.Model.User", 2),
+                        tuple("Acme.Model.Role", 1));   // type id stays unchanged, not cut at the dot
+        assertThat(group.topClasses())
+                .extracting(GraphAggregate.ClassCount::className)
+                .doesNotContain("Acme.Model", "Acme.Model.User.Load(int id)", "Acme.Model.User.Save(int id)");
+    }
+
+    @Test
     void graphFileAggregatedGroupsByModule() {
         when(projectRegistry.resolve("demo")).thenReturn("demo");
         when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(multiModuleGraph()));

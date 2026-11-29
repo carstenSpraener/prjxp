@@ -1,5 +1,6 @@
 package de.spraener.prjxp.lpcsharp;
 
+import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
@@ -29,6 +30,8 @@ public class CSharpLanguagePack implements LanguagePack {
     private volatile CSharpRetriever retriever = new CSharpRetriever();
     /** Reader side: splices member bodies into the type frames for lossless {@code readFile}. */
     private final CSharpFileViewProvider fileViewProvider = new CSharpFileViewProvider();
+    /** Graph side: builds the C# code knowledge graph (AST → nodes/edges). */
+    private final CSharpCodeGraphBuilder codeGraphBuilder = new CSharpCodeGraphBuilder();
 
     @Override
     public String language() {
@@ -53,6 +56,11 @@ public class CSharpLanguagePack implements LanguagePack {
     @Override
     public Optional<FileViewProvider> fileViewProvider() {
         return Optional.of(fileViewProvider);
+    }
+
+    @Override
+    public Optional<CodeGraphBuilder> codeGraph() {
+        return Optional.of(codeGraphBuilder);
     }
 
     /**
