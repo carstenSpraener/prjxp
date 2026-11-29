@@ -70,6 +70,8 @@ public class CSharpCodeGraphBuilder implements CodeGraphBuilder {
     // Symbol index, accumulated over all files of the run.
     private final Map<String, Set<String>> simpleNameToFqns = new LinkedHashMap<>();
     private final Set<String> declaredFqns = new LinkedHashSet<>();
+    /** FQNs of declared interfaces: a base-list entry pointing at one is an IMPLEMENTS, not an EXTENDS. */
+    private final Set<String> interfaceFqns = new LinkedHashSet<>();
     /** Method/constructor index: container FQN -> member name -> candidates. */
     private final Map<String, Map<String, List<CallTarget>>> methodIndex = new LinkedHashMap<>();
     /** Field/property types: container FQN -> member name -> declared type text. */
@@ -119,6 +121,7 @@ public class CSharpCodeGraphBuilder implements CodeGraphBuilder {
         rawCalls.clear();
         simpleNameToFqns.clear();
         declaredFqns.clear();
+        interfaceFqns.clear();
         methodIndex.clear();
         fieldTypes.clear();
         firstBaseRaw.clear();
@@ -166,7 +169,19 @@ public class CSharpCodeGraphBuilder implements CodeGraphBuilder {
             if (target == null || target.isBlank()) {
                 continue;
             }
-            resolved.add(new GraphEdge(re.source(), target, re.type(), !byId.containsKey(target)));
+            // Base-list edges are positional at parse time (first = EXTENDS, rest =
+            // IMPLEMENTS), but only the resolved target knows what it really is: an
+            // interface is implemented, a declared class is extended. Interface-to-interface
+            // inheritance stays EXTENDS.
+            EdgeType type = re.type();
+            if (type == EdgeType.EXTENDS || type == EdgeType.IMPLEMENTS) {
+                if (interfaceFqns.contains(target) && !interfaceFqns.contains(re.source())) {
+                    type = EdgeType.IMPLEMENTS;
+                } else if (declaredFqns.contains(target) && !interfaceFqns.contains(target)) {
+                    type = EdgeType.EXTENDS;
+                }
+            }
+            resolved.add(new GraphEdge(re.source(), target, type, !byId.containsKey(target)));
         }
 
         for (RawCall rc : rawCalls) {
@@ -334,6 +349,9 @@ public class CSharpCodeGraphBuilder implements CodeGraphBuilder {
         String fqn = fqn();
         typeFqns.addLast(fqn);
         indexType(fqn, name);
+        if (kind == TypeKind.INTERFACE) {
+            interfaceFqns.add(fqn);
+        }
         nodes.add(GraphNode.type(fqn, relFile, LANGUAGE));
         attributes(attributeLists, fqn);
         baseEdges(fqn, baseList, kind);

@@ -243,6 +243,37 @@ class CSharpCodeGraphBuilderTest {
     }
 
     @Test
+    void interfaceFirstInBaseListIsImplementsNotExtends() throws IOException {
+        CodeGraph graph = build(write("Listener.cs", """
+                namespace Acme
+                {
+                    public interface IListener { void OnEvent(); }
+                    public class Listener : IListener { public void OnEvent() { } }
+                }
+                """));
+
+        assertThat(hasEdge(graph, "Acme.Listener", "Acme.IListener", EdgeType.IMPLEMENTS)).isTrue();
+        assertThat(hasEdge(graph, "Acme.Listener", "Acme.IListener", EdgeType.EXTENDS)).isFalse();
+    }
+
+    @Test
+    void baseListIsClassifiedByResolvedTargetKind() throws IOException {
+        CodeGraph graph = build(write("Mixed.cs", """
+                namespace Acme
+                {
+                    public interface IListener { void OnEvent(); }
+                    public class Base { }
+                    public class Mixed : IListener, Base { public void OnEvent() { } }
+                }
+                """));
+
+        assertThat(hasEdge(graph, "Acme.Mixed", "Acme.IListener", EdgeType.IMPLEMENTS)).isTrue();
+        assertThat(hasEdge(graph, "Acme.Mixed", "Acme.IListener", EdgeType.EXTENDS)).isFalse();
+        assertThat(hasEdge(graph, "Acme.Mixed", "Acme.Base", EdgeType.EXTENDS)).isTrue();
+        assertThat(hasEdge(graph, "Acme.Mixed", "Acme.Base", EdgeType.IMPLEMENTS)).isFalse();
+    }
+
+    @Test
     void namespaceAliasIsResolvedForFieldTypes() throws IOException {
         CodeGraph graph = build(
                 write("Model.cs", MODEL_CS),
