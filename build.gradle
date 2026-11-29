@@ -23,7 +23,7 @@ subprojects {
     apply plugin: 'jacoco'
 
     group = 'de.spraener.prjxp'
-    version = '0.9.2'
+    version = '0.9.3-SNAPSHOT'
 
     apply plugin: 'java'
 
