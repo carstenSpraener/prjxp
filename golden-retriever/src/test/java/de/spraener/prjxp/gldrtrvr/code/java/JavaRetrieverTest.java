@@ -4,6 +4,7 @@ import de.spraener.prjxp.common.config.GraphRerankConfig;
 import de.spraener.prjxp.common.config.PrjXPEmbeddingStoreReference;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.ScoredChunk;
+import de.spraener.prjxp.common.retrieval.ContentLevel;
 import de.spraener.prjxp.common.retrieval.SearchParams;
 import de.spraener.prjxp.common.store.PxChunkDao;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
@@ -100,5 +101,148 @@ class JavaRetrieverTest {
         long entries = prompt.lines().filter(l -> l.startsWith("  * ")).count();
         assertThat(entries).as("dependency section rendered").isGreaterThan(0);
         assertThat(entries).as("at most the default cap of 5 entries").isLessThanOrEqualTo(5);
+    }
+
+    // ---- empty / non-Java findings ----
+
+    @Test
+    void buildPromptForFindingsWithoutJavaChunksReturnsEmptyPrompt() {
+        PxChunk plain = PxChunk.create(
+                c -> c.setId("readme.md"),
+                c -> c.setContent("some text"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1));
+        JavaRetriever retriever = retrieverWith(plain);
+        // a null finding must be filtered out, too (defensive branch of isJavaChunk)
+        List<ScoredChunk> findings = new ArrayList<>(List.of(new ScoredChunk(plain, 1.0), new ScoredChunk(null, 1.0)));
+
+        assertThat(retriever.buildPromptForFindings("default", findings, new SearchParams(20, 0.85)).toString()).isEmpty();
+    }
+
+    // ---- retrieveSearchHits ----
+
+    @Test
+    void retrieveSearchHitsWithEmptyFindingsReturnsEmptyList() {
+        JavaRetriever retriever = retrieverWith();
+
+        assertThat(retriever.retrieveSearchHits("default", List.of())).isEmpty();
+    }
+
+    @Test
+    void retrieveSearchHitsReturnsHitsForJavaChunks() {
+        PxChunk clazz = PxChunk.create(
+                c -> c.setId("de.test.PointerClass"),
+                c -> c.setFile("/abs/de/test/PointerClass.java"),
+                c -> c.setContent("class PointerClass {}"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1),
+                c -> c.getMetadata().put("java_code_section", "classFrame"),
+                c -> c.getMetadata().put("leiden_weight", "1.0"));
+        JavaRetriever retriever = retrieverWith(clazz);
+
+        var hits = retriever.retrieveSearchHits("default", List.of(new ScoredChunk(clazz, 0.9)));
+
+        assertThat(hits).hasSize(1);
+        assertThat(hits.get(0).chunkId()).isEqualTo("de.test.PointerClass");
+        // the hit score is the tree root rank: leiden weight 1.0 * bGraph 5.0, scaled by the
+        // similarity score 0.9
+        assertThat(hits.get(0).score()).isEqualTo(4.5);
+        assertThat(hits.get(0).file()).isEqualTo("/abs/de/test/PointerClass.java");
+    }
+
+    // ---- POINTERS layer: dependencyTarget branches ----
+
+    @Test
+    void pointersPromptForFilelessDependencyChunkPointsAtParentType() {
+        PxChunk dep = PxChunk.create(
+                c -> c.setId("de.test.TypeA.dependencies"),
+                c -> c.setParent("de.test.TypeA"),
+                c -> c.setContent("  * de.test.dep.D0"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1),
+                c -> c.getMetadata().put("java_code_section", "dependenciesInfo"));
+        JavaRetriever retriever = retrieverWith(dep);
+        SearchParams params = new SearchParams(20, 0.85);
+        params.setContentLevel(ContentLevel.POINTERS);
+
+        String prompt = retriever.buildPromptForFindings("default", List.of(new ScoredChunk(dep, 1.0)), params).toString();
+
+        assertThat(prompt).contains("## de.test.TypeA");
+        assertThat(prompt).contains("chunk_id: \"de.test.TypeA.dependencies\"");
+        assertThat(prompt).contains("→ graphNode(\"de.test.TypeA\")");
+    }
+
+    @Test
+    void pointersPromptForFilelessChunkWithoutParentFallsBackToId() {
+        // null parent: dependencyTarget is null, the heading falls back to the chunk id
+        PxChunk orphan = PxChunk.create(
+                c -> c.setId("de.test.Orphan"),
+                c -> c.setContent("orphan content"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1),
+                c -> c.getMetadata().put("java_code_section", "method"));
+        // blank parent: dependencyTarget is null, too
+        PxChunk blankParent = PxChunk.create(
+                c -> c.setId("de.test.BlankParent"),
+                c -> c.setParent("   "),
+                c -> c.setContent("blank parent content"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1),
+                c -> c.getMetadata().put("java_code_section", "method"));
+        JavaRetriever retriever = retrieverWith(orphan, blankParent);
+        SearchParams params = new SearchParams(20, 0.85);
+        params.setContentLevel(ContentLevel.POINTERS);
+
+        String prompt = retriever.buildPromptForFindings("default",
+                List.of(new ScoredChunk(orphan, 1.0), new ScoredChunk(blankParent, 1.0)), params).toString();
+
+        assertThat(prompt).contains("## de.test.Orphan");
+        assertThat(prompt).contains("## de.test.BlankParent");
+        assertThat(prompt).doesNotContain("graphNode(");   // no parent, no graph node
+    }
+
+    // ---- combineScoredChunksByID: multi-part reassembly ----
+
+    @Test
+    void multipartChunkIsReassembledFromDao() {
+        PxChunk part0 = PxChunk.create(
+                c -> c.setId("de.test.Long"),
+                c -> c.setFile("/abs/de/test/Long.java"),
+                c -> c.setContent("PART-ONE-CONTENT"),
+                c -> c.setPart(0),
+                c -> c.setTotal(2),
+                c -> c.getMetadata().put("java_code_section", "classFrame"),
+                c -> c.getMetadata().put("leiden_weight", "1.0"));
+        PxChunk part1 = PxChunk.create(
+                c -> c.setId("de.test.Long"),
+                c -> c.setContent("PART-TWO-CONTENT"),
+                c -> c.setPart(1),
+                c -> c.setTotal(2),
+                c -> c.getMetadata().put("java_code_section", "classFrame"));
+        JavaRetriever retriever = retrieverWith(part0, part1);
+
+        String prompt = retriever.buildPromptForFindings(
+                "default", List.of(new ScoredChunk(part0, 1.0)), new SearchParams(20, 0.85)).toString();
+
+        assertThat(prompt).contains("PART-ONE-CONTENT").contains("PART-TWO-CONTENT");
+    }
+
+    @Test
+    void multipartChunkMissingFromDaoIsSkippedWithWarning() {
+        // total=2 but the DAO holds nothing for the id: the combine fails, the chunk is
+        // dropped with a warning, and the prompt stays empty
+        PxChunk part0 = PxChunk.create(
+                c -> c.setId("de.test.Ghost"),
+                c -> c.setContent("GHOST"),
+                c -> c.setPart(0),
+                c -> c.setTotal(2),
+                c -> c.getMetadata().put("java_code_section", "classFrame"),
+                c -> c.getMetadata().put("leiden_weight", "1.0"));
+        JavaRetriever retriever = retrieverWith();
+
+        String prompt = retriever.buildPromptForFindings(
+                "default", List.of(new ScoredChunk(part0, 1.0)), new SearchParams(20, 0.85)).toString();
+
+        assertThat(prompt).isEmpty();
     }
 }

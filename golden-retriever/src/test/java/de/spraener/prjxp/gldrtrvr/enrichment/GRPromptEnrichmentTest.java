@@ -17,6 +17,7 @@ import de.spraener.prjxp.gldrtrvr.chunks.ChunkRankingStrategy;
 import de.spraener.prjxp.gldrtrvr.md.MarkdownRetriever;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -771,6 +772,243 @@ class GRPromptEnrichmentTest {
         assertThat(outcome.aborted()).isFalse();
         assertThat(outcome.vectorHits()).isEqualTo(2);
         assertThat(outcome.bestVectorScore()).isCloseTo(0.90, offset(1e-9));
+    }
+
+    // ---- remaining branches: getters, empty contexts, dedup, null filters, fallbacks ----
+
+    @Test
+    void gettersExposeConfiguredBudgets() {
+        assertThat(enrichment.getMaxContentLength()).isEqualTo(50000);
+        assertThat(enrichment.getMaxChunksPerFile()).isEqualTo(3);
+    }
+
+    @Test
+    void threeArgEnrichWithNoHitsAborts() {
+        // no vector and no lexical hit: the rendered context stays empty, so the
+        // length validator fails and the ladder runs to the floor
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of());
+
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(new ContentRetriever())));
+
+        String result = withDao.enrich("test", "query", true);
+
+        assertThat(result).contains("kein valider Kontext");
+    }
+
+    @Test
+    void tenArgEnrichOutcomeWithNoHitsAborts() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of());
+
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(new ContentRetriever())));
+
+        EnrichmentOutcome outcome = withDao.enrichOutcome("test", "query", 0.85, 20,
+                ContentLevel.FULL, false, Map.of(), 0, false, false);
+
+        assertThat(outcome.aborted()).isTrue();
+    }
+
+    @Test
+    void nullVectorFiltersAreTreatedAsEmpty() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of(
+                new ScoredChunk(chunk("v1", "src/main/java/A.java", "A-CONTENT"), 0.9)));
+
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(new ContentRetriever())));
+
+        String result = withDao.enrich("test", "query", 0.85, 20, ContentLevel.FULL, false, null);
+
+        assertThat(result).contains("A-CONTENT");
+    }
+
+    @Test
+    void deduplicateKeepsOneEntryPerChunkIdWithBestScore() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of(
+                new ScoredChunk(chunk("dup", "src/A.java", "A-LOW"), 0.90),
+                new ScoredChunk(chunk("dup", "src/A.java", "A-HIGH"), 0.95),
+                new ScoredChunk(chunk("other", "src/B.java", "B-CONTENT"), 0.90)));
+
+        ContentRetriever retriever = new ContentRetriever();
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(retriever)));
+
+        SearchParams params = new SearchParams(10, 0.85);
+        params.setDeduplicate(true);
+        withDao.enrich("test", "query", List.of(), params, sp -> sp, c -> c, true, s -> s.length() > 0);
+
+        assertThat(retriever.captured()).extracting(sc -> sc.chunk().getId())
+                .containsExactly("dup", "other");
+        assertThat(retriever.captured().get(0).score()).isEqualTo(0.95);   // the higher score wins
+    }
+
+    @Test
+    void noValidatorsValidateOnAnyHit() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of(
+                new ScoredChunk(chunk("v1", "src/main/java/A.java", "A-CONTENT"), 0.9)));
+
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(new ContentRetriever())));
+
+        // no contextValidator varargs: validity falls back to "any relevant chunk at all"
+        EnrichmentOutcome outcome = withDao.enrichOutcome("test", "query", List.of(),
+                new SearchParams(10, 0.85), withDao::reIterate, c -> c, true);
+
+        assertThat(outcome.aborted()).isFalse();
+    }
+
+    @Test
+    void noValidatorsAbortWithoutHits() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of());
+
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(new ContentRetriever())));
+
+        EnrichmentOutcome outcome = withDao.enrichOutcome("test", "query", List.of(),
+                new SearchParams(10, 0.85), withDao::reIterate, c -> c, true);
+
+        assertThat(outcome.aborted()).isTrue();
+    }
+
+    @Test
+    void unsupportedVectorSearchFallsBackToFindRelevant() {
+        // a store without vector support (the interface default throws): the enrichment must
+        // fall back to the legacy findRelevant channel
+        PxChunk fallbackChunk = chunk("legacy", "src/Legacy.java", "LEGACY-CONTENT");
+        PrjXPEmbeddingStoreReference ref = new PrjXPEmbeddingStoreReference();
+        ref.setProjectName("test");
+        ref.setDefault(true);
+        PxChunkDao legacyDao = new PxChunkDao() {
+            @Override
+            public PrjXPEmbeddingStoreReference getStoreReference() {
+                return ref;
+            }
+
+            @Override
+            public List<PxChunk> findById(String id) {
+                return List.of();
+            }
+
+            @Override
+            public List<PxChunk> findByMetaData(Map<String, String> metaData) {
+                return List.of();
+            }
+
+            @Override
+            public List<PxChunk> findRelevant(String question, int maxResults, double minScore) {
+                return List.of(fallbackChunk);
+            }
+
+            @Override
+            public Stream<PxChunk> findAll() {
+                return Stream.empty();
+            }
+        };
+
+        ContentRetriever retriever = new ContentRetriever();
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(legacyDao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(retriever)));
+
+        String result = withDao.enrich("test", "query", List.of(),
+                new SearchParams(10, 0.85), sp -> sp, c -> c, true, s -> s.length() > 0);
+
+        assertThat(result).contains("LEGACY-CONTENT");
+    }
+
+    @Test
+    void fusionSkipsHitsWithMissingIds() {
+        // a null chunk, a null id and a blank id must be skipped by the fusion (items/addById),
+        // not crash it
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of(
+                new ScoredChunk(null, 0.9),
+                new ScoredChunk(chunk(null, "src/NullId.java", "NULL-ID-CONTENT"), 0.9),
+                new ScoredChunk(chunk("  ", "src/BlankId.java", "BLANK-ID-CONTENT"), 0.9),
+                new ScoredChunk(chunk("real", "src/Real.java", "REAL-CONTENT"), 0.9)));
+        dao.setLexicalResults(List.of(
+                new ScoredChunk(chunk("lex", "src/Lex.java", "LEX-CONTENT"), 3.0)));
+
+        ContentRetriever retriever = new ContentRetriever();
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(retriever)));
+
+        String result = withDao.enrich("test", "query", List.of(),
+                new SearchParams(10, 0.85), sp -> sp, c -> c, true, s -> s.length() > 0);
+
+        assertThat(result).contains("REAL-CONTENT").contains("LEX-CONTENT");
+        assertThat(result).doesNotContain("BLANK-ID-CONTENT").doesNotContain("NULL-ID-CONTENT");
+    }
+
+    @Test
+    void deduplicateSkipsMissingIdsAndKeepsFirstOnTiedScores() {
+        // prefetched chunks with a null chunk, a null id and a blank id are dropped by the
+        // dedup; two prefetched chunks with the same id keep the first (tied scores)
+        List<PxChunk> prefetched = new ArrayList<>();
+        prefetched.add(null);
+        prefetched.add(chunk(null, "src/NullId.java", "NULL-ID-PREFETCHED"));
+        prefetched.add(chunk("  ", "src/Blank.java", "BLANK-PREFETCHED"));
+        prefetched.add(chunk("dup", "src/Dup.java", "DUP-FIRST"));
+        prefetched.add(chunk("dup", "src/Dup.java", "DUP-SECOND"));
+
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(List.of());
+
+        ContentRetriever retriever = new ContentRetriever();
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(retriever)));
+
+        SearchParams params = new SearchParams(10, 0.85);
+        params.setDeduplicate(true);
+        String result = withDao.enrich("test", "query", prefetched, params, sp -> sp, c -> c, true, s -> s.length() > 0);
+
+        assertThat(result).contains("DUP-FIRST").doesNotContain("DUP-SECOND");
+        assertThat(retriever.captured()).hasSize(1);
+        assertThat(retriever.captured().get(0).chunk().getContent()).isEqualTo("DUP-FIRST");
+    }
+
+    @Test
+    void nonPositiveMaxResultDisablesFileCap() {
+        FakeChunkDao dao = new FakeChunkDao("test");
+        dao.setVectorResults(threeFileHits());
+
+        ContentRetriever retriever = new ContentRetriever();
+        var withDao = new GRPromptEnrichment(
+                new PxChunkDaoProvider(List.of(dao)),
+                new RetrieverRegistry(new LanguagePackRegistry(List.of(), List.of()), List.of(retriever)));
+
+        SearchParams params = new SearchParams(0, 0.85);   // maxResult 0 -> the file cap is disabled
+        withDao.enrich("test", "query", List.of(), params, sp -> sp, c -> c, true, s -> s.length() > 0);
+
+        assertThat(retriever.captured()).hasSize(3);   // all files kept
+    }
+
+    @Test
+    void reIterateAtFloorGrowsMaxResultWhenLowerThresholdFirst() {
+        // at the floor the threshold cannot descend; with lowerThresholdFirst the growth of
+        // maxResult is the only movement left
+        SearchParams params = new SearchParams(8, 0.50);   // default floor 0.5
+        params.setLowerThresholdFirst(true);
+
+        enrichment.reIterate(params);
+
+        assertThat(params.getMaxResult()).isEqualTo(10);
+        assertThat(params.getMinScore()).isCloseTo(0.50, offset(1e-9));   // never below the floor
+        assertThat(params.isAbort()).isFalse();
     }
 
     private static class FakeChunkDao implements PxChunkDao {

@@ -267,4 +267,19 @@ class MarkdownRetrieverTest {
 
         assertThat(prompt).doesNotContain("graphNode");
     }
+
+    // a doc chunk without a file (or with a blank file) contributes nothing to the POINTERS
+    // block and is not counted as skipped
+    @Test
+    void pointersLevelSkipsFilelessMarkdownChunks() {
+        PxChunk orphan = mdChunk("orphan.md", null, "ORPHAN-BODY", "PARAGRAPH");
+        PxChunk blankFile = mdChunk("blank.md", "   ", "BLANK-BODY", "PARAGRAPH");
+        db.put("orphan.md", List.of(orphan));
+        db.put("blank.md", List.of(blankFile));
+
+        String prompt = retriever.buildPromptForFindings("default",
+                List.of(new ScoredChunk(orphan, 0.9), new ScoredChunk(blankFile, 0.9)), pointersParams()).toString();
+
+        assertThat(prompt).isEmpty();
+    }
 }

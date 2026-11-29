@@ -467,6 +467,40 @@ class JavaPromptModifierTest {
         assertThat(result).contains("## com.example.Foo\n[cluster:c7]\n");
     }
 
+    // ---- remaining branches: null params, packageInfo, malformed watermark ----
+
+    @Test
+    void nullSearchParamsFallsBackToFullContentLevel() {
+        // retrieveSearchHits builds the modifier with a null SearchParams: the level must
+        // fall back to FULL, so a method chunk renders its full body, not the skeleton
+        JavaPromptModifier full = new JavaPromptModifier(null, 5);
+
+        String result = full.modifyPrompt(dao, plainMethodChunk(), "call bar here");
+
+        assertThat(result).contains("public void bar(){").contains("body");
+    }
+
+    @Test
+    void packageInfoChunkIsInjectedVerbatim() {
+        PxChunk pkg = PxChunk.create(
+                c -> c.setId("com.example"),
+                c -> c.setContent("/** package doc */"),
+                c -> c.getMetadata().put("java_code_section", "packageInfo"));
+
+        String result = modifier.modifyPrompt(dao, pkg, "prompt");
+
+        assertThat(result).contains("## Package documentation com.example");
+        assertThat(result).contains("/** package doc */");
+    }
+
+    @Test
+    void malformedGeneratedAtIsIgnored() {
+        // a non-numeric watermark must not break the prompt; the freshness line is skipped
+        String result = modifier.modifyPrompt(dao, methodChunk("not-a-number"), "prompt");
+
+        assertThat(result).doesNotContain("Index-Stand");
+    }
+
     @Test
     void pointersLevelEmitsOnlyPointerLayer() {
         SearchParams params = new SearchParams(20, 0.85);
