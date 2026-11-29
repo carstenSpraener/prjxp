@@ -171,3 +171,28 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   even if a plugin accidentally bundles API copies (rejected at load with a clear
   diagnostic); (−) one more class loader per plugin (accepted: few plugins, closed on
   shutdown); (−) no hot reload (accepted: restart is cheap in Docker).
+
+## D16 — Code graph as an optional language-pack capability, keyed by chunk id
+
+- **Context:** architecture-level questions ("what is X wired to?", "who implements Y?")
+  cannot be answered by vector or grep search alone — they need typed relationships.
+  Building them per language in the host would duplicate parsers and couple the core to
+  every language; building them outside the pipeline would need a second file walk and a
+  second parser invocation.
+- **Decision:** the code graph is an **optional `LanguagePack` capability**
+  (`codeGraph()`). The host (`CodeGraphCoordinator` in chunk-norris) drives every pack
+  builder through the *same* walk as chunking (`beginRun`/`process`/`build`), weights each
+  language's raw graph, dedupes nodes by id and merges them; only cluster ids get a
+  language prefix in multi-language projects. **Graph node ids are byte-identical to the
+  chunk ids**, so the host can stamp `graph_node` and the Leiden rating directly onto
+  chunks, and the tools can move from a chunk to its neighbourhood without a mapping
+  table. Builders are **precision-first**: only unambiguous, project-internal targets
+  produce edges. The merged graph is persisted next to the JSONL
+  (`*.graph.json`, `*.ast-neighbours.json`) and read lazily by `ProjectGraphStore`.
+- **Consequences:** (+) no second walk, no host-side language code, no id mapping;
+  (+) plugins can add graph support without touching the host (proven by `lp-csharp`,
+  which added C# after the fact); (+) a broken builder only loses its own edges;
+  (−) each pack owns the burden of keeping chunk ids and node ids identical (mitigated by
+  a shared id helper per pack, e.g. `CSharpMemberIds`); (−) graph quality is
+  language-dependent and uneven (parse recovery, dynamic typing); (−) the `graph*` tools
+  are only meaningful for languages that ship a builder — today Java and C#.

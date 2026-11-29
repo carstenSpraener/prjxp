@@ -3,12 +3,14 @@ package de.spraener.prjxp.tibed;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.chuno.ChunkProcess;
 import de.spraener.prjxp.chuno.ChunkerFactory;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.PrjXPJsonStreamProvider;
 import de.spraener.prjxp.common.config.ProjectDefinition;
 import de.spraener.prjxp.common.errorlog.PxLogService;
+import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.transfer.TransferCrypto;
@@ -68,7 +70,10 @@ class TransferPipelineE2ETest {
                 vetoRegistry,
                 cfg,
                 resolver,
-                new LanguagePackRegistry(List.of(), List.of())
+                new CodeGraphCoordinator(
+                        new LanguagePackRegistry(List.of(), List.of()),
+                        vetoRegistry,
+                        new LeidenWeighter())
         );
 
         PrintStream original = System.out;

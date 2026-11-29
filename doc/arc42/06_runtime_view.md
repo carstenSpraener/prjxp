@@ -195,7 +195,45 @@ query. MCP servers are configured globally in `PrjXPConfig.mcpServers[]` with `t
 `url`, and optional `defaultProject`. The tool loop is transparent to docpipe — the outer
 contract remains `String chat(String)`.
 
-## 6.7 Scenario: Hub Startup Self-Heal
+## 6.7 Scenario: Code Graph Build during Chunking
+
+The graph is a by-product of the chunking run — no extra pass, no extra process.
+
+```mermaid
+sequenceDiagram
+    participant CN as ChunkProcess (chunk-norris)
+    participant CO as CodeGraphCoordinator
+    participant PB as pack codeGraph() builders (Java, C#, …)
+    participant FS as File system (*.graph.json, *.ast-neighbours.json)
+    participant CH as post-walk enrichment
+    participant MS as mcp-server (graph tools)
+
+    CN->>CO: beginRun(projectRoot, resolved packs)
+    CO->>PB: beginRun(projectRoot)  % one per language
+    loop per file (same tree walk as chunking)
+        CN->>CN: chunk file
+        CN->>CO: process(file)
+        CO->>PB: process(file) if builder.matches(file)
+    end
+    CN->>CO: build()
+    CO->>PB: build()  % raw graph per language
+    CO->>CO: weight per language · merge<br/>multi-language: cluster ids prefixed with language
+    CO-->>CN: merged CodeGraph
+    CN->>FS: write <jsonl>.graph.json (+ ast-neighbours)
+    CN->>CH: post-walk chunks
+    CH->>CH: graph_node → leiden_cluster_id / leiden_weight<br/>(type nodes only; method chunks skipped)
+    MS->>FS: ProjectGraphStore (lazy, mtime-checked)
+```
+
+**Particularities:** node ids are exactly the chunk ids, which is what makes the
+`graph_node` stamping work; a builder that throws or returns no nodes simply contributes
+nothing (the run continues). Graph artifacts are written next to the JSONL
+(`<jsonlBase>.graph.json`), optionally encrypted with the same transfer crypto.
+`mcp-server` reads them lazily via `ProjectGraphStore` and serves the `graphFile` /
+`graphNode` / `graphCluster*` / `graphSearch` tools; `contentLevel=AGGREGATED` collapses
+edges into module/class groups (method ids are reduced to their declaring type).
+
+## 6.8 Scenario: Hub Startup Self-Heal
 
 On `hub` mode startup, the registry re-discovers all project directories (extracted
 snapshots + live markers) and for each: if its chunks are already present in the shared

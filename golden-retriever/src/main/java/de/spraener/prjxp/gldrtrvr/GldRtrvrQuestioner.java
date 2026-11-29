@@ -25,7 +25,7 @@ public class GldRtrvrQuestioner {
     }
 
     public String ask(String question, List<PxChunk> prefetchedChunks, Function<String, Boolean>... contextValidator) {
-        return ask(cfg.getActiveProject().get().getName(), prefetchedChunks, contextValidator);
+        return ask(cfg.getActiveProject().get().getName(), question, prefetchedChunks, contextValidator);
     }
 
     public String ask(String storeName, String question, List<PxChunk> prefetchedChunks, Function<String, Boolean>... contextValidator) {

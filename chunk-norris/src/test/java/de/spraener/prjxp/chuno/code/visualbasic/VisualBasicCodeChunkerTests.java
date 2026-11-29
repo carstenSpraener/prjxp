@@ -116,6 +116,50 @@ public class VisualBasicCodeChunkerTests {
     }
 
     @Test
+    public void emptyFileTriggersTheFallbackFrameChunk() throws Exception {
+        // No header, no members, no frame content -> the (also empty) fallback frame chunk runs.
+        List<PxChunk> chunkList = chunkVisualBasicString("Empty", ".vb", "");
+
+        assertThat(chunkList).isEmpty();
+    }
+
+    @Test
+    public void unreadableFileIsSwallowedIntoAnEmptyStream() {
+        assertThat(uut.chunk(new File("/does/not/exist-12345.vb"))).isEmpty();
+    }
+
+    @Test
+    public void containerWithoutEndMarkerExtendsToEof() throws Exception {
+        List<PxChunk> chunkList = chunkVisualBasicString("NoEnd", ".vb", """
+                Public Class NoEnd
+                    Public Sub DoWork()
+                        DoWork()
+                    End Sub
+                """);
+
+        // findContainerEnd must fall back to the last line, so the frame still covers the class
+        assertThat(chunkList).anyMatch(c -> c.getId().equals("NoEnd.NoEnd") &&
+                c.getContent().contains("Public Class NoEnd") &&
+                hasCodeSection(c, "classFrame"));
+    }
+
+    @Test
+    public void memberWithoutEndMarkerEndsAfterItsSignature() throws Exception {
+        List<PxChunk> chunkList = chunkVisualBasicString("NoEndMember", ".vb", """
+                Public Class NoEndMember
+                    Public Sub Broken()
+                        MsgBox "oops"
+                End Class
+                """);
+
+        // findMemberEnd must fall back to startLine+1, so the method chunk holds only the signature
+        assertThat(chunkList).anyMatch(c -> c.getId().equals("NoEndMember.NoEndMember.Broken") &&
+                c.getContent().contains("Public Sub Broken()") &&
+                !c.getContent().contains("MsgBox") &&
+                hasCodeSection(c, "method"));
+    }
+
+    @Test
     public void matchesVisualBasicFileExtensions() {
         assertThat(PxFileType.VISUAL_BASIC_CODE.matches(new File("Example.vb"))).isTrue();
         assertThat(PxFileType.VISUAL_BASIC_CODE.matches(new File("Example.bas"))).isTrue();

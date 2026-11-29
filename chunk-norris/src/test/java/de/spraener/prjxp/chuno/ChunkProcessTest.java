@@ -1,5 +1,8 @@
 package de.spraener.prjxp.chuno;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
@@ -8,6 +11,7 @@ import de.spraener.prjxp.common.graph.CodeGraphIo;
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.EdgeType;
 import de.spraener.prjxp.common.model.GraphEdge;
@@ -25,6 +29,7 @@ import org.mockito.Mockito;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.env.AbstractEnvironment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -41,6 +46,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ChunkProcessTest {
     @TempDir
@@ -97,7 +103,7 @@ class ChunkProcessTest {
                 noVeto(),
                 cfg,
                 resolverWith(cfg.getTransfer().getPasswordEnv(), passwordValue),
-                registry
+                new CodeGraphCoordinator(registry, noVeto(), new LeidenWeighter())
         );
     }
 
@@ -113,10 +119,9 @@ class ChunkProcessTest {
             @Override public Optional<CodeGraphBuilder> codeGraph() {
                 CodeGraphBuilder builder = new CodeGraphBuilder() {
                     @Override public boolean matches(File f) { return false; }
-                    @Override public void beginRun() {}
+                    @Override public void beginRun(Path projectRoot) {}
                     @Override public void process(File f) {}
                     @Override public CodeGraph build() { return graph; }
-                    @Override public Optional<CodeGraph> weightedGraph() { return Optional.of(graph); }
                 };
                 return Optional.of(builder);
             }
@@ -260,8 +265,10 @@ class ChunkProcessTest {
     @Test
     void postWalkChunks_getLeidenMetadataFromParentTypeNode() throws Exception {
         PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        // No pre-set rating: the CodeGraphCoordinator applies the LeidenWeighter, which computes
+        // clusterId "c0" (single node) and weight 0.0 (degree centrality of an edge-less node).
         CodeGraph graph = new CodeGraph(
-                List.of(GraphNode.type("demo.Sample", "src/Sample.java", "java").withRating("c0", 0.5)),
+                List.of(GraphNode.type("demo.Sample", "src/Sample.java", "java")),
                 List.of()
         );
         ChunkerFactory factory = Mockito.mock(ChunkerFactory.class);
@@ -271,7 +278,7 @@ class ChunkProcessTest {
 
         String content = Files.readString(tempDir.resolve("out.jsonl"));
         assertThat(content).contains("\"leiden_cluster_id\":\"c0\"");
-        assertThat(content).contains("\"leiden_weight\":\"0.5\"");
+        assertThat(content).contains("\"leiden_weight\":\"0.0\"");
     }
 
     @Test
@@ -466,6 +473,108 @@ class ChunkProcessTest {
 
         String content = Files.readString(tempDir.resolve("out.jsonl"));
         assertThat(content).contains("\"id\":\"com.example.Foo\"");
+    }
+
+    // ------------------------------------------------------------------ error paths
+
+    @Test
+    void execute_withoutActiveProject_throwsIllegalStateException() {
+        PrjXPConfig cfg = new PrjXPConfig();
+        ProjectDefinition pd = new ProjectDefinition();
+        pd.setName("cwd");
+        cfg.getProjects().add(pd);
+        cfg.setActiveProject("missing");
+        cfg.getTransfer().setPasswordEnv("PRJXP_TEST_NO_PASSWORD_XYZ");
+
+        assertThatThrownBy(() -> uut(cfg, null).execute())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("missing");
+    }
+
+    @Test
+    void execute_withJsonlTargetBeingADirectory_fallsBackToStdout() throws Exception {
+        // FileOutputStream on a directory throws FileNotFoundException -> stdout fallback
+        Path dir = tempDir.resolve("outdir");
+        Files.createDirectories(dir);
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ", dir.toString());
+
+        uut(cfg, null).execute();
+
+        assertThat(capturedOut.toString()).contains("\"content\":\"hello world content\"");
+    }
+
+    @Test
+    void execute_withChunkWithoutFile_keepsNullFileAndSkipsRebase() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        ChunkerFactory factory = Mockito.mock(ChunkerFactory.class);
+        Mockito.when(factory.createChunker(Mockito.any(File.class))).thenAnswer(inv -> Stream.of(new PxChunker() {
+            @Override
+            public Stream<PxChunk> chunk(File f) {
+                return Stream.of(PxChunk.create(c -> {
+                    c.setId("README.md:1");   // basename-based id
+                    c.setMimeType("text/plain");
+                    // deliberately no file -> null
+                    c.setContent("content without file");
+                }));
+            }
+
+            @Override
+            public boolean matches(File f) {
+                return true;
+            }
+        }));
+        Mockito.when(factory.listPostWalkChunker()).thenReturn(Stream.empty());
+
+        uut(cfg, null, factory).execute();
+
+        String content = Files.readString(tempDir.resolve("out.jsonl"));
+        assertThat(content).contains("\"content\":\"content without file\"");
+        // null file -> null relPath -> the id must NOT have been rebased
+        assertThat(content).contains("\"id\":\"README.md:1\"");
+    }
+
+    @Test
+    void execute_withUnwritableGraphTarget_swallowsTheArtifactError() throws Exception {
+        Path blocker = tempDir.resolve("blocker");
+        Files.writeString(blocker, "i am a file, not a directory");
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        cfg.getActiveProject().orElseThrow().setGraphFile(blocker.resolve("out.graph.json").toString());
+
+        uut(cfg, null, stubFactory(), registryWith(sampleGraph())).execute();
+
+        // the run must complete despite the artifact failure
+        assertThat(Files.readString(tempDir.resolve("out.jsonl"))).contains("\"content\":\"hello world content\"");
+    }
+
+    @Test
+    void checkVetosSingleArgDelegatesToTheVetoRegistry() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        Path vetoed = tempDir.resolve("vetoed.txt");
+        VetoRegistry vetos = Mockito.mock(VetoRegistry.class);
+        Mockito.when(vetos.shouldVeto(Mockito.any(Path.class))).thenReturn(false);
+        Mockito.when(vetos.shouldVeto(vetoed)).thenReturn(true);   // more specific, declared last -> wins
+
+        ChunkProcess p = new ChunkProcess(
+                Mockito.mock(PxLogService.class), stubFactory(),
+                Mockito.mock(ApplicationEventPublisher.class), vetos,
+                cfg, resolverWith("PRJXP_TEST_NO_PASSWORD_XYZ", null),
+                new CodeGraphCoordinator(emptyRegistry(), noVeto(), new LeidenWeighter()));
+
+        assertThat(p.checkVetos(vetoed)).isFalse();
+        assertThat(p.checkVetos(tempDir.resolve("other.txt"))).isTrue();
+    }
+
+    @Test
+    void toJSONL_withFailingMapper_returnsEmptyString() throws Exception {
+        PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        ChunkProcess p = uut(cfg, null);
+        JsonMapper badMapper = Mockito.mock(JsonMapper.class);
+        Mockito.when(badMapper.writeValueAsString(Mockito.any())).thenThrow(new JsonProcessingException(new RuntimeException("boom")) {
+        });
+        ReflectionTestUtils.setField(p, "jsonMapper", badMapper);
+
+        PxChunk chunk = PxChunk.create(c -> c.setId("x"));
+        assertThat(p.toJSONL(chunk)).isEmpty();
     }
 
     private VetoRegistry noVeto() {

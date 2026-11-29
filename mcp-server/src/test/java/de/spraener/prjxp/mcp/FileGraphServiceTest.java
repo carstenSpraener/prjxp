@@ -315,6 +315,48 @@ class FileGraphServiceTest {
     }
 
     @Test
+    void graphNodeResolvesBareMethodNameForHashIds() {
+        when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(graph()));
+
+        GraphView view = service.graphNode("foo", "demo", 30, false);
+
+        assertThat(view.error()).isNull();
+        assertThat(view.nodeId()).isEqualTo("demo.A#foo()");
+    }
+
+    @Test
+    void graphNodeResolvesBareMethodNameForDotIds() {
+        CodeGraph g = new CodeGraph(
+                List.of(
+                        new GraphNode("Acme.Model.User", "Acme/Model/User.cs", "csharp", false, "c1", 0.5),
+                        new GraphNode("Acme.Model.User.Load(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.4),
+                        new GraphNode("Acme.Model.User.Save(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.3)),
+                List.of());
+        when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(g));
+
+        GraphView view = service.graphNode("Load", "demo", 30, false);
+
+        assertThat(view.error()).isNull();
+        assertThat(view.nodeId()).isEqualTo("Acme.Model.User.Load(int id)");
+    }
+
+    @Test
+    void graphNodeBareMethodNameAmbiguousReturnsCandidates() {
+        CodeGraph g = new CodeGraph(
+                List.of(
+                        new GraphNode("Acme.Model.User.Load(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.4),
+                        new GraphNode("Acme.Model.Card.Load(int id)", "Acme/Model/Card.cs", "csharp", true, "c1", 0.2)),
+                List.of());
+        when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(g));
+
+        GraphView view = service.graphNode("Load", "demo", 30, false);
+
+        assertThat(view.error()).isNull();
+        assertThat(view.candidates()).containsExactly(
+                "Acme.Model.Card.Load(int id)", "Acme.Model.User.Load(int id)");
+    }
+
+    @Test
     void graphNodeAmbiguousReturnsCandidates() {
         CodeGraph g = new CodeGraph(
                 List.of(
@@ -480,6 +522,36 @@ class FileGraphServiceTest {
 
         assertThat(view.incomingByModule()).isNotNull();
         assertThat(view.incoming()).isEmpty();
+    }
+
+    @Test
+    void graphNodeAggregatedCollapsesDotMethodIds() {
+        // C#-style ids: methods are `Namespace.Type.Method(params)` (no '#'), types stay as-is.
+        CodeGraph csharp = new CodeGraph(
+                List.of(
+                        new GraphNode("Acme.Services.Service", "Acme/Services/Service.cs", "csharp", false, "c0", 0.9),
+                        new GraphNode("Acme.Model.User", "Acme/Model/User.cs", "csharp", false, "c1", 0.5),
+                        new GraphNode("Acme.Model.User.Load(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.4),
+                        new GraphNode("Acme.Model.User.Save(int id)", "Acme/Model/User.cs", "csharp", true, "c1", 0.3),
+                        new GraphNode("Acme.Model.Role", "Acme/Model/Role.cs", "csharp", false, "c1", 0.2)),
+                List.of(
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.User.Load(int id)", EdgeType.CALL, false),
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.User.Save(int id)", EdgeType.CALL, false),
+                        new GraphEdge("Acme.Services.Service", "Acme.Model.Role", EdgeType.FIELD, false)));
+        when(projectGraphStore.graphFor("demo")).thenReturn(Optional.of(csharp));
+
+        GraphView view = service.graphNode("Acme.Services.Service", "demo", null, false, null, ContentLevel.AGGREGATED);
+
+        assertThat(view.error()).isNull();
+        GraphAggregate group = view.outgoingByModule().get(0);
+        assertThat(group.topClasses())
+                .extracting(GraphAggregate.ClassCount::className, GraphAggregate.ClassCount::count)
+                .containsExactly(
+                        tuple("Acme.Model.User", 2),
+                        tuple("Acme.Model.Role", 1));   // type id stays unchanged, not cut at the dot
+        assertThat(group.topClasses())
+                .extracting(GraphAggregate.ClassCount::className)
+                .doesNotContain("Acme.Model", "Acme.Model.User.Load(int id)", "Acme.Model.User.Save(int id)");
     }
 
     @Test

@@ -116,6 +116,37 @@ parent enrichment, budgets), `CSharpLanguagePackProviderTest` (pack contract +
 `bind()`), `PluginJarTest` (fat-JAR contents: SPI + ANTLR in, prjxp-common/slf4j
 out), `PrjxpCommonContractTest` (host API contract present).
 
+## Code graph
+
+The pack provides an optional `CodeGraphBuilder` (`CSharpCodeGraphBuilder`) via
+`LanguagePack#codeGraph()`. The host drives the lifecycle (`beginRun(projectRoot)` /
+`process(file)` / `build()`), weights the raw graph per language and merges it with the
+other language packs. Node ids match the chunk ids (`Namespace.Type` /
+`Namespace.Type.Method(int a, int b)`), so the host can stamp `graph_node` and the
+Leiden rating onto C# chunks.
+
+Edges: `CONTAINS`, `EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`, `GENERIC_ARG`,
+`ANNOTATION` and precision-first `CALL`. Unresolved or ambiguous type names produce no
+edge. A base-list entry is classified by its **resolved target**: an interface yields
+`IMPLEMENTS`, a declared class `EXTENDS` (interface-to-interface inheritance stays
+`EXTENDS`).
+
+Notes and deliberate v1 limits:
+
+- Fields, properties, events and indexers are edge *sources* but have no node of their
+  own; their chunks still carry `graph_node`.
+- `var` receivers, call chains (`GetHelper().Value()`), extension methods and LINQ
+  produce no `CALL` edge.
+- Delegates are modelled as types (`isMethod=false`).
+- The ANTLR grammar does not accept `out` arguments, nested generics with `>>`,
+  nullable generic arguments or discards; in such files the parser recovers by closing
+  the class early, so the remaining members are attached to the namespace. Their
+  `CONTAINS` edges then point at a namespace id that is not a node.
+- The graph supports bare method names in `graphNode` (e.g. `CloneState`), because node
+  ids end with their parameter list.
+- `byIndex` search capabilities (`symbolType`, `methodName`, …) are still Java-only; the
+  capability providers are host beans and cannot be contributed by the plugin.
+
 ## Packaging
 
 The plugin is a **shadow fat-JAR** (`build/libs/lp-csharp-plugin.jar`) that bundles

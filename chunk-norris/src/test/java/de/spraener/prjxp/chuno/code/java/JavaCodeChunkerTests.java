@@ -647,4 +647,174 @@ public class JavaCodeChunkerTests {
             assertThat(dir.delete()).isTrue();
         }
     }
+
+    @Test
+    public void testParseProblemBranchWhenFallbackReReadFails() throws Exception {
+        // The file contains invalid Java (parse throws ParseProblemException), but the
+        // raw-fallback re-read fails because the file "vanishes" between the two reads:
+        // toPath() is scripted to point at a missing file from the second call on, while
+        // the parser's FileInputStream (File.getPath) still reads the real file.
+        File real = toTmpFile("VanishingBroken", "package de.spraener.test;\nclass { broken\n");
+        File fake = new File(real.getParentFile(), real.getName()) {
+            private int toPathCalls = 0;
+            @Override
+            public java.nio.file.Path toPath() {
+                toPathCalls++;
+                return toPathCalls == 1
+                        ? real.toPath()
+                        : java.nio.file.Path.of("vanished-" + real.getName());
+            }
+        };
+        try {
+            List<PxChunk> chunkList = uut.chunk(fake).toList();
+            assertThat(chunkList).isEmpty();
+        } finally {
+            real.delete();
+        }
+    }
+
+    @Test
+    public void testGenericExceptionBranchWhenFallbackReReadSucceeds() throws Exception {
+        // The file is readable via toPath(), but the parser's FileInputStream (which uses
+        // File.getPath()) targets a vanished file → generic Exception → the raw-fallback
+        // re-read succeeds and yields rawFile parts.
+        File real = toTmpFile("ReadableGood", "package de.spraener.test;\npublic class Good { public void m() {} }\n");
+        File fake = new File(real.getParentFile(), "vanished-" + real.getName()) {
+            @Override
+            public java.nio.file.Path toPath() {
+                return real.toPath();
+            }
+        };
+        try {
+            List<PxChunk> chunkList = uut.chunk(fake).toList();
+            assertThat(chunkList)
+                    .isNotEmpty()
+                    .allSatisfy(c -> assertThat(c.getMetadata().get("java_code_section")).isEqualTo("rawFile"));
+        } finally {
+            real.delete();
+        }
+    }
+
+    @Test
+    public void testBlankTypelessFileReturnsNoChunks() throws Exception {
+        File code = toTmpFile("BlankFile", "   \n\t\n");
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        assertThat(chunkList).isEmpty();
+    }
+
+    @Test
+    public void testModuleInfoGetsRawFileChunk() throws Exception {
+        File code = toTmpFile("module-info", "module test.module {\n    requires java.base;\n}\n");
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        assertThat(chunkList).hasSize(1);
+        PxChunk chunk = chunkList.get(0);
+        assertThat(chunk.getMetadata().get("java_code_section")).isEqualTo("rawFile");
+        assertThat(chunk.getId()).isEqualTo(code.getAbsolutePath());
+        assertThat(chunk.getParent()).isNull();
+        assertThat(chunk.getEmbeddingPrefix()).isNull();
+    }
+
+    @Test
+    public void testPackageInfoWithoutPackageDeclaration() throws Exception {
+        File code = toTmpFile("package-info", "/**\n * Doc without package.\n */\n");
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        assertThat(chunkList).hasSize(1);
+        PxChunk chunk = chunkList.get(0);
+        assertThat(chunk.getMetadata().get("java_code_section")).isEqualTo("packageInfo");
+        assertThat(chunk.getId()).isEqualTo("package-info");
+        assertThat(chunk.getParent()).isNull();
+    }
+
+    @Test
+    public void testEnumWithoutConstants() throws Exception {
+        File code = toTmpFile("EmptyEnum", "package de.spraener.test;\npublic enum EmptyEnum { ; }\n");
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        assertThat(chunkList).noneMatch(c -> c.getId().equals("de.spraener.test.EmptyEnum.constants"));
+        assertThat(chunkList).anyMatch(c -> c.getId().equals("de.spraener.test.EmptyEnum"));
+    }
+
+    @Test
+    public void testEnumConstantsExtendToSemicolonOnNextLine() throws Exception {
+        File code = toTmpFile("SemiEnum", """
+                package de.spraener.test;
+                public enum SemiEnum {
+                    A,
+                    B
+                    ;
+                    private int value;
+                }
+                """);
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        PxChunk constants = chunkList.stream()
+                .filter(c -> c.getId().equals("de.spraener.test.SemiEnum.constants"))
+                .findFirst().orElseThrow();
+        assertThat(constants.getContent())
+                .contains("A,")
+                .contains("B")
+                .contains(";")
+                .doesNotContain("private int value");
+    }
+
+    @Test
+    public void testClassKeywordOnSeparateLine() throws Exception {
+        // The declaration keyword and the type name are on different lines, so the
+        // header scanner cannot locate the declaration and falls back to the range start.
+        File code = toTmpFile("SplitDecl", "package de.spraener.test;\n\nclass\nSplitDecl {\n}\n");
+        List<PxChunk> chunkList = uut.chunk(code).toList();
+        assertThat(chunkList).anyMatch(c -> c.getId().equals("de.spraener.test.SplitDecl"));
+    }
+
+    /**
+     * Writes a truncated copy of {@code real} (same file name, different directory) and returns
+     * a {@link File} that resolves {@code getPath()} to the real file (what the parser's
+     * {@code FileInputStream} reads) but {@code toPath()} to the truncated copy (what
+     * {@code Files.readAllLines} reads). The file name must match, because JavaParser 3.28
+     * derives the compilation unit's primary type from the storage file name.
+     */
+    private File truncatedView(File real, String truncatedContent) throws Exception {
+        File otherDir = new File("src/test/tmp-truncated");
+        otherDir.mkdirs();
+        File shortFile = new File(otherDir, real.getName());
+        try (FileWriter writer = new FileWriter(shortFile)) {
+            writer.write(truncatedContent);
+        }
+        return new File(real.getParentFile(), real.getName()) {
+            @Override
+            public java.nio.file.Path toPath() {
+                return shortFile.toPath();
+            }
+        };
+    }
+
+    @Test
+    public void testHeaderScanFallsBackToDeclarationLine() throws Exception {
+        // The real file (seen by the parser) has the declaration and the opening brace on
+        // separate lines; the truncated view (seen via toPath) ends before the brace line,
+        // so the forward scan finds no '{' and the header falls back to the declaration line.
+        File real = toTmpFile("NoBody", "package de.spraener.test;\n\ninterface NoBody\n{\n}\n");
+        File fake = truncatedView(real, "package de.spraener.test;\n\ninterface NoBody\n");
+        try {
+            List<PxChunk> chunkList = uut.chunk(fake).toList();
+            assertThat(chunkList).anyMatch(c -> c.getId().equals("de.spraener.test.NoBody"));
+        } finally {
+            real.delete();
+            new File("src/test/tmp-truncated", real.getName()).delete();
+        }
+    }
+
+    @Test
+    public void testTypeRangeBeyondReadLines() throws Exception {
+        // The parser (FileInputStream via File.getPath) sees the full file, but readAllLines
+        // (via File.toPath) sees a truncated view: the type's range starts beyond the last
+        // read line, so the header scanner clamps to the last line.
+        File real = toTmpFile("LateType", "package de.spraener.test;\n\nclass LateType {\n}\n");
+        File fake = truncatedView(real, "package de.spraener.test;\n");
+        try {
+            List<PxChunk> chunkList = uut.chunk(fake).toList();
+            assertThat(chunkList).anyMatch(c -> c.getId().equals("de.spraener.test.LateType"));
+        } finally {
+            real.delete();
+            new File("src/test/tmp-truncated", real.getName()).delete();
+        }
+    }
 }

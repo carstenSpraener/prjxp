@@ -1,5 +1,6 @@
 package de.spraener.prjxp.lpcsharp;
 
+import de.spraener.prjxp.common.graph.GraphMetadata;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.model.PxFileType;
@@ -309,7 +310,7 @@ public class CSharpCodeChunker implements PxChunker {
                 return;
             }
             String name = nameNode.getText();
-            String idSuffix = name + "(" + paramListText(m.parameter_list()) + ")";
+            String idSuffix = name + "(" + CSharpMemberIds.paramListText(m.parameter_list()) + ")";
             emitMember(m, CSharpCodeSection.METHOD, idSuffix, name, collapsed(m), chunks);
         } else if (ctx.constructor_declaration() != null) {
             CSharpParser.Constructor_declarationContext c = ctx.constructor_declaration();
@@ -318,7 +319,7 @@ public class CSharpCodeChunker implements PxChunker {
                 return;
             }
             String name = nameNode.getText();
-            String idSuffix = name + "(" + paramListText(c.parameter_list()) + ")";
+            String idSuffix = name + "(" + CSharpMemberIds.paramListText(c.parameter_list()) + ")";
             emitMember(c, CSharpCodeSection.CONSTRUCTOR, idSuffix, name, collapsed(c), chunks);
         }
         // conversion_operator_declaration / destructor_declaration /
@@ -336,7 +337,7 @@ public class CSharpCodeChunker implements PxChunker {
             emitMember(p, CSharpCodeSection.PROPERTY, name, name, collapsed(p), chunks);
         } else if (ctx.indexer_declaration() != null) {
             CSharpParser.Indexer_declarationContext ix = ctx.indexer_declaration();
-            String idSuffix = "this(" + paramListText(ix.bracketed_parameter_list()) + ")";
+            String idSuffix = "this(" + CSharpMemberIds.paramListText(ix.bracketed_parameter_list()) + ")";
             emitMember(ix, CSharpCodeSection.INDEXER, idSuffix, "this", collapsed(ix), chunks);
         } else if (ctx.event_declaration() != null) {
             CSharpParser.Event_declarationContext e = ctx.event_declaration();
@@ -388,6 +389,7 @@ public class CSharpCodeChunker implements PxChunker {
                 c -> c.setParent(parentFqn),
                 c -> c.setFile(absPath),
                 c -> c.getMetadata().put(CSharpCodeSection.METADATA_KEY, CSharpCodeSection.TYPE_FRAME.getName()),
+                c -> c.getMetadata().put(GraphMetadata.GRAPH_NODE, fqn),
                 c -> SymbolMetadata.applyClass(c.getMetadata(), CSharpCodeSection.TYPE_FRAME.getName(), fqn, name)
         )));
     }
@@ -413,6 +415,7 @@ public class CSharpCodeChunker implements PxChunker {
                 c -> c.setParent(container),
                 c -> c.setFile(absPath),
                 c -> c.getMetadata().put(CSharpCodeSection.METADATA_KEY, section.getName()),
+                c -> c.getMetadata().put(GraphMetadata.GRAPH_NODE, id),
                 c -> SymbolMetadata.applyMethod(c.getMetadata(), section.getName(),
                         container == null ? "" : container, memberName, declaration)
         )));
@@ -572,52 +575,6 @@ public class CSharpCodeChunker implements PxChunker {
         }
         TerminalNode name = declarators.get(0).IDENTIFIER_TOKEN();
         return name == null ? null : name.getText();
-    }
-
-    private String paramListText(CSharpParser.Parameter_listContext pl) {
-        if (pl == null) {
-            return "";
-        }
-        return paramListText(pl.parameter());
-    }
-
-    private String paramListText(CSharpParser.Bracketed_parameter_listContext bpl) {
-        if (bpl == null) {
-            return "";
-        }
-        return paramListText(bpl.parameter());
-    }
-
-    private String paramListText(List<CSharpParser.ParameterContext> params) {
-        if (params.isEmpty()) {
-            return "";
-        }
-        List<String> parts = new ArrayList<>();
-        for (CSharpParser.ParameterContext p : params) {
-            parts.add(paramText(p));
-        }
-        return String.join(", ", parts);
-    }
-
-    /** {@code type name} of one parameter (attributes/modifiers/defaults excluded). */
-    private String paramText(CSharpParser.ParameterContext p) {
-        StringBuilder sb = new StringBuilder();
-        if (p.type() != null) {
-            sb.append(p.type().getText());
-        }
-        TerminalNode name = p.IDENTIFIER_TOKEN();
-        if (name != null) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(name.getText());
-        } else if (p.ARGLIST() != null) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(p.ARGLIST().getText());
-        }
-        return sb.toString();
     }
 
     /** Error listener that counts syntax errors instead of printing them. */

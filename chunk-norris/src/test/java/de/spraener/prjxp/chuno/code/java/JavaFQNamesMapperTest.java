@@ -68,4 +68,30 @@ class JavaFQNamesMapperTest {
         assertThat(mapper.getFQName("Rec", "demo", List.of()))
                 .isEqualTo("demo.Rec");
     }
+
+    @Test
+    void nullRootDirMustBeSwallowedByTheOuterCatch() {
+        ProjectDefinition pd = new ProjectDefinition();
+        pd.setName("p");
+        // no rootDir -> Path.of(null) throws inside Files.walk -> caught + logged
+        mapper = new JavaFQNamesMapper(new JavaParserFactory());
+        assertThatCode(() -> mapper.fillFQNamesMap(new SpringPreWalkEvent<>(new PrjXPConfig(), pd)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void explicitImportMustWinOverSamePackageGuess() throws Exception {
+        Files.writeString(root.resolve("Foo.java"),
+                "package demo;\npublic class Foo {}\n");
+
+        mapper = new JavaFQNamesMapper(new JavaParserFactory());
+        mapper.fillFQNamesMap(eventFor(root));
+
+        // from a different package, only the explicit import resolves the FQN
+        assertThat(mapper.getFQName("Foo", "other.pkg", List.of("demo.Foo")))
+                .isEqualTo("demo.Foo");
+        // a wildcard import of the package also resolves
+        assertThat(mapper.getFQName("Foo", "other.pkg", List.of("demo.*")))
+                .isEqualTo("demo.Foo");
+    }
 }

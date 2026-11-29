@@ -6,7 +6,7 @@
 | **Chunk** / **Chunking** | Decomposition of a file into `PxChunk`s. In prjxp this is *structural* (AST-based for code) rather than a blind sliding window. |
 | **Chunker** | A `PxChunker` implementation (or `@Chunker`-annotated method) that converts one file into a stream of chunks for a given `PxFileType`. |
 | **Broker** (`ChunkerBroker`) | A registry of chunkers; discovered via Java `ServiceLoader` and classpath scanning. `ChunkerFactory` aggregates all brokers (incl. `LanguagePackBroker`) for file→chunker selection. |
-| **LanguagePack** | The unit that bundles everything prjxp needs for one language: a chunking side (`findPxChunkers`/`listPostWalkChunkers`), a retrieval side (`retriever`) and the MIME type. Built-in packs are Spring beans; external packs come from plugin JARs. |
+| **LanguagePack** | The unit that bundles everything prjxp needs for one language: a chunking side (`findPxChunkers`/`listPostWalkChunkers`), a retrieval side (`retriever`), optional readers (`fileViewProvider`) and an optional code graph (`codeGraph`, driven by the host's `CodeGraphCoordinator`), plus the MIME type. Built-in packs are Spring beans; external packs come from plugin JARs. |
 | **Language pack plugin** | A fat JAR in the plugin directory (`./language-packs`) that provides a `LanguagePack` via the `LanguagePackProvider` SPI. Loaded at startup into its own isolating class loader (parent-first for `de.spraener.prjxp.**` + `org.slf4j.**`, child-first otherwise); never a Spring bean. |
 | **LanguagePackRegistry** | The single resolved view over all packs (built-in + plugin, plugin wins on language conflict) in prjxp-common; consumed by chunking, retrieval and the grep language filter. |
 | **LanguagePackBroker** | The chunk-norris broker that exposes pack chunkers to the `ChunkerFactory` selection logic. |
@@ -23,6 +23,11 @@
 | **Skeleton mode** | `vectorSearch` behavior for *non-hit* methods: only the signature is shown (bodies are replaced by signatures) to keep context small. |
 | **Embedding prefix** | Text (e.g. `package ClassName`) prepended to a chunk's content before embedding, to disambiguate identical methods in different classes. |
 | **Symbol metadata** | Index fields written by code chunkers (Java, C#; `symbol_fqn`, `symbol_name`, `symbol_type`, `symbol_container_fqn`, `symbol_signature_hash`) enabling deterministic lookup for `readBySignature`. |
+| **Code graph** | The typed relationship graph of a project, produced optionally by language packs during chunking (`CodeGraphBuilder`), weighted and merged by the host, persisted as `<jsonlBase>.graph.json`. Consumed by the `graph*` MCP tools. Today Java and C#. |
+| **Graph node id** | The identity of a graph node — deliberately identical to the chunk id (`FQN` / `FQN#method(params)` for Java, `Namespace.Type` / `Namespace.Type.Method(params)` for C#). This identity lets the host stamp `graph_node` without a mapping table. |
+| **`graph_node`** | Chunk metadata key holding the graph node id of the chunk; input for Leiden enrichment and for the graph tools' chunk→node lookup. |
+| **Leiden cluster** | Community cluster id assigned by the host weighting (`leiden_cluster_id`, `leiden_weight`), stamped on type-level chunks; prefixed with the language in multi-language projects (`java:c0`). |
+| **Precision-first resolution** | Graph builders emit an edge only when the target resolves to exactly one project-internal symbol; ambiguous or external names produce no edge. |
 | **File view** | A complete source rendering of one file reconstructed from its index chunks by a language-specific `FileViewProvider` (splicing frames, methods and docs at their line coordinates). A *view*, not a byte-identical file. |
 | **JSONL** | JSON Lines — the pipeline transfer format: one `PxChunk` per line, streamable and pipe-able; optionally AES-256-GCM encrypted. |
 | **Transfer (modes)** | Tibed's `STORE` / `EXPORT` / `IMPORT` modes; EXPORT/IMPORT move (optionally encrypted) records between machines for offline embedding. |

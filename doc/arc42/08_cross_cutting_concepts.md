@@ -28,6 +28,11 @@ methodDoc|field|property|event|indexer|usings|…`), and the symbol keys from
 `SymbolMetadata`: `symbol_fqn`, `symbol_name`, `symbol_type`, `symbol_container_fqn`,
 `symbol_signature_hash` (SHA-256 of the declaration — overload-safe).
 
+**Graph metadata** (`GraphMetadata`): `graph_node` — the graph node id of the chunk, which
+is identical to the chunk's logical id; `leiden_cluster_id` / `leiden_weight` — written by
+the host in post-walk enrichment, **type-level chunks only** (method chunks are skipped on
+purpose). A chunk of a language without `codeGraph()` carries none of these keys.
+
 Any other metadata key is stored under `pxchunk_metadata.<key>` in the index.
 
 ## 8.2 JSONL as the Pipeline Transfer Format
@@ -110,7 +115,40 @@ reports its effective similarity threshold + fallback round count.
 - `spring.main.allow-bean-definition-overriding=true` is set to tolerate the overlapping
   component scans.
 
-## 8.9 MCP Client Infrastructure (prjxp-common)
+## 8.9 Code Graph (typed neighbourhood)
+
+The code graph is an **optional language-pack capability** (`LanguagePack#codeGraph()`),
+built during the same walk as the chunks and consumed by the `graph*` MCP tools.
+
+**Contracts**
+
+| Aspect | Rule |
+|---|---|
+| Builder lifecycle | host-driven: `beginRun(projectRoot)` → `process(file)` for matching files → `build()`; the builder returns the **raw** graph |
+| Node identity | node id **==** chunk id (`Namespace.Type`, `Namespace.Type.Method(int a, int b)`) — the host stamps `graph_node` and derives `leiden_cluster_id`/`leiden_weight` from it |
+| Weighting | host-side (`CodeGraphCoordinator`): per-language weighting, node dedupe by id (first wins), then merge; only cluster ids are prefixed (`java:c0`) in multi-language projects |
+| Artifacts | `<jsonlBase>.graph.json` (nodes + edges) and `<jsonlBase>.ast-neighbours.json`, optionally encrypted like the JSONL |
+| Resolution | **precision first**: only project-internal targets with an unambiguous name produce an edge; anything else is dropped (never guessed) |
+| Enrichment | `ChunkProcess` stamps Leiden cluster/weight on **type-level** chunks only; method chunks are skipped by design |
+
+**Edge types** (`EdgeType`): `CONTAINS` (type → member), `EXTENDS` (class/record/struct
+base, interface → interface), `IMPLEMENTS` (interface targets, enums), `FIELD`, `PARAM`,
+`RETURN`, `GENERIC_ARG`, `ANNOTATION`, `CALL` (resolved receiver + arity), `IMPORT`
+(reserved for languages that model imports as edges; the C# pack deliberately emits none).
+Base-list edges are classified by the **resolved target**, not by position.
+
+**Consumers:** `ProjectGraphStore` loads the artifact per project (mtime-invalidated);
+`FileGraphService` resolves a symbol against node ids (exact → suffix, including bare
+method names), and serves `contentLevel=FULL` (paged edge lists) or `AGGREGATED`
+(edges collapsed to module/class groups; method ids reduced to their declaring type, which
+is language-agnostic since both `FQN#method` and `Namespace.Type.Method(params)` are
+handled).
+
+**Current coverage:** Java (built-in `JavaCodeGraphBuilder`) and C# (`lp-csharp`
+plugin). TypeScript, Visual Basic and GDScript have no `codeGraph()` yet — their chunks
+carry no `graph_node` and never appear in graph queries.
+
+## 8.10 MCP Client Infrastructure (prjxp-common)
 
 `McpClientManager` initializes MCP clients at startup from `PrjXPConfig.mcpServers[]`.
 Two transport types are supported:

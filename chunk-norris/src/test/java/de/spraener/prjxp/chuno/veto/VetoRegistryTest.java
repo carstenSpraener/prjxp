@@ -1,5 +1,6 @@
 package de.spraener.prjxp.chuno.veto;
 
+import de.spraener.prjxp.common.annotations.ChunkVeto;
 import de.spraener.prjxp.common.config.ProjectDefinition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,5 +50,54 @@ class VetoRegistryTest {
         boolean result = registry.shouldVeto(path, def);
 
         assertThat(result).isFalse();
+    }
+
+    @Test
+    void registeredVetoReturningTrueVetoesThePath() {
+        registry.postProcessAfterInitialization(new AlwaysVetoes(), "alwaysVetoes");
+
+        assertThat(registry.shouldVeto(Path.of("src/Test.vb"))).isTrue();
+    }
+
+    @Test
+    void throwingVetoMethodIsSwallowedAndCountsAsNoVeto() {
+        registry.postProcessAfterInitialization(new AlwaysThrows(), "alwaysThrows");
+
+        assertThat(registry.shouldVeto(Path.of("src/Test.vb"))).isFalse();
+    }
+
+    @Test
+    void nonBooleanOrWrongArityMethodsAreNotRegistered() {
+        registry.postProcessAfterInitialization(new NotAVeto(), "notAVeto");
+
+        assertThat(registry.shouldVeto(Path.of("src/Test.vb"))).isFalse();
+    }
+
+    // ------------------------------------------------------------------ fixtures
+
+    public static class AlwaysVetoes {
+        @ChunkVeto
+        public boolean vetoEverything(Path p) {
+            return true;
+        }
+    }
+
+    public static class AlwaysThrows {
+        @ChunkVeto
+        public boolean broken(Path p) {
+            throw new IllegalStateException("veto boom");
+        }
+    }
+
+    public static class NotAVeto {
+        @ChunkVeto
+        public String notBoolean(Path p) {
+            return "nope";
+        }
+
+        @ChunkVeto
+        public boolean wrongArity(Path p, Path q) {
+            return true;
+        }
     }
 }

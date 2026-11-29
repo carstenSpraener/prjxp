@@ -163,4 +163,17 @@ class DirectoryVetosTest {
 
         assertThat(v.isSourceDirectory(Path.of("src/Main.java"))).isFalse();
     }
+
+    // ------------------------------------------------------------------ toSet
+
+    @Test
+    void toSetSplitsTrimsAndLowerCases() {
+        assertThat(DirectoryVetos.toSet(" Node_Modules , .git ,,dist"))
+                .containsExactlyInAnyOrder("node_modules", ".git", "dist");
+    }
+
+    @Test
+    void toSetWithNullYieldsEmptySet() {
+        assertThat(DirectoryVetos.toSet(null)).isEmpty();
+    }
 }

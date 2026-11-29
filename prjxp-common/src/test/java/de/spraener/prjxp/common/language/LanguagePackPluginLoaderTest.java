@@ -176,6 +176,28 @@ class LanguagePackPluginLoaderTest {
     }
 
     @Test
+    void loadedPackExposesCodeGraphCapability() throws IOException {
+        PluginJarBuilder.build(pluginDir, "good", GOOD_SOURCES, GOOD_PROVIDER);
+
+        LanguagePack pack = loader(pluginDir.toFile()).loadAll().get(0);
+
+        assertThat(pack.codeGraph()).isPresent();
+    }
+
+    @Test
+    void graphContractViolationIsDetectedAtLoadTime() throws IOException {
+        PluginJarBuilder.build(pluginDir, "graph-contract-violation",
+                List.of("de/spraener/prjxp/pluginfix/graphviolation/GraphContractViolatingProvider.java"),
+                "de.spraener.prjxp.pluginfix.graphviolation.GraphContractViolatingProvider");
+
+        List<LanguagePack> packs = loader(pluginDir.toFile()).loadAll();
+
+        assertThat(packs).isEmpty();
+        assertThat(logAppender.list).anyMatch(e -> e.getLevel() == Level.ERROR
+                && e.getFormattedMessage().contains("contract validation failed"));
+    }
+
+    @Test
     void contractViolationIsDetectedAtLoadTime() throws IOException {
         PluginJarBuilder.build(pluginDir, "contract-violation",
                 List.of("de/spraener/prjxp/pluginfix/contractviolation/ContractViolatingProvider.java"),

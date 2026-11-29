@@ -10,11 +10,15 @@ import de.spraener.prjxp.gldrtrvr.DependencyCompactorTest;
 import de.spraener.prjxp.gldrtrvr.chunks.ChunkRankingService;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -56,6 +60,29 @@ class TypeScriptRetrieverTest {
         when(rankingService.rank(any(PxChunk.class))).thenReturn(1.0);
         // maxDependencyEntries defaults to 10 (Spring injects the @Value in production)
         return new TypeScriptRetriever(provider, rankingService);
+    }
+
+    /** A TypeScript chunk with an explicit part/total and code section. */
+    private PxChunk tsChunk(String id, int part, int total, String content, String section) {
+        return PxChunk.create(
+                c -> c.setId(id),
+                c -> c.setPart(part),
+                c -> c.setTotal(total),
+                c -> c.setContent(content),
+                c -> c.getMetadata().put("typescript_code_section", section));
+    }
+
+    /** A mock DAO that serves the given chunks grouped by id (mutable lists for in-place combine). */
+    private PxChunkDao mockDaoWith(PxChunk... chunks) {
+        PxChunkDao dao = mock(PxChunkDao.class);
+        Map<String, List<PxChunk>> byId = new HashMap<>();
+        for (PxChunk c : chunks) {
+            byId.computeIfAbsent(c.getId(), k -> new ArrayList<>()).add(c);
+        }
+        for (var e : byId.entrySet()) {
+            when(dao.findById(e.getKey())).thenReturn(new ArrayList<>(e.getValue()));
+        }
+        return dao;
     }
 
     @Test
@@ -272,5 +299,169 @@ class TypeScriptRetrieverTest {
         // com/example/Other.tsFactory" contains the dep header as a prefix, but the factory
         // pointer does NOT contain the dep pointer (a bare contains(parent) would have suppressed it).
         assertThat(prompt).contains("→ graphNode(\"com/example/Other.ts\")");
+    }
+
+    // ---- empty / error paths of buildPromptForFindings ----
+
+    @Test
+    void buildPromptForFindingsWithEmptyFindingsReturnsEmptyPrompt() {
+        TypeScriptRetriever retriever = retrieverWith(mock(PxChunkDao.class));
+
+        assertThat(retriever.buildPromptForFindings("proj", List.of(), params).toString()).isEmpty();
+    }
+
+    @Test
+    void buildPromptForFindingsFiltersOutNonTypeScriptChunks() {
+        PxChunk nonTs = PxChunk.create(
+                c -> c.setId("plain.txt"),
+                c -> c.setContent("some text"),
+                c -> c.setTotal(1));
+        TypeScriptRetriever retriever = retrieverWith(mock(PxChunkDao.class));
+
+        assertThat(retriever.buildPromptForFindings("proj", List.of(new ScoredChunk(nonTs, 1.0)), params).toString()).isEmpty();
+    }
+
+    @Test
+    void retrieveSearchHitsReturnsEmptyList() {
+        TypeScriptRetriever retriever = retrieverWith(mock(PxChunkDao.class));
+
+        assertThat(retriever.retrieveSearchHits("proj", List.of())).isEmpty();
+    }
+
+    // ---- chunk preparation: multi-part reassembly from the DAO ----
+
+    @Test
+    void multiPartChunkLoadsMissingPartsFromDao() {
+        PxChunk part0 = tsChunk("com/example/Foo.ts", 0, 2, "PART0", "classFrame");
+        PxChunk part1 = tsChunk("com/example/Foo.ts", 1, 2, "PART1", "classFrame");
+        PxChunkDao dao = mockDaoWith(part0, part1);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        // only part0 in the findings; total=2 > 1 -> the missing part is loaded from the DAO
+        String prompt = retriever.buildPromptForFindings("proj", List.of(new ScoredChunk(part0, 1.0)), params).toString();
+
+        assertThat(prompt).contains("PART0").contains("PART1");
+    }
+
+    // ---- modifyPromptByChunk: METHOD / METHOD_DOC / default branches ----
+
+    @Test
+    void methodChunkInsertsJsDocAndReplacesSignature() {
+        // the class frame (root) carries the signature "bar" so the METHOD child can splice into it
+        PxChunk classFrame = tsChunk("Foo", 0, 1, "bar() {}", "classFrame");
+        PxChunk method = tsChunk("Foo.bar", 0, 1, "METHOD-BODY", "method");
+        method.setParent("Foo");
+        PxChunk jsDoc = tsChunk("Foo.bar.jsdoc", 0, 1, "JSDOC-MARKER", "methodDoc");
+        PxChunkDao dao = mockDaoWith(classFrame, method, jsDoc);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        String prompt = retriever.buildPromptForFindings("proj",
+                List.of(new ScoredChunk(classFrame, 1.0), new ScoredChunk(method, 1.0)), params).toString();
+
+        assertThat(prompt).contains("JSDOC-MARKER");   // jsDoc inserted before the signature
+        assertThat(prompt).contains("METHOD-BODY");    // signature replaced by the method body
+    }
+
+    @Test
+    void methodChunkWithoutJsDocOnlyReplacesSignature() {
+        PxChunk classFrame = tsChunk("Foo", 0, 1, "bar() {}", "classFrame");
+        PxChunk method = tsChunk("Foo.bar", 0, 1, "METHOD-BODY", "method");
+        method.setParent("Foo");
+        PxChunkDao dao = mockDaoWith(classFrame, method);   // no jsDoc chunk -> findById empty
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        String prompt = retriever.buildPromptForFindings("proj",
+                List.of(new ScoredChunk(classFrame, 1.0), new ScoredChunk(method, 1.0)), params).toString();
+
+        assertThat(prompt).contains("METHOD-BODY");
+        assertThat(prompt).doesNotContain("JSDOC-MARKER");
+    }
+
+    @Test
+    void methodDocChunkIsInsertedBeforeSignature() {
+        PxChunk classFrame = tsChunk("Foo", 0, 1, "baz() {}", "classFrame");
+        PxChunk methodDoc = tsChunk("Foo.baz", 0, 1, "DOC-CONTENT", "methodDoc");
+        methodDoc.setParent("Foo");
+        PxChunkDao dao = mockDaoWith(classFrame, methodDoc);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        String prompt = retriever.buildPromptForFindings("proj",
+                List.of(new ScoredChunk(classFrame, 1.0), new ScoredChunk(methodDoc, 1.0)), params).toString();
+
+        assertThat(prompt).contains("DOC-CONTENT");
+    }
+
+    @Test
+    void importsSectionContributesNothingToPrompt() {
+        PxChunk imports = tsChunk("Foo", 0, 1, "import x from 'y'", "imports");
+        PxChunkDao dao = mockDaoWith(imports);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        String prompt = retriever.buildPromptForFindings("proj", List.of(new ScoredChunk(imports, 1.0)), params).toString();
+
+        assertThat(prompt).isEmpty();   // default case: no modification
+    }
+
+    @Test
+    void methodChunkWithoutContextThrowsBecauseSignatureMissing() {
+        // A METHOD chunk that is its own root: the prompt is empty, so the signature ("bar")
+        // is not found and insertBefore() throws (current, documented behavior).
+        PxChunk method = tsChunk("Foo.bar", 0, 1, "METHOD-BODY", "method");
+        PxChunk jsDoc = tsChunk("Foo.bar.jsdoc", 0, 1, "JSDOC-MARKER", "methodDoc");
+        PxChunkDao dao = mockDaoWith(method, jsDoc);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        assertThatThrownBy(() -> retriever.buildPromptForFindings("proj",
+                List.of(new ScoredChunk(method, 1.0)), params))
+                .isInstanceOf(StringIndexOutOfBoundsException.class);
+    }
+
+    // ---- combineChunksByID (currently unused private helper, exercised via reflection) ----
+
+    @SuppressWarnings("unchecked")
+    private List<PxChunk> invokeCombineChunksByID(TypeScriptRetriever retriever, PxChunkDao dao, PxChunk... chunks) throws Exception {
+        Method m = TypeScriptRetriever.class.getDeclaredMethod("combineChunksByID", PxChunkDao.class, List.class);
+        m.setAccessible(true);
+        return (List<PxChunk>) m.invoke(retriever, dao, List.of(chunks));
+    }
+
+    @Test
+    void combineChunksByIddLoadsMissingPartsFromDao() throws Exception {
+        PxChunk part0 = tsChunk("Foo.ts", 0, 2, "PART0", "classFrame");
+        PxChunk part1 = tsChunk("Foo.ts", 1, 2, "PART1", "classFrame");
+        PxChunkDao dao = mockDaoWith(part0, part1);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        List<PxChunk> result = invokeCombineChunksByID(retriever, dao, part0);   // only part0 in findings
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getContent()).contains("PART0").contains("PART1");
+    }
+
+    @Test
+    void combineChunksByIDCombinesCompleteChunksDirectly() throws Exception {
+        PxChunk part0 = tsChunk("Foo.ts", 0, 2, "PART0", "classFrame");
+        PxChunk part1 = tsChunk("Foo.ts", 1, 2, "PART1", "classFrame");
+        PxChunkDao dao = mockDaoWith(part0, part1);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        List<PxChunk> result = invokeCombineChunksByID(retriever, dao, part0, part1);   // both parts present
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getContent()).contains("PART0").contains("PART1");
+    }
+
+    @Test
+    void combineChunksByIDFiltersOutNonTypeScriptChunks() throws Exception {
+        PxChunk nonTs = PxChunk.create(
+                c -> c.setId("plain.txt"),
+                c -> c.setContent("x"),
+                c -> c.setTotal(1));
+        PxChunkDao dao = mock(PxChunkDao.class);
+        TypeScriptRetriever retriever = retrieverWith(dao);
+
+        List<PxChunk> result = invokeCombineChunksByID(retriever, dao, nonTs);
+
+        assertThat(result).isEmpty();
     }
 }

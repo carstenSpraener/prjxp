@@ -3,19 +3,19 @@ plugins {
 }
 
 // JaCoCo Coverage-Ratchets pro Modul (LINE COVEREDRATIO).
-// Die Werte liegen bewusst unter dem aktuellen Stand (gemessen in DockerHub Phase 02):
-//   prjxp-common: 92.3% · chunk-norris: 71.7% · tibed: 57.5%
-//   golden-retriever: 40.6% · lucene-store: 79.0% · docpipe: 94.8% · mcp-server: 87.6%
+// Die Werte liegen bewusst ~3 Punkte unter dem aktuellen Stand (gemessen 2026-11-28, lokaler Full-Build):
+//   prjxp-common: 90.9% · chunk-norris: 98.8% · tibed: 89.0% · golden-retriever: 95.9%
+//   lucene-store: 86.1% · docpipe: 98.6% · mcp-server: 89.2% · mcp-proxy: 88.4%
 // Nur nach oben rücken, wenn Legacy-Code getestet wurde — nie senken.
 def coverageRatchets = [
-        'prjxp-common'     : 0.85,
-        'chunk-norris'     : 0.70,
-        'tibed'            : 0.55,
-        'golden-retriever' : 0.35,
-        'lucene-store'     : 0.75,
-        'docpipe'          : 0.80,   // >80% LOC-Ziel erreicht (gemessen 94.8%)
-        'mcp-server'       : 0.80,  // strikt: hier landet der DockerHub-Code
-        'mcp-proxy'        : 0.80   // stdio -> streamable-http Bridge, kein Spring
+        'prjxp-common'     : 0.87,
+        'chunk-norris'     : 0.95,
+        'tibed'            : 0.86,
+        'golden-retriever' : 0.92,
+        'lucene-store'     : 0.83,
+        'docpipe'          : 0.95,   // gemessen 98.6%
+        'mcp-server'       : 0.86,  // strikt: hier landet der DockerHub-Code
+        'mcp-proxy'        : 0.85   // stdio -> streamable-http Bridge, kein Spring
 ]
 
 subprojects {
@@ -23,7 +23,7 @@ subprojects {
     apply plugin: 'jacoco'
 
     group = 'de.spraener.prjxp'
-    version = '0.9.1'
+    version = '0.9.2'
 
     apply plugin: 'java'
 
