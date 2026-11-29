@@ -4,6 +4,20 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
+## [0.9.3] — 2026-11-29
+
+Patch release: 0.9.2 shipped its images, but its `Java CI with Gradle` run failed
+because a test JVM was forced into non-headless mode. This release fixes that and
+contains the same code as 0.9.2.
+
+### Fixed
+
+- **Tests no longer force `java.awt.headless=false`.** The property was set globally on
+  every test JVM; on headless CI runners PDFBox/AWT rendering then tried to reach an X11
+  display and failed (`java.awt.AWTError` in `Pdf2ImageConversionAgentTest`, added after
+  0.9.1 and therefore first executed on the release merge). The JVM now auto-detects:
+  headless on CI, display on developer machines — local behavior is unchanged.
+
 ## [0.9.2] — 2026-11-29
 
 C# becomes a first-class graph language: the `lp-csharp` plugin now ships a
