@@ -2,6 +2,7 @@ package de.spraener.prjxp.chuno;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.spring.SpringPreWalkEvent;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
@@ -9,9 +10,6 @@ import de.spraener.prjxp.common.errorlog.PxLogService;
 import de.spraener.prjxp.common.config.ProjectDefinition;
 import de.spraener.prjxp.common.graph.CodeGraphIo;
 import de.spraener.prjxp.common.graph.GraphMetadata;
-import de.spraener.prjxp.common.language.CodeGraphBuilder;
-import de.spraener.prjxp.common.language.LanguagePack;
-import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.GraphEdge;
 import de.spraener.prjxp.common.model.GraphNode;
@@ -34,7 +32,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,7 +47,7 @@ public class ChunkProcess {
     private final JsonMapper jsonMapper = new JsonMapper();
     private final PrjXPConfig cfg;
     private final TransferPasswordResolver transferPasswordResolver;
-    private final LanguagePackRegistry languagePackRegistry;
+    private final CodeGraphCoordinator codeGraphCoordinator;
 
     /** Maximum number of AST neighbours per chunk in the sidecar artifact. */
     static final int MAX_AST_NEIGHBOURS = 10;
@@ -75,6 +72,7 @@ public class ChunkProcess {
                 cfg.getTransfer().getEncrypt(), cfg.getTransfer().getPasswordEnv());
         final PrintStream out = createWriter(pd, session);
         eventPublisher.publishEvent(new SpringPreWalkEvent<>(cfg, pd));
+        codeGraphCoordinator.beginRun(pd);
 
         Files.walk(Path.of(pd.getRootDir()))
                 .filter(Files::isRegularFile)
@@ -160,6 +158,7 @@ public class ChunkProcess {
 
     protected void handlePath(PrintStream out, ProjectDefinition pd, Path p) {
         final Path rootPath = Path.of(pd.getRootDir()).toAbsolutePath().normalize();
+        final Map<String, GraphNode> graphNodes = weightedGraphNodes();
         factory.createChunker(p.toFile())
                 .filter(c -> !(c instanceof FullTextChunker) || pd.isFulltext())
                 .parallel()
@@ -168,6 +167,7 @@ public class ChunkProcess {
                     String relPath = toProjectRelativePath(rootPath, chunk.getFile());
                     chunk.setFile(relPath);
                     rebaseIdToProjectPath(chunk, relPath, p.getFileName().toString());
+                    enrichWithLeiden(chunk, graphNodes);
                     String graphNode = chunk.getMetadata().get(GraphMetadata.GRAPH_NODE);
                     if (graphNode != null && !graphNode.isBlank()) {
                         nodeToChunkId.put(graphNode, chunk.getId());
@@ -238,18 +238,9 @@ public class ChunkProcess {
         out.flush();
     }
 
-    /** The first language pack that produced a weighted graph this run, or null. */
+    /** The weighted code graph produced by the coordinator this run, or null. */
     private CodeGraph weightedGraph() {
-        if (languagePackRegistry == null) return null;
-        for (LanguagePack pack : languagePackRegistry.all()) {
-            if (pack == null) continue;
-            Optional<CodeGraphBuilder> builder = pack.codeGraph();
-            if (builder != null && builder.isPresent()) {
-                Optional<CodeGraph> graph = builder.get().weightedGraph();
-                if (graph != null && graph.isPresent()) return graph.get();
-            }
-        }
-        return null;
+        return codeGraphCoordinator.weightedGraph().orElse(null);
     }
 
     private Map<String, GraphNode> weightedGraphNodes() {
@@ -257,12 +248,21 @@ public class ChunkProcess {
         return graph == null ? Map.of() : graph.nodeById();
     }
 
-    /** Stamps Leiden cluster/weight onto a post-walk chunk from its parent type node (method nodes are skipped). */
+    /**
+     * Stamps Leiden cluster/weight onto a chunk, language-agnostic: the node is resolved from the
+     * chunk's {@code graph_node} metadata (falling back to its parent type), and method nodes are
+     * skipped. An existing {@code leiden_cluster_id} is never overwritten.
+     */
     private void enrichWithLeiden(PxChunk chunk, Map<String, GraphNode> graphNodes) {
-        if (chunk == null || chunk.getParent() == null || graphNodes.isEmpty()) return;
-        GraphNode node = graphNodes.get(chunk.getParent());
+        if (chunk == null || graphNodes.isEmpty()) return;
+        String nodeId = chunk.getMetadata().get(GraphMetadata.GRAPH_NODE);
+        if (nodeId == null || nodeId.isBlank()) nodeId = chunk.getParent();
+        if (nodeId == null) return;
+        GraphNode node = graphNodes.get(nodeId);
         if (node == null || node.isMethod()) return;
-        if (node.clusterId() != null) chunk.getMetadata().put(GraphMetadata.LEIDEN_CLUSTER_ID, node.clusterId());
+        if (!chunk.getMetadata().containsKey(GraphMetadata.LEIDEN_CLUSTER_ID) && node.clusterId() != null) {
+            chunk.getMetadata().put(GraphMetadata.LEIDEN_CLUSTER_ID, node.clusterId());
+        }
         chunk.getMetadata().put(GraphMetadata.LEIDEN_WEIGHT, String.valueOf(node.weight()));
     }
 

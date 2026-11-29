@@ -1,10 +1,8 @@
 package de.spraener.prjxp.chuno.code.java;
 
 import de.spraener.prjxp.chuno.spring.SpringPreWalkEvent;
-import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
-import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.EdgeType;
 import de.spraener.prjxp.common.model.GraphEdge;
@@ -15,13 +13,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * Plain-JUnit tests for {@link JavaCodeGraphBuilder} (no Spring context). The real
@@ -35,7 +29,6 @@ class JavaCodeGraphBuilderTest {
     private JavaFQNamesMapper mapper;
     private JavaCodeGraphBuilder builder;
     private ProjectDefinition pd;
-    private VetoRegistry vetoRegistry;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -86,14 +79,11 @@ class JavaCodeGraphBuilderTest {
         mapper = new JavaFQNamesMapper(new JavaParserFactory());
         mapper.fillFQNamesMap(new SpringPreWalkEvent<>(new PrjXPConfig(), pd));
 
-        vetoRegistry = mock(VetoRegistry.class);
-        when(vetoRegistry.shouldVeto(any(Path.class), any(ProjectDefinition.class))).thenReturn(false);
-        builder = new JavaCodeGraphBuilder(mapper, new LeidenWeighter(), vetoRegistry, new JavaParserFactory());
-        builder.setRootDir(root);
+        builder = new JavaCodeGraphBuilder(mapper, new JavaParserFactory());
     }
 
     private CodeGraph buildAll() {
-        builder.beginRun();
+        builder.beginRun(root);
         builder.process(root.resolve("demo/Base.java").toFile());
         builder.process(root.resolve("demo/Helper.java").toFile());
         builder.process(root.resolve("demo/Service.java").toFile());
@@ -158,23 +148,6 @@ class JavaCodeGraphBuilderTest {
                 .count();
         // h.value() and helper.value() both resolve to demo.Helper#value() -> one deduped edge
         assertThat(callCount).isEqualTo(1);
-    }
-
-    @Test
-    void weightedGraph_emptyBeforeOnPreWalk_presentAfter() {
-        assertThat(builder.weightedGraph()).isEmpty();
-
-        builder.onPreWalk(new SpringPreWalkEvent<>(new PrjXPConfig(), pd));
-
-        Optional<CodeGraph> weighted = builder.weightedGraph();
-        assertThat(weighted).isPresent();
-        CodeGraph graph = weighted.get();
-        assertThat(graph.nodes()).isNotEmpty();
-        assertThat(graph.nodes())
-                .allSatisfy(n -> {
-                    assertThat(n.clusterId()).isNotNull();
-                    assertThat(n.weight()).isBetween(0.0, 1.0);
-                });
     }
 
     @Test
@@ -250,7 +223,7 @@ class JavaCodeGraphBuilderTest {
         Files.writeString(root.resolve("demo/Point.java"),
                 "package demo;\npublic record Point(int x) implements Runnable { public void run() {} }\n");
 
-        builder.beginRun();
+        builder.beginRun(root);
         builder.process(root.resolve("demo/Color.java").toFile());
         builder.process(root.resolve("demo/Point.java").toFile());
         CodeGraph graph = builder.build();
@@ -287,22 +260,11 @@ class JavaCodeGraphBuilderTest {
         Path broken = root.resolve("demo/Broken.java");
         Files.writeString(broken, "package demo; public class Broken {\n"); // missing closing brace
 
-        builder.beginRun();
+        builder.beginRun(root);
         assertThatCode(() -> builder.process(broken.toFile())).doesNotThrowAnyException();
 
         CodeGraph graph = builder.build();
         assertThat(graph.nodes()).isEmpty();
-    }
-
-    @Test
-    void onPreWalk_missingRootDir_doesNotThrow() {
-        pd.setRootDir(root.resolve("does-not-exist").toString());
-
-        assertThatCode(() -> builder.onPreWalk(new SpringPreWalkEvent<>(new PrjXPConfig(), pd)))
-                .doesNotThrowAnyException();
-
-        assertThat(builder.weightedGraph()).isPresent();
-        assertThat(builder.weightedGraph().get().nodes()).isEmpty();
     }
 
     @Test
@@ -338,7 +300,7 @@ class JavaCodeGraphBuilderTest {
         // Re-fill the mapper: setUp filled it before Sub/Tricky/NoExt existed.
         mapper.fillFQNamesMap(new SpringPreWalkEvent<>(new PrjXPConfig(), pd));
 
-        builder.beginRun();
+        builder.beginRun(root);
         builder.process(root.resolve("demo/Base.java").toFile());
         builder.process(root.resolve("demo/Helper.java").toFile());
         builder.process(root.resolve("demo/Service.java").toFile());
@@ -359,10 +321,10 @@ class JavaCodeGraphBuilderTest {
 
     @Test
     void build_withoutRootDir_usesAbsoluteFilePaths() {
-        JavaCodeGraphBuilder noRoot = new JavaCodeGraphBuilder(mapper, new LeidenWeighter(), vetoRegistry, new JavaParserFactory());
-        // no setRootDir call
+        JavaCodeGraphBuilder noRoot = new JavaCodeGraphBuilder(mapper, new JavaParserFactory());
+        // no rootDir: beginRun(null) keeps it null so absolute file paths are used
 
-        noRoot.beginRun();
+        noRoot.beginRun(null);
         noRoot.process(root.resolve("demo/Helper.java").toFile());
         CodeGraph graph = noRoot.build();
 

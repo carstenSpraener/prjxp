@@ -2,6 +2,7 @@ package de.spraener.prjxp.chuno;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
@@ -10,6 +11,7 @@ import de.spraener.prjxp.common.graph.CodeGraphIo;
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.EdgeType;
 import de.spraener.prjxp.common.model.GraphEdge;
@@ -101,7 +103,7 @@ class ChunkProcessTest {
                 noVeto(),
                 cfg,
                 resolverWith(cfg.getTransfer().getPasswordEnv(), passwordValue),
-                registry
+                new CodeGraphCoordinator(registry, noVeto(), new LeidenWeighter())
         );
     }
 
@@ -264,8 +266,10 @@ class ChunkProcessTest {
     @Test
     void postWalkChunks_getLeidenMetadataFromParentTypeNode() throws Exception {
         PrjXPConfig cfg = configWith("PRJXP_TEST_NO_PASSWORD_XYZ");
+        // No pre-set rating: the CodeGraphCoordinator applies the LeidenWeighter, which computes
+        // clusterId "c0" (single node) and weight 0.0 (degree centrality of an edge-less node).
         CodeGraph graph = new CodeGraph(
-                List.of(GraphNode.type("demo.Sample", "src/Sample.java", "java").withRating("c0", 0.5)),
+                List.of(GraphNode.type("demo.Sample", "src/Sample.java", "java")),
                 List.of()
         );
         ChunkerFactory factory = Mockito.mock(ChunkerFactory.class);
@@ -275,7 +279,7 @@ class ChunkProcessTest {
 
         String content = Files.readString(tempDir.resolve("out.jsonl"));
         assertThat(content).contains("\"leiden_cluster_id\":\"c0\"");
-        assertThat(content).contains("\"leiden_weight\":\"0.5\"");
+        assertThat(content).contains("\"leiden_weight\":\"0.0\"");
     }
 
     @Test
@@ -554,7 +558,8 @@ class ChunkProcessTest {
         ChunkProcess p = new ChunkProcess(
                 Mockito.mock(PxLogService.class), stubFactory(),
                 Mockito.mock(ApplicationEventPublisher.class), vetos,
-                cfg, resolverWith("PRJXP_TEST_NO_PASSWORD_XYZ", null), emptyRegistry());
+                cfg, resolverWith("PRJXP_TEST_NO_PASSWORD_XYZ", null),
+                new CodeGraphCoordinator(emptyRegistry(), noVeto(), new LeidenWeighter()));
 
         assertThat(p.checkVetos(vetoed)).isFalse();
         assertThat(p.checkVetos(tempDir.resolve("other.txt"))).isTrue();

@@ -1,10 +1,12 @@
 package de.spraener.prjxp.chuno;
 
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
 import de.spraener.prjxp.common.errorlog.PxLogService;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.transfer.TransferPasswordResolver;
@@ -49,7 +51,7 @@ class ChunkProcessExecuteForFilesTest {
         cfg = new PrjXPConfig();
         uut = new ChunkProcess(mock(PxLogService.class), factory, mock(ApplicationEventPublisher.class),
                 vetoRegistry, cfg, mock(TransferPasswordResolver.class),
-                new LanguagePackRegistry(List.of(), List.of()));
+                new CodeGraphCoordinator(new LanguagePackRegistry(List.of(), List.of()), vetoRegistry, new LeidenWeighter()));
         pd = new ProjectDefinition();
         pd.setName("p");
         pd.setRootDir(root.toString());

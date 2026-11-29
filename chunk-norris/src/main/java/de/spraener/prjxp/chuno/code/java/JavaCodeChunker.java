@@ -9,6 +9,7 @@ import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.AnnotationExpr;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.code.java.JavaCodeSection;
 import de.spraener.prjxp.common.graph.GraphMetadata;
@@ -20,9 +21,9 @@ import de.spraener.prjxp.common.model.PxFileType;
 import de.spraener.prjxp.common.util.ChunkRange;
 import de.spraener.prjxp.common.util.ContentSplitter;
 import de.spraener.prjxp.common.util.ValueContainer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -43,7 +44,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Component
-@RequiredArgsConstructor
 @Log
 public class JavaCodeChunker implements PxChunker {
     private static final String CHUNKER_NAME = "JavaCodeChunker";
@@ -60,9 +60,26 @@ public class JavaCodeChunker implements PxChunker {
             Pattern.compile("\\b(class|interface|enum|record|@interface)\\s+([A-Za-z_$][\\w$]*)");
 
     private final JavaDependencyHandler javaDependencyHandler;
-    private final JavaCodeGraphBuilder javaCodeGraphBuilder;
+    private final CodeGraphCoordinator codeGraphCoordinator;
     private final JavaFQNamesMapper fqNamesMapper;
     private final JavaParserFactory javaParserFactory;
+
+    /**
+     * {@code codeGraphCoordinator} is injected lazily to break the bean cycle
+     * {@code LanguagePackRegistry → JavaChunkerPack → JavaCodeChunker → CodeGraphCoordinator →
+     * LanguagePackRegistry}: the coordinator depends on the registry, which depends on the Java
+     * pack, which depends on this chunker. The proxy is resolved on first use, after the registry
+     * is fully constructed.
+     */
+    public JavaCodeChunker(JavaDependencyHandler javaDependencyHandler,
+                           @Lazy CodeGraphCoordinator codeGraphCoordinator,
+                           JavaFQNamesMapper fqNamesMapper,
+                           JavaParserFactory javaParserFactory) {
+        this.javaDependencyHandler = javaDependencyHandler;
+        this.codeGraphCoordinator = codeGraphCoordinator;
+        this.fqNamesMapper = fqNamesMapper;
+        this.javaParserFactory = javaParserFactory;
+    }
 
     @Value("${prjxp.java.chunksize:1000}")
     private int chunkSize;
@@ -195,7 +212,7 @@ public class JavaCodeChunker implements PxChunker {
 
     /** The weighted graph's nodes by id (empty map when no graph was built this run). */
     private Map<String, GraphNode> graphNodes() {
-        return javaCodeGraphBuilder.weightedGraph().map(CodeGraph::nodeById).orElse(Map.of());
+        return codeGraphCoordinator.weightedGraph().map(CodeGraph::nodeById).orElse(Map.of());
     }
 
     /**

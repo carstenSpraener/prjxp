@@ -1,5 +1,6 @@
 package de.spraener.prjxp.chuno.code.java;
 
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.spring.SpringPreWalkEvent;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
@@ -19,8 +20,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * End-to-end (Spring) test: publishing the pre-walk event drives the real
- * {@link JavaCodeGraphBuilder} + {@code LeidenWeighter}, and the {@link JavaCodeChunker}
+ * End-to-end (Spring) test: publishing the pre-walk event fills the {@code JavaFQNamesMapper},
+ * the {@link CodeGraphCoordinator} builds + weights the graph, and the {@link JavaCodeChunker}
  * stamps the resulting graph-node id and Leiden rating onto the chunks.
  */
 @SpringBootTest
@@ -34,7 +35,7 @@ class JavaCodeChunkerGraphMetadataTest {
     JavaCodeChunker uut;
 
     @Autowired
-    JavaCodeGraphBuilder graphBuilder;
+    CodeGraphCoordinator coordinator;
 
     @Autowired
     ApplicationEventPublisher eventPublisher;
@@ -54,7 +55,9 @@ class JavaCodeChunkerGraphMetadataTest {
         pd.setRootDir(root.toString());
         pd.setJsonlFile(root.resolve("out.jsonl").toString());
 
+        // The event still fills the JavaFQNamesMapper; the coordinator then builds + weights the graph.
         eventPublisher.publishEvent(new SpringPreWalkEvent<>(new PrjXPConfig(), pd));
+        coordinator.beginRun(pd);
 
         List<PxChunk> chunks = uut.chunk(root.resolve("demo/Sample.java").toFile()).toList();
 
@@ -95,7 +98,7 @@ class JavaCodeChunkerGraphMetadataTest {
      */
     @Test
     void livePathWithoutGraphBuildStampsNoGraphMetadata() throws Exception {
-        graphBuilder.beginRun();
+        coordinator.clear();
 
         Files.writeString(root.resolve("Live.java"), """
                 package demo;

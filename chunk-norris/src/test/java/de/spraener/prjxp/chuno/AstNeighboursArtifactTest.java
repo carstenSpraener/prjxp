@@ -2,6 +2,7 @@ package de.spraener.prjxp.chuno;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import de.spraener.prjxp.chuno.code.CodeGraphCoordinator;
 import de.spraener.prjxp.chuno.veto.VetoRegistry;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.ProjectDefinition;
@@ -10,6 +11,7 @@ import de.spraener.prjxp.common.graph.CodeGraphIo;
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.EdgeType;
 import de.spraener.prjxp.common.model.GraphEdge;
@@ -254,7 +256,7 @@ class AstNeighboursArtifactTest {
                 noVeto(),
                 cfg,
                 resolverWith(cfg.getTransfer().getPasswordEnv(), password),
-                registryWith(graph)
+                new CodeGraphCoordinator(registryWith(graph), noVeto(), new LeidenWeighter())
         );
     }
 

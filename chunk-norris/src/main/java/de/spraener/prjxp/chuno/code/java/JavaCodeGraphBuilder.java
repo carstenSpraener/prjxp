@@ -19,12 +19,7 @@ import com.github.javaparser.ast.expr.SuperExpr;
 import com.github.javaparser.ast.expr.ThisExpr;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.type.Type;
-import de.spraener.prjxp.chuno.spring.SpringPreWalkEvent;
-import de.spraener.prjxp.chuno.veto.VetoRegistry;
-import de.spraener.prjxp.common.config.PrjXPConfig;
-import de.spraener.prjxp.common.config.ProjectDefinition;
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
-import de.spraener.prjxp.common.language.GraphWeighter;
 import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.EdgeType;
 import de.spraener.prjxp.common.model.GraphEdge;
@@ -32,12 +27,9 @@ import de.spraener.prjxp.common.model.GraphNode;
 import de.spraener.prjxp.common.model.PxFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
-import org.springframework.context.event.EventListener;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -47,13 +39,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
- * Builds the Java code knowledge graph during the pre-walk (AST → nodes/edges), then rates it
- * with a {@link GraphWeighter}. Driven by {@link SpringPreWalkEvent}; the result is exposed via
- * {@link #weightedGraph()} so the main walk can attach {@code leiden_*} metadata to chunks.
+ * Pure builder for the Java code knowledge graph (AST → nodes/edges). The host drives
+ * {@link #beginRun(Path)}/{@link #process(File)}/{@link #build()}; weighting and the weighted
+ * graph are owned by the {@code CodeGraphCoordinator}, not this builder.
  */
 @Component
 @RequiredArgsConstructor
@@ -61,8 +52,6 @@ import java.util.Set;
 public class JavaCodeGraphBuilder implements CodeGraphBuilder {
 
     private final JavaFQNamesMapper fqNamesMapper;
-    private final GraphWeighter graphWeighter;
-    private final VetoRegistry vetoRegistry;
     private final JavaParserFactory javaParserFactory;
 
     private final List<GraphNode> nodes = new ArrayList<>();
@@ -72,7 +61,6 @@ public class JavaCodeGraphBuilder implements CodeGraphBuilder {
     private final Map<String, Map<String, List<MethodInfo>>> methodIndex = new HashMap<>();
     private final Map<String, String> simpleNameToFqn = new HashMap<>();
     private Path rootDir;
-    private CodeGraph weighted;
 
     private record PendingEdge(String source, String target, EdgeType type) {}
     private record PendingCall(String source, String receiverType, String methodName, int arity) {}
@@ -81,52 +69,25 @@ public class JavaCodeGraphBuilder implements CodeGraphBuilder {
     }
     private record Context(String pkg, List<String> imports, String relFile) {}
 
-    /** Sets the project root used to compute project-relative file paths (tests call this). */
-    public void setRootDir(Path rootDir) {
-        this.rootDir = rootDir.toAbsolutePath().normalize();
-    }
-
+    /**
+     * Resets all accumulated state for a new run and sets the project root used to compute
+     * project-relative file paths. A {@code null} root keeps {@code rootDir} null so absolute
+     * file paths are used (e.g. the hub's live-update path).
+     */
     @Override
-    public void beginRun() {
+    public void beginRun(Path projectRoot) {
         nodes.clear();
         edges.clear();
         calls.clear();
         constructorCalls.clear();
         methodIndex.clear();
         simpleNameToFqn.clear();
-        weighted = null;
-        // rootDir is intentionally NOT cleared: it is set once per run via setRootDir/onPreWalk.
+        this.rootDir = projectRoot == null ? null : projectRoot.toAbsolutePath().normalize();
     }
 
     @Override
     public boolean matches(File f) {
         return PxFileType.JAVA_CODE.matches(f);
-    }
-
-    @Override
-    public Optional<CodeGraph> weightedGraph() {
-        return Optional.ofNullable(weighted);
-    }
-
-    @Order(20)
-    @EventListener(SpringPreWalkEvent.class)
-    public void onPreWalk(SpringPreWalkEvent<PrjXPConfig> event) {
-        ProjectDefinition pd = event.project();
-        beginRun();
-        this.rootDir = Path.of(pd.getRootDir()).toAbsolutePath().normalize();
-        try {
-            Files.walk(rootDir)
-                    .filter(Files::isRegularFile)
-                    .filter(p -> matches(p.toFile()))
-                    .filter(p -> !vetoRegistry.shouldVeto(p, pd))
-                    .sorted()
-                    .forEach(p -> process(p.toFile()));
-        } catch (Exception e) {
-            // Never throw out of an event listener: a walk failure degrades to an empty graph.
-            log.warning("Could not walk project root for code graph " + rootDir + ": " + e.getMessage());
-        }
-        CodeGraph graph = build();
-        this.weighted = graphWeighter.apply(graph);
     }
 
     @Override
