@@ -12,13 +12,14 @@
   Language-Pack-Graph-Capability dokumentieren und den vollständigen Build verifizieren.
 * **Target Files to Create/Modify:**
     * Modify: `prjxp-common/src/main/java/de/spraener/prjxp/common/language/CodeGraphBuilder.java`
+    * Modify: `prjxp-common/src/test/java/de/spraener/prjxp/common/language/LanguagePackPluginLoaderTest.java`
     * Modify: `chunk-norris/src/test/java/de/spraener/prjxp/chuno/ChunkProcessTest.java`
     * Modify: `chunk-norris/src/test/java/de/spraener/prjxp/chuno/AstNeighboursArtifactTest.java`
     * Modify: `doc/LanguagePack_Plugin_Guide.md`
     * Modify: `doc/arc42/12_glossary.md`
     * Modify: `doc/arc42/05_building_block_view.md`
 
-**File Scope (READ-ONLY):** ausschließlich die sechs Dateien oben.
+**File Scope (READ-ONLY):** ausschließlich die sieben Dateien oben.
 
 ## 2. Inline Required Context (Contracts & Signatures)
 
@@ -114,6 +115,9 @@ In `ChunkProcessTest` und `AstNeighboursArtifactTest` jeweils ersetzen:
 
 (also: `beginRun()` → `beginRun(Path)`, `weightedGraph()`-Override löschen;
 `import java.nio.file.Path;` ergänzen, falls nicht vorhanden.)
+
+In `LanguagePackPluginLoaderTest` den Test `codeGraphBuilderDefaultsBridgeToDeprecatedBeginRun()`
+komplett entfernen (er testet ausschließlich die entfallenden Brückenmethoden).
 
 **Schritt 3 — Plugin-Guide erweitern:**
 
