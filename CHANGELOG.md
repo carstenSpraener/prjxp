@@ -4,7 +4,13 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
-## [Unreleased]
+## [0.9.2] — 2026-11-29
+
+C# becomes a first-class graph language: the `lp-csharp` plugin now ships a
+`CodeGraphBuilder`, so C# projects get typed structural and call edges, Leiden
+clusters and working `graph*` tools — with node ids identical to the chunk ids.
+The graph tooling itself was hardened for non-Java id shapes, and the arc42
+documentation now describes the code-graph contract.
 
 ### Added
 
