@@ -144,6 +144,7 @@ public final class LanguagePackPluginLoader implements AutoCloseable {
             pack.retriever();
             pack.listPostWalkChunkers().toList();
             pack.fileViewProvider();
+            pack.codeGraph();
         } catch (Throwable t) {
             log.error("Rejecting plugin {} ({}): contract validation failed ({})",
                     jar.getName(), pack.getClass().getName(), t.toString());

@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import org.junit.jupiter.api.AfterEach;
@@ -173,6 +174,53 @@ class LanguagePackPluginLoaderTest {
         // rejected at load time with an ERROR diagnostic naming the JAR.
         assertThat(logAppender.list)
                 .anyMatch(e -> e.getLevel() == Level.ERROR && e.getFormattedMessage().contains("identity-break.jar"));
+    }
+
+    @Test
+    void loadedPackExposesCodeGraphCapability() throws IOException {
+        PluginJarBuilder.build(pluginDir, "good", GOOD_SOURCES, GOOD_PROVIDER);
+
+        LanguagePack pack = loader(pluginDir.toFile()).loadAll().get(0);
+
+        assertThat(pack.codeGraph()).isPresent();
+    }
+
+    @Test
+    void graphContractViolationIsDetectedAtLoadTime() throws IOException {
+        PluginJarBuilder.build(pluginDir, "graph-contract-violation",
+                List.of("de/spraener/prjxp/pluginfix/graphviolation/GraphContractViolatingProvider.java"),
+                "de.spraener.prjxp.pluginfix.graphviolation.GraphContractViolatingProvider");
+
+        List<LanguagePack> packs = loader(pluginDir.toFile()).loadAll();
+
+        assertThat(packs).isEmpty();
+        assertThat(logAppender.list).anyMatch(e -> e.getLevel() == Level.ERROR
+                && e.getFormattedMessage().contains("contract validation failed"));
+    }
+
+    @Test
+    void codeGraphBuilderDefaultsBridgeToDeprecatedBeginRun() {
+        boolean[] legacyCalled = {false};
+        CodeGraphBuilder builder = new CodeGraphBuilder() {
+            @Override public boolean matches(File f) { return true; }
+            @Override public void beginRun() { legacyCalled[0] = true; }
+            @Override public void process(File f) { }
+            @Override public CodeGraph build() { return null; }
+        };
+
+        builder.beginRun(Path.of("/tmp"));
+
+        assertThat(legacyCalled[0]).isTrue();
+        assertThat(builder.weightedGraph()).isEmpty();
+
+        // an implementation that does not override beginRun() gets the no-op default
+        CodeGraphBuilder minimal = new CodeGraphBuilder() {
+            @Override public boolean matches(File f) { return true; }
+            @Override public void process(File f) { }
+            @Override public CodeGraph build() { return null; }
+        };
+        assertThatCode(minimal::beginRun).doesNotThrowAnyException();
+        assertThatCode(() -> minimal.beginRun(Path.of("/tmp"))).doesNotThrowAnyException();
     }
 
     @Test
