@@ -92,7 +92,7 @@ flowchart LR
         DAP["PxChunkDaoProvider<br/>register/unregister   get(name)"]
     end
     subgraph language ["language (host API for plugins)"]
-        LP["LanguagePack<br/>language() mimeType()<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() bind(PxChunkDaoProvider)"]
+        LP["LanguagePack<br/>language() mimeType()<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() fileViewProvider()<br/>codeGraph() ?<br/>bind(PxChunkDaoProvider)"]
         LPP["LanguagePackProvider<br/>(SPI, no-arg create())"]
         LPR["LanguagePackRegistry<br/>built-in + plugin packs<br/>mimeByLanguage()"]
         LPL["LanguagePackPluginLoader<br/>one PluginClassLoader per JAR<br/>parent-first: prjxp + slf4j"]

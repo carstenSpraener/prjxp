@@ -296,12 +296,9 @@ class AstNeighboursArtifactTest {
             public Optional<CodeGraphBuilder> codeGraph() {
                 CodeGraphBuilder builder = new CodeGraphBuilder() {
                     @Override public boolean matches(File f) { return false; }
-                    @Override public void beginRun() {}
+                    @Override public void beginRun(Path projectRoot) {}
                     @Override public void process(File f) {}
                     @Override public CodeGraph build() { return graph; }
-                    @Override public Optional<CodeGraph> weightedGraph() {
-                        return Optional.ofNullable(graph);
-                    }
                 };
                 return Optional.of(builder);
             }

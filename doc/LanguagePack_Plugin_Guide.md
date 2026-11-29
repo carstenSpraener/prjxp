@@ -80,6 +80,24 @@ Everything a plugin may use comes from **`prjxp-common`** (plus the JDK):
 so `instanceof` checks, casts and method dispatch across the class loader
 boundary are safe.
 
+## Optional capabilities
+
+A pack may additionally provide a **code graph** for its language:
+
+```java
+@Override
+public Optional<CodeGraphBuilder> codeGraph() {
+    return Optional.of(new CSharpCodeGraphBuilder());
+}
+```
+
+The host drives the lifecycle — `beginRun(projectRoot)` once, `process(file)` for every
+file the builder's `matches(file)` accepts, then `build()`. A builder returns the **raw**
+graph; the host weights it per language and merges all language graphs into the project
+graph. Cluster ids of multi-language projects are prefixed with the language
+(`java:c0`, `csharp:c1`). If your language cannot build a graph, omit the override
+(the default returns `Optional.empty()`).
+
 ## Delegation rule
 
 Each plugin JAR gets its own isolating class loader with this delegation:
