@@ -99,7 +99,9 @@ subprojects {
 
     test {
         useJUnitPlatform()
-        jvmArgs("-Djava.awt.headless=false")
+        // No forced -Djava.awt.headless: the JVM auto-detects. CI runners (no DISPLAY)
+        // run headless and PDFBox/AWT rendering works; developer machines keep a display.
+        // Forcing `false` broke image-rendering tests on headless CI runners.
         finalizedBy jacocoTestReport
     }
 

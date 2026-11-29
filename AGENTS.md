@@ -33,7 +33,7 @@ All modules use Spring Boot 3.5.x, Lombok, LangChain4j, JUnit 5 + Mockito + Asse
 ## Conventions
 
 - Dependencies managed exclusively via `gradle/libs.versions.toml` bundles (`langchain-stack`, `test-bundle`, `conversion`, etc.). Never add ad-hoc version strings in subproject `build.gradle`.
-- Tests require `-Djava.awt.headless=false` (set globally in root `build.gradle`).
+- Tests do **not** force `java.awt.headless`: the JVM auto-detects (headless on CI runners without a display, display on developer machines). Forcing `false` broke AWT/PDFBox rendering tests on headless CI.
 - Chunk-Norris shadow JAR merges Spring metadata files; if adding new Spring auto-configurations, verify the `shadowJar` transform block in `chunk-norris/build.gradle`.
 - Zero manual Javadoc by design; documentation is generated via the tool's own retrieval pipeline.
 - `.env` file at root for runtime secrets (dotenv-java loads it); never commit real values.
