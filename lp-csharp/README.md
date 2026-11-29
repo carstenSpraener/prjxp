@@ -116,6 +116,19 @@ parent enrichment, budgets), `CSharpLanguagePackProviderTest` (pack contract +
 `bind()`), `PluginJarTest` (fat-JAR contents: SPI + ANTLR in, prjxp-common/slf4j
 out), `PrjxpCommonContractTest` (host API contract present).
 
+## Code graph
+
+The pack provides an optional `CodeGraphBuilder` (`CSharpCodeGraphBuilder`) via
+`LanguagePack#codeGraph()`. The host drives the lifecycle (`beginRun(projectRoot)` /
+`process(file)` / `build()`), weights the raw graph per language and merges it with the
+other language packs. Node ids match the chunk ids (`Namespace.Type` /
+`Namespace.Type.Method(int a, int b)`), so the host can stamp `graph_node` and the
+Leiden rating onto C# chunks.
+
+Edges: `CONTAINS`, `EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`, `GENERIC_ARG`,
+`ANNOTATION` and precision-first `CALL`. Unresolved or ambiguous type names produce no
+edge.
+
 ## Packaging
 
 The plugin is a **shadow fat-JAR** (`build/libs/lp-csharp-plugin.jar`) that bundles

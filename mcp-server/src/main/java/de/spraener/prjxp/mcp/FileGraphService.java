@@ -387,7 +387,7 @@ public class FileGraphService {
                     Map<EdgeType, Integer> typeCounts = new LinkedHashMap<>();
                     for (GraphEdge e : group) {
                         String id = incoming ? e.source() : e.target();
-                        classCounts.merge(classNameOf(id), 1, Integer::sum);
+                        classCounts.merge(classNameOf(id, byId.get(id)), 1, Integer::sum);
                         typeCounts.merge(e.type(), 1, Integer::sum);
                     }
                     Map<EdgeType, Integer> typesSorted = typeCounts.entrySet().stream()
@@ -419,10 +419,23 @@ public class FileGraphService {
         return slash > 0 ? path.substring(0, slash) : ROOT_MODULE;
     }
 
-    /** A node id's class: method ids ({@code FQN#name}) collapse to their class FQN. */
-    private String classNameOf(String id) {
+    /**
+     * Collapses a method id to its declaring type. Java uses {@code FQN#method};
+     * C# uses {@code Namespace.Type.Method(params)}. Only known method nodes are
+     * collapsed — a type id (or an unresolved external target) is returned unchanged.
+     */
+    private static String classNameOf(String id, GraphNode node) {
+        if (node == null || !node.isMethod()) {
+            return id;
+        }
         int hash = id.indexOf('#');
-        return hash >= 0 ? id.substring(0, hash) : id;
+        if (hash >= 0) {
+            return id.substring(0, hash);
+        }
+        int paren = id.indexOf('(');
+        String base = paren >= 0 ? id.substring(0, paren) : id;
+        int dot = base.lastIndexOf('.');
+        return dot > 0 ? base.substring(0, dot) : base;
     }
 
     private int cap(Integer maxEdges) {

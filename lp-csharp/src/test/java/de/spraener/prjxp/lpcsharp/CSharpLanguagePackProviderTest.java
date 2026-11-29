@@ -42,6 +42,13 @@ class CSharpLanguagePackProviderTest {
     }
 
     @Test
+    void packProvidesCodeGraphBuilder() {
+        LanguagePack pack = provider.create();
+        assertThat(pack.codeGraph()).isPresent();
+        assertThat(pack.codeGraph().orElseThrow()).isInstanceOf(CSharpCodeGraphBuilder.class);
+    }
+
+    @Test
     void createIsRepeatable() {
         // The host calls create() once, but it must be safe to call again.
         LanguagePack a = provider.create();

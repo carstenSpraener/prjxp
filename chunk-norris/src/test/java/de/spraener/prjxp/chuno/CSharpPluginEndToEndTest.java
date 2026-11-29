@@ -2,7 +2,10 @@ package de.spraener.prjxp.chuno;
 
 import de.spraener.prjxp.chuno.language.LanguagePackBroker;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.graph.CodeGraphIo;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.model.CodeGraph;
+import de.spraener.prjxp.common.model.GraphNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -121,5 +124,17 @@ class CSharpPluginEndToEndTest {
         assertThat(jsonl).contains("Acme.Calculator");
         assertThat(jsonl).contains("typeFrame");
         assertThat(jsonl).contains("symbol_fqn");
+
+        // Graph artefact: the plugin builder contributes the C# nodes.
+        Path graphFile = Path.of(pd.resolvedGraphFile());
+        assertThat(Files.exists(graphFile)).as("graph artefact").isTrue();
+        CodeGraph graph = new CodeGraphIo().read(graphFile);
+        GraphNode calculator = graph.nodeById().get("Acme.Calculator");
+        assertThat(calculator).as("Acme.Calculator node").isNotNull();
+        assertThat(calculator.language()).isEqualTo("csharp");
+
+        // The host stamps graph_node and the Leiden rating onto matching chunks.
+        assertThat(jsonl).contains("graph_node");
+        assertThat(jsonl).contains("leiden_cluster_id");
     }
 }
