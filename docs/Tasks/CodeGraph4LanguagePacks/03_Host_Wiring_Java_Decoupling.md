@@ -204,7 +204,8 @@ private void enrichWithLeiden(PxChunk chunk, Map<String, GraphNode> graphNodes) 
     `onPreWalk_missingRootDir_doesNotThrow` löschen (Gewichtung/Walk sind jetzt Host-Aufgabe).
 - `JavaCodeChunkerGraphMetadataTest`:
   - `@Autowired JavaCodeGraphBuilder graphBuilder` → `@Autowired CodeGraphCoordinator coordinator`.
-  - `eventPublisher.publishEvent(...)` → `coordinator.beginRun(pd)`.
+  - **Event-Publish beibehalten** (er füllt den `JavaFQNamesMapper`), danach
+    `coordinator.beginRun(pd)` ergänzen — nicht ersetzen.
   - Live-Test: `graphBuilder.beginRun()` → `coordinator.clear()`.
 - `ChunkProcessTest`, `ChunkProcessExecuteForFilesTest`, `AstNeighboursArtifactTest`:
   - Letztes Konstruktorargument `registry` ersetzen durch
