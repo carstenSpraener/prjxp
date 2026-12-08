@@ -34,9 +34,9 @@ JSON Lines)** format. This ensures:
 
 **Language Packs** are the primary way to add a programming language: a `LanguagePack`
 bundles everything prjxp needs for one language — the chunking side (files → `PxChunk`s)
-and the retrieval side (a `GoldenRetriever`). Built-in packs (Java, TypeScript) are
-Spring beans inside the engine modules; **Visual Basic, C# and GDScript are external
-packs (plugin JARs)** that are loaded at startup from `./language-packs` into isolating
+and the retrieval side (a `GoldenRetriever`). Built-in packs (Java) are
+Spring beans inside the engine modules; **TypeScript, Visual Basic, C# and GDScript are
+external packs (plugin JARs)** that are loaded at startup from `./language-packs` into isolating
 class loaders and become visible to chunking, retrieval and the grep language filter
 alike. The
 `lp-csharp` module is the reference implementation: a C# pack shipped as a standalone
@@ -93,9 +93,9 @@ enrichment and filtering pipeline to ensure high-quality context for the LLM.
 
 #### Specialized JavaCodeRetriever
 
-Retrievers are provided **per language** through Language Packs (Java, TypeScript
-built-in; Visual Basic via the `lp-visualbasic` plugin, C# via the `lp-csharp` plugin,
-GDScript via the `lp-gdscript` plugin). At its heart, the module
+Retrievers are provided **per language** through Language Packs (Java built-in;
+TypeScript via the `lp-typescript` plugin, Visual Basic via the `lp-visualbasic` plugin,
+C# via the `lp-csharp` plugin, GDScript via the `lp-gdscript` plugin). At its heart, the module
 features a specialized `JavaCodeRetriever` designed for
 technical analysis:
 

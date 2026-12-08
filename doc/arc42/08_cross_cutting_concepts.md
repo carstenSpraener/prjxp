@@ -60,13 +60,13 @@ whitelist `java,ts`) is created — the "just works" default.
 | Extension point | Mechanism | Example implementations |
 |---|---|---|
 | Chunker broker | Java `ServiceLoader` (`META-INF/services/de.spraener.chuno.ChunkerBroker`) + classpath scan for `@ChunkNorrisComponent` | `ChunkerFactory` (built-in), third-party JARs drop in |
-| Chunker | `@Chunker(fileTypes = PxFileType.…)` on methods (or classes) returning `Stream<PxChunk>` | Java/TS code chunkers (built-in), VB via `lp-visualbasic` plugin, Markdown, Text, PDF chapter |
+| Chunker | `@Chunker(fileTypes = PxFileType.…)` on methods (or classes) returning `Stream<PxChunk>` | Java code chunker (built-in), TS via `lp-typescript` plugin, VB via `lp-visualbasic` plugin, Markdown, Text, PDF chapter |
 | Post-walk chunker | `@PostWalkChunker` (no-arg methods, run after the tree walk) | `JavaDependenciesChunker` (jgrapht project dependency graph) |
 | File veto | `@ChunkVeto` on `boolean(Path)` methods, collected by a `BeanPostProcessor` | build artifacts, >1 MB files, hidden files, images, whitelist misses |
-| File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/TS/Markdown providers + VB via `lp-visualbasic` plugin + `GenericFileViewProvider` fallback |
+| File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/Markdown providers + TS via `lp-typescript` plugin + VB via `lp-visualbasic` plugin + `GenericFileViewProvider` fallback |
 | Chat model supplier | `ChatModelSupplier` beans (`canProvide`/`provide`) | Ollama, OpenAI-compatible, Gemini, LM Studio, Azure |
-| Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java/TS retriever packs, Markdown retriever, plugin retrievers (incl. `lp-visualbasic`) |
-| **Language pack** | **`LanguagePack` Spring beans (built-in) + plugin JARs via `LanguagePackProvider` SPI, loaded into isolating class loaders at startup** | Java/TS chunker packs + retriever packs (built-in), `lp-visualbasic`/`lp-csharp`/`lp-gdscript` (external plugins) |
+| Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java retriever pack, Markdown retriever, plugin retrievers (incl. `lp-typescript`/`lp-visualbasic`) |
+| **Language pack** | **`LanguagePack` Spring beans (built-in) + plugin JARs via `LanguagePackProvider` SPI, loaded into isolating class loaders at startup** | Java chunker + retriever packs (built-in), `lp-typescript`/`lp-visualbasic`/`lp-csharp`/`lp-gdscript` (external plugins) |
 
 **Rule of thumb:** adding a new language = one `LanguagePack` (chunker side + retriever
 side) — as a Spring bean for built-in languages, or as a **plugin JAR** in

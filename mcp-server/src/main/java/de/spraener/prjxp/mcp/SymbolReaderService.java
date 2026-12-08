@@ -22,7 +22,7 @@ import java.util.Map;
  * reassembly of method + doc units, max 10 full matches plus the remaining FQNs.
  *
  * <p>Language-agnostic: any chunker that writes {@code symbol_*} metadata and a
- * {@code <language>_code_section} marker is supported (Java, C#, TypeScript).
+ * {@code <language>_code_section} marker is supported (Java, C#).
  * The section marker and the doc-id suffix differ per language
  * (e.g. C# uses {@code typeFrame} + {@code .doc}, Java uses {@code classFrame} +
  * {@code .javadoc}); both are understood here.
@@ -35,7 +35,7 @@ public class SymbolReaderService {
     private static final int MAX_FULL_MATCHES = 10;
     /** Section-marker metadata keys, one per supported language; the first present key wins. */
     private static final List<String> SECTION_KEYS = List.of(
-            "java_code_section", "csharp_code_section", "typescript_code_section",
+            "java_code_section", "csharp_code_section",
             "gdscript_code_section");
     /** Doc-id suffixes per language (Java {@code .javadoc}, C# {@code .doc}). */
     private static final List<String> DOC_SUFFIXES = List.of(".javadoc", ".doc");

@@ -6,7 +6,6 @@ import java.nio.file.Path;
 public enum PxFileType {
     NONE(),
     JAVA_CODE(".java"),
-    TYPESCRIPT_CODE(".ts"),
     C_SHARP_CODE(".cs"),
     JSP(".jsp"),
     XML(".xml"),

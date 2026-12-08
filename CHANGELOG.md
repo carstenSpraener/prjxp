@@ -20,6 +20,16 @@ versioning.
 
 - Visual Basic is now an external language pack (`lp-visualbasic`); remove the built-in
   VB chunker/retriever/file-view/skeletonizer from the host.
+- TypeScript is now an external language pack (`lp-typescript`); the built-in TypeScript
+  chunker/retriever/file-view are removed from the host. The built-in code packs are now
+  Java only.
+
+### Breaking
+
+- **TypeScript is no longer built in.** `chunoWhiteList: ts` now requires the
+  `lp-typescript-plugin.jar` in `./language-packs` (deploy it like the other plugin JARs);
+  without it, `.ts` files are silently dropped. `PxFileType.TYPESCRIPT_CODE` was removed
+  from `prjxp-common`.
 
 ## [0.9.3] — 2026-11-29
 

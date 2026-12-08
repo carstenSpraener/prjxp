@@ -78,6 +78,11 @@ builder's lifecycle — `beginRun(projectRoot)` once, `process(file)` per matchi
 then `build()` — and the builder returns the **raw** graph; all weighting and clustering
 happens in the host, never in the builder.
 
+The `lp-typescript` plugin is the reference for a **regex-parsed** language pack: a
+`TypeScriptCodeChunker` (pure regex, no parser dependency), a `TypeScriptRetriever` and a
+`TypeScriptFileViewProvider` — and deliberately **no** `codeGraph()` and **no**
+skeletonizer. It is the minimal shape of a pack for a language without a code graph.
+
 ## The shared host API
 
 Everything a plugin may use comes from **`prjxp-common`** (plus the JDK):

@@ -200,3 +200,24 @@ tasks.register('buildLpVisualbasicPlugin', Exec) {
     inputs.dir(new File(rootDir, 'prjxp-common/src'))
     outputs.file(lpVisualbasicJar)
 }
+
+// ---------------------------------------------------------------------------
+// TypeScript Language Pack E2E: build the standalone lp-typescript plugin.
+// lp-typescript is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpTypescriptDir = new File(rootDir, 'lp-typescript')
+def lpTypescriptJar = new File(lpTypescriptDir, 'build/libs/lp-typescript-plugin.jar')
+
+tasks.register('buildLpTypescriptPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpTypescriptDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpTypescriptDir, 'src'))
+    inputs.file(new File(lpTypescriptDir, 'build.gradle'))
+    inputs.file(new File(lpTypescriptDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpTypescriptJar)
+}

@@ -19,6 +19,7 @@ flowchart TB
 
     ORA[("oragel — incubator,<br/>not in default build")]
     LPC[("lp-csharp — external plugin<br/>(standalone build, not in root)")]
+    LPT[("lp-typescript — external plugin<br/>(standalone build, not in root)")]
     LPVB[("lp-visualbasic — external plugin<br/>VisualBasicCodeGraphBuilder<br/>(standalone build, not in root)")]
 
     MS --> GR
@@ -36,6 +37,9 @@ flowchart TB
     LPC ==>|"compileOnly: host API"| PC
     LPC -.->|"plugin JAR, own class loader"| CN
     LPC -.->|"plugin JAR, own class loader"| MS
+    LPT ==>|"compileOnly: host API"| PC
+    LPT -.->|"plugin JAR, own class loader"| CN
+    LPT -.->|"plugin JAR, own class loader"| MS
     LPVB ==>|"compileOnly: host API"| PC
     LPVB -.->|"plugin JAR, own class loader"| CN
     LPVB -.->|"plugin JAR, own class loader"| MS
@@ -63,7 +67,7 @@ loaded at runtime into an isolating class loader (see [09](09_design_decisions.m
 | **chunk-norris** (`de.spraener.prjxp.chuno`) | CLI chunking framework: walks a project tree, applies vetoes, selects & runs chunkers per file (SPI + `LanguagePackBroker` for built-in/plugin packs), writes JSONL (optionally encrypted). Builds the per-run **code graph** from all pack builders (`CodeGraphCoordinator`: per-language weighting, multi-language merge), writes `*.graph.json` + `*.ast-neighbours.json`, and enriches chunks with `graph_node`/`leiden_cluster_id`/`leiden_weight`. | `ChunkNorris` main; `ChunkerBroker` SPI (`META-INF/services/de.spraener.chuno.ChunkerBroker`); `PxChunker`; `@Chunker`/`@PostWalkChunker` discovery; `VetoRegistry`; `LanguagePackBroker`; `CodeGraphCoordinator`. | Parallel file processing; per-file fault isolation (parse errors → empty stream, run continues); graph build never aborts a run. |
 | **lucene-store** (`de.spraener.prjxp.lucene`) | File-based vector + full-text index: `LuceneEmbeddingStore` (LangChain4j `EmbeddingStore`, KNN search, filter-based delete), `LucenePxChunkDao` (project-scoped DAO: vector/full-text/index search, find-by-id/metadata), Spring auto-configuration. | `EmbeddingStore<TextSegment>`, `PxChunkDao`; `LuceneStoreAutoConfiguration`. | Single-writer index; stale-lock recovery; read/write locking. |
 | **tibed** (`de.spraener.prjxp.tibed`) | Batch embedding engine: reads JSONL in batches, embeds via LangChain4j `EmbeddingModel`, writes to the store. Modes: **STORE** (default), **EXPORT** (chunks → `embedding.jsonl` with vectors, encrypted transfer), **IMPORT** (`embedding.jsonl` → store). | `TiBedCliApp` main; `EmbeddingService.executeForProject()` (in-process use by hub). | Incremental embed (`StoreIdChecker` skips existing ids); project-scoped reset; batch size per project. |
-| **golden-retriever** (`de.spraener.prjxp.gldrtrvr`) | RAG engine: `RetrieverRegistry` (merged view over pack-provided + plain `GoldenRetriever` beans), per-language retriever packs (Java, TypeScript) + Markdown retriever; Visual Basic via the `lp-visualbasic` plugin, chunk ranking services/rankers, prompt sessions with **Forest of Trees** reconstruction, `GRPromptEnrichment` (search + fallback iteration + budgets), per-language `FileViewProvider`s, Javadoc enricher. | `RetrieverRegistry.all()`, `GoldenRetriever` (buildPromptForFindings / retrieveSearchHits), `GRPromptEnrichment.enrich(...)`, `FileViewProvider` beans. | Deterministic context construction; global content budget across retrievers. |
+| **golden-retriever** (`de.spraener.prjxp.gldrtrvr`) | RAG engine: `RetrieverRegistry` (merged view over pack-provided + plain `GoldenRetriever` beans), per-language retriever packs (Java) + Markdown retriever; TypeScript via the `lp-typescript` plugin, Visual Basic via the `lp-visualbasic` plugin, chunk ranking services/rankers, prompt sessions with **Forest of Trees** reconstruction, `GRPromptEnrichment` (search + fallback iteration + budgets), per-language `FileViewProvider`s, Javadoc enricher. | `RetrieverRegistry.all()`, `GoldenRetriever` (buildPromptForFindings / retrieveSearchHits), `GRPromptEnrichment.enrich(...)`, `FileViewProvider` beans. | Deterministic context construction; global content budget across retrievers. |
 | **mcp-server** (`de.spraener.prjxp.mcp`) | Runtime: Spring AI MCP server (streamable) with tools `vectorSearch`, `grep`, `readFile`, `readBySignature`, `listProjects` and the **typed-graph tools** `graphFile`, `graphNode`, `graphCluster`, `graphClusterOverview`, `graphSearch`; REST API + OpenAPI; project registry (`HubProjectRegistry`); search capability registry; reader services (language-agnostic `SymbolReaderService`); `LanguagePackRegistry` (plugin packs visible to grep language filter + retrieval); `ProjectGraphStore` + `FileGraphService` (lazy, mtime-invalidated per-project graph, `FULL` and `AGGREGATED` content levels); **hub package** (import poller, tar extractor with security limits, pipeline orchestrator, lifecycle service, projects REST + web UI). | `McpServer` main; MCP endpoint `/mcp`; REST `/prjxp/*`; web UI `/`. | Strictest coverage ratchet (0.80); compatibility filter for legacy MCP protocol versions. |
 | **docpipe** (`de.spraener.prjxp.docpipe`) | Documentation pipeline: reads jobs from `.dp/documents.json`, resolves Handlebars prompt templates via pluggable resolvers (`gr` → golden-retriever enrichment, `source-dump`, `source-skeleton`, `groovy` scripts, `url`, `current-file`, **`mcp-project`** → project context for MCP tool usage), calls LLMs by stereotype, writes output files. The LLM can use **MCP tools over HTTP** (via `McPEnablingKIChatDecorator`) to query the prjxp MCP server (`vectorSearch`, `grep`, `readFile`, `readBySignature`) for embedded project information during content generation. | `DocPipeCliApp` main; `.dp/` job configuration directory. | Parallel task execution (fixed pool, `prjxp.docpipe.maxthreads`); misconfigured jobs degrade to empty job instead of aborting; MCP tool loop runs transparently inside `String chat(String)`. |
 | **oragel** (`de.spraener.prjxp.oragel`, *incubator*) | Experimental interactive CLI: prompt sources + enrichment events, console log listener. Scans `gldrtrvr` beans. | `OragelCliApp` main. | **Not included** in the default `settings.gradle`; experimental, no stability promise. |
@@ -141,11 +145,10 @@ flowchart LR
     ARGS["CliArgsParser<br/>+ PrjXPConfig binding"]
     PROC["ChunkProcess<br/>walk   vetoes   dispatch<br/>JSONL writer (± encrypted)<br/>post-walk"]
     FACT["ChunkerFactory<br/>extends AnnotationBasedChunkerBrokerImpl<br/>+ ServiceLoader brokers"]
-    LPB["LanguagePackBroker<br/>(pack chunkers: Java/TS<br/>+ external plugin packs<br/>incl. lp-visualbasic)"]
+    LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs<br/>incl. lp-typescript/lp-visualbasic)"]
     VETO["VetoRegistry<br/>BeanPostProcessor over @ChunkVeto<br/>StandardVetos:<br/>build artifacts   size>1MB<br/>hidden   images   whitelist"]
     subgraph chunkers ["PxChunker implementations"]
         JC["JavaCodeChunker<br/>JavaParser: imports   methods+javadoc<br/>class frames   symbol_* metadata"]
-        TSC["TypeScriptCodeChunker"]
         MC["MarkdownChunker<br/>file/section/paragraph units"]
         TC2["TextChunker   PdfChapterChunker<br/>+ doc conversion agents:<br/>PDF→MD(Tika)   HTML→MD   DOCX/DOC→HTML<br/>RTF→HTML   TXT→MD   Image→MD"]
         DEPS["JavaDependenciesChunker<br/>(post-walk, jgrapht project graph)"]
@@ -240,7 +243,7 @@ flowchart LR
         GRE["GRPromptEnrichment<br/>vector search (window 50) →<br/>retriever loop   global budget<br/>fallback iteration (grid 0.05, abort below 0.5)"]
         SP["SearchParams<br/>maxResult   minScore   skeletonsOnly<br/>effectiveMinScore   fallbackRounds"]
     end
-    RR["RetrieverRegistry<br/>pack retrievers (Java/TS + plugins<br/>incl. lp-visualbasic)<br/>+ plain beans (Markdown)"]
+    RR["RetrieverRegistry<br/>pack retrievers (Java + plugins<br/>incl. lp-typescript/lp-visualbasic)<br/>+ plain beans (Markdown)"]
     subgraph retrievers ["GoldenRetriever implementations"]
         JR["JavaRetriever<br/>combine by id → JavaPromptSession"]
         TRS["TypeScriptRetriever"]
@@ -248,12 +251,11 @@ flowchart LR
     end
     subgraph session ["JavaPromptSession — Forest of Trees"]
         CN2["ChunkNode graph<br/>built from parent links"]
-        RANK["ChunkRankingService +<br/>JavaChunkRanker / TS / MD<br/>(VB ranker via lp-visualbasic)"]
+        RANK["ChunkRankingService +<br/>JavaChunkRanker / MD<br/>(TS ranker via lp-typescript,<br/>VB ranker via lp-visualbasic)"]
         MOD["JavaPromptModifier<br/>frame + methods + javadoc splice,<br/>skeleton mode"]
     end
     subgraph readers ["FileViewProvider beans"]
         JFV["JavaFileViewProvider<br/>frame + method/doc splice by line coords"]
-        TFV["TypeScriptFileViewProvider"]
         MDFV["MarkdownFileViewProvider"]
     end
     JD["JavaDocEnricher<br/>(generated javadoc events)"]

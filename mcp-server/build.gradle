@@ -99,6 +99,20 @@ tasks.register('stageLpVisualbasicPlugin', Copy) {
     into lpVisualbasicStageDir
 }
 
+// ---------------------------------------------------------------------------
+// TypeScript Language Pack E2E: stage the lp-typescript plugin fat JAR
+// (built by the root-level :buildLpTypescriptPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpTypescriptJar = new File(rootProject.projectDir, 'lp-typescript/build/libs/lp-typescript-plugin.jar')
+def lpTypescriptStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpTypescriptPlugin', Copy) {
+    dependsOn ':buildLpTypescriptPlugin'
+    from lpTypescriptJar
+    into lpTypescriptStageDir
+}
+
 test {
     // Phase 01 (DockerHub): chunk-norris/tibed sind jetzt auf der Classpath — ihre CLI-Runner
     // sind an prjxp.hub.enabled=false gebunden und duerfen in Hub-Tests nicht feuern.
@@ -117,6 +131,10 @@ test {
     // (the property is only consumed by that test, via @DynamicPropertySource).
     dependsOn 'stageLpVisualbasicPlugin'
     systemProperty 'prjxp.visualbasic.e2e.pluginDir', lpVisualbasicStageDir.get().asFile.absolutePath
+    // Phase 05: the TypeScript E2E test loads the staged lp-typescript plugin JAR
+    // (the property is only consumed by that test, via @DynamicPropertySource).
+    dependsOn 'stageLpTypescriptPlugin'
+    systemProperty 'prjxp.typescript.e2e.pluginDir', lpTypescriptStageDir.get().asFile.absolutePath
 }
 
 jacocoTestCoverageVerification {

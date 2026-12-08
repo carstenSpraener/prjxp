@@ -15,11 +15,6 @@ class PxFileTypeTest {
     }
 
     @Test
-    void from_typescriptExtension_returnsTypeScriptCode() {
-        assertThat(PxFileType.from(Path.of("bar.ts"))).isEqualTo(PxFileType.TYPESCRIPT_CODE);
-    }
-
-    @Test
     void from_csharpExtension_returnsCSharpCode() {
         assertThat(PxFileType.from(Path.of("Foo.cs"))).isEqualTo(PxFileType.C_SHARP_CODE);
     }

@@ -12,7 +12,7 @@ prjxp solves this with a pipeline of five cooperating modules:
 
 | Module | Role in the task |
 |---|---|
-| **chunk-norris** | Decomposes source code and documents into structured `PxChunk`s (Java/TS (built-in), VB/C#/GDScript (Plugins), conversion agents for PDF/DOCX/HTML/RTF/TXT) and writes them as **JSONL**. |
+| **chunk-norris** | Decomposes source code and documents into structured `PxChunk`s (Java (built-in), TS/VB/C#/GDScript (Plugins), conversion agents for PDF/DOCX/HTML/RTF/TXT) and writes them as **JSONL**. |
 | **lucene-store** | Self-contained, file-based vector + full-text index (Lucene 9.12) implementing the LangChain4j `EmbeddingStore` and the prjxp `PxChunkDao`. |
 | **tibed** | Batch embedding engine: reads the JSONL, calls an external embedding model (OpenAI-compatible or Ollama), writes vectors + metadata into the Lucene index. Supports incremental re-embedding and an encrypted export/import mode for offline embedding on another machine. |
 | **golden-retriever** | The RAG engine: turns raw search hits into high-quality LLM context via structural reconstruction ("Forest of Trees"), ranking, veto/validator filters and content budgets. Also provides per-language *file view* readers that reconstruct complete source files from the index. |

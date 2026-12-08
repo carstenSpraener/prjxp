@@ -1,0 +1,69 @@
+plugins {
+    id 'java'
+    id 'jacoco'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+group = 'de.spraener.prjxp'
+version = '0.9.4-SNAPSHOT'
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+repositories {
+    mavenLocal()   // prjxp-common is resolved from the local Maven repository
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly 'de.spraener.prjxp:prjxp-common:0.9.4-SNAPSHOT'
+    testImplementation 'de.spraener.prjxp:prjxp-common:0.9.4-SNAPSHOT'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.1'
+    testImplementation 'org.assertj:assertj-core:3.27.7'
+    testImplementation 'org.mockito:mockito-core:5.14.2'   // test-only (phase 02 ported tests need it)
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+test {
+    useJUnitPlatform()
+    dependsOn shadowJar
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports { xml.required = true; html.required = true }
+}
+
+def jacocoCoverageVerification = tasks.register('jacocoCoverageVerification', JacocoCoverageVerification) {
+    dependsOn test
+}
+jacocoCoverageVerification.configure {
+    dependsOn jacocoTestReport
+    executionData test
+    classDirectories = files(sourceSets.main.output)
+    violationRules {
+        rule {
+            element = 'CLASS'
+            limit { counter = 'LINE'; value = 'COVEREDRATIO'; minimum = 0.80 }
+            includes = ['de.spraener.prjxp.lptypescript.*']
+        }
+    }
+}
+check.dependsOn jacocoCoverageVerification
+
+shadowJar {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    filesMatching(['META-INF/services/**', 'META-INF/*.kotlin_module']) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    archiveBaseName.set('lp-typescript')
+    archiveClassifier.set('plugin')
+    archiveVersion.set('')
+    zip64 = true
+    exclude 'de/spraener/prjxp/common/**'
+    exclude 'org/slf4j/**'
+    mergeServiceFiles()
+}
