@@ -85,6 +85,20 @@ tasks.register('stageLpGdscriptPlugin', Copy) {
     into lpGdscriptStageDir
 }
 
+// ---------------------------------------------------------------------------
+// Visual Basic Language Pack E2E: stage the lp-visualbasic plugin fat JAR
+// (built by the root-level :buildLpVisualbasicPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpVisualbasicJar = new File(rootProject.projectDir, 'lp-visualbasic/build/libs/lp-visualbasic-plugin.jar')
+def lpVisualbasicStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpVisualbasicPlugin', Copy) {
+    dependsOn ':buildLpVisualbasicPlugin'
+    from lpVisualbasicJar
+    into lpVisualbasicStageDir
+}
+
 test {
     // Phase 01 (DockerHub): chunk-norris/tibed sind jetzt auf der Classpath — ihre CLI-Runner
     // sind an prjxp.hub.enabled=false gebunden und duerfen in Hub-Tests nicht feuern.
@@ -99,6 +113,10 @@ test {
     // (the property is only consumed by that test, via @DynamicPropertySource).
     dependsOn 'stageLpGdscriptPlugin'
     systemProperty 'prjxp.gdscript.e2e.pluginDir', lpGdscriptStageDir.get().asFile.absolutePath
+    // Phase 05: the Visual Basic E2E test loads the staged lp-visualbasic plugin JAR
+    // (the property is only consumed by that test, via @DynamicPropertySource).
+    dependsOn 'stageLpVisualbasicPlugin'
+    systemProperty 'prjxp.visualbasic.e2e.pluginDir', lpVisualbasicStageDir.get().asFile.absolutePath
 }
 
 jacocoTestCoverageVerification {

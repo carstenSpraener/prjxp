@@ -3,7 +3,6 @@ package de.spraener.prjxp.chuno;
 import de.spraener.prjxp.chuno.code.java.JavaCodeChunker;
 import de.spraener.prjxp.chuno.code.java.JavaDependenciesChunker;
 import de.spraener.prjxp.chuno.code.typescript.TypeScriptCodeChunker;
-import de.spraener.prjxp.chuno.code.visualbasic.VisualBasicCodeChunker;
 import de.spraener.prjxp.common.model.PxChunker;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,15 +58,6 @@ class ChunkerFactoryTest {
     }
 
     @Test
-    void vbFileReturnsVisualBasicCodeChunkerAndFullTextChunker() throws Exception {
-        List<PxChunker> chunkers = createChunkers(".vb");
-
-        assertThat(chunkers).hasSize(2);
-        assertThat(chunkers).anyMatch(c -> c instanceof VisualBasicCodeChunker);
-        assertThat(chunkers).anyMatch(c -> c instanceof FullTextChunker);
-    }
-
-    @Test
     void mdFileReturnsDocumentChunkerNotCodeChunker() throws Exception {
         List<PxChunker> chunkers = createChunkers(".md");
 
@@ -77,7 +67,6 @@ class ChunkerFactoryTest {
         for (PxChunker chunker : chunkers) {
             assertThat(chunker).isNotInstanceOf(JavaCodeChunker.class);
             assertThat(chunker).isNotInstanceOf(TypeScriptCodeChunker.class);
-            assertThat(chunker).isNotInstanceOf(VisualBasicCodeChunker.class);
         }
     }
 

@@ -12,7 +12,7 @@ ChunkNorris is a Spring Boot–based indexing pipeline that walks a project's fi
 
 **Most critical risks:**
 - **Thread-safety gaps** in lazy-initialization paths (`ChunkerFactory`, `AnnotationBasedChunkerBrokerImpl`) and in `DependencyRegistry`/`DependencyRegistryManager` (plain `HashMap` + `synchronized` on one method only).
-- **Regex-based parsing** in the TypeScript and VisualBasic chunkers is inherently fragile and will silently produce incorrect chunks on non-trivial code.
+- **Regex-based parsing** in the TypeScript chunker (built-in) and the VisualBasic chunker (in the `lp-visualbasic` plugin) is inherently fragile and will silently produce incorrect chunks on non-trivial code.
 - **God-class tendency** in `JavaCodeChunker` (~350 lines of chunk-creation logic) and `MarkdownChunker` (~250 lines of stateful line-scanning) limits maintainability.
 - **Mixed logging frameworks** (`java.util.logging`, `slf4j`, custom `PxLogService`) across the codebase creates operational confusion.
 
@@ -47,7 +47,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 
 **Positive:**
 - Javadoc is thorough on complex classes (`DefaultLineBreakTextChunker`, `FullTextChunker`, `JavaCodeGraphBuilder`, `JavaParserFactory`, `DirectoryVetos`). The design rationale is documented inline (e.g., *why* the fallback chunker is not `@Chunker`-annotated, *why* `rootDir` is not cleared in `beginRun()`).
-- Records (`PendingEdge`, `MethodInfo`, `Context`, `VisualBasicFileInfo`, `ContainerInfo`, `MemberInfo`) are used effectively for immutable value objects.
+- Records (`PendingEdge`, `MethodInfo`, `Context`, `ContainerInfo`, `MemberInfo`) are used effectively for immutable value objects.
 - Naming is generally clear and domain-aligned (`PxChunk`, `PxChunker`, `DocArtifakt`, `VetoRegistry`).
 
 **Negative:**
@@ -80,7 +80,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 - **Java code graph building** (`JavaCodeGraphBuilder.process`) catches per-file exceptions and logs a warning, never aborting the walk. The `onPreWalk` event listener also catches the outer `Files.walk` exception.
 - **`JavaCodeChunker`** has a two-tier fallback: `ParseProblemException` → raw line-based fallback → empty stream. This ensures a file is never silently lost.
 - **`DefaultLineBreakTextChunker`** and `FullTextChunker` sniff for null bytes to skip binary files, and catch `IOException` gracefully.
-- **`VisualBasicCodeChunker`** handles non-UTF-8 files with a `windows-1252` fallback.
+- **`VisualBasicCodeChunker`** (in the `lp-visualbasic` plugin) handles non-UTF-8 files with a `windows-1252` fallback.
 - **`Pdf2TextConversionAgent`** checks for extractable text before attempting conversion (avoids wasted work on scanned PDFs).
 - **`VetoRegistry.VetoMethodWrapper.check`** catches all exceptions and returns `false` (no veto), preventing a single bad veto from crashing the pipeline.
 - **`DocConversionRouter`** handles the case where no path exists (returns empty list).
@@ -117,7 +117,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 
 ## 4. Strengths & Best Practices
 
-1. **LanguagePack SPI as the primary extension point.** Each language (Java, TypeScript, VisualBasic) is encapsulated in a `LanguagePack` that bundles its chunker, optional graph builder, and post-walk chunkers. Adding a language is a single-class addition. This is a well-executed Strategy + Composite pattern.
+1. **LanguagePack SPI as the primary extension point.** Each language (Java, TypeScript built-in; VisualBasic in the `lp-visualbasic` plugin) is encapsulated in a `LanguagePack` that bundles its chunker, optional graph builder, and post-walk chunkers. Adding a language is a single-class addition. This is a well-executed Strategy + Composite pattern.
 
 2. **Three-tier chunker discovery.** `ChunkerFactory` composes annotation-scanned chunkers, language-pack chunkers, and `ServiceLoader`-discovered chunkers, with a clear priority rule (specific > fallback). The `DefaultLineBreakTextChunker` is deliberately *not* `@Chunker`-annotated to preserve fallback semantics — a subtle but correct design decision, well-documented.
 
@@ -154,7 +154,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 
 | # | Risk | Location | Impact |
 |---|---|---|---|
-| H1 | **Regex-based parsing in TypeScript and VisualBasic chunkers.** `TypeScriptCodeChunker` uses 5 regex patterns to identify imports, classes, methods, and functions. `VisualBasicCodeChunker` uses 4 regex patterns. These are inherently fragile: multi-line signatures, template literals, decorators, nested classes, and non-standard formatting will produce incorrect chunks or missed chunks. | `TypeScriptCodeChunker`, `VisualBasicCodeChunker` | Silent data quality degradation; incorrect chunk boundaries; missed methods. |
+| H1 | **Regex-based parsing in TypeScript and VisualBasic chunkers.** `TypeScriptCodeChunker` (built-in) uses 5 regex patterns to identify imports, classes, methods, and functions. `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) uses 4 regex patterns. These are inherently fragile: multi-line signatures, template literals, decorators, nested classes, and non-standard formatting will produce incorrect chunks or missed chunks. | `TypeScriptCodeChunker`, `VisualBasicCodeChunker` (plugin) | Silent data quality degradation; incorrect chunk boundaries; missed methods. |
 | H2 | **Redundant AST parsing.** `JavaCodeGraphBuilder.process` parses each `.java` file, and `JavaCodeChunker.chunk` parses the *same* file again via `javaParserFactory.parse(f)`. For a project with 1,000 Java files, this doubles the parse time. | `JavaCodeGraphBuilder`, `JavaCodeChunker` | 2× CPU and memory cost for Java file processing. |
 | H3 | **`DocArtifaktType` is a closed enum.** Adding a new document format requires modifying the enum, recompiling, and redeploying. The `fromFile` method does a linear scan of all enum values. | `DocArtifaktType` | Violates OCP; not extensible without code change. |
 | H4 | **`CostEstimation` is an interface with `int` constants.** This is a well-known anti-pattern (interfaces should not carry state). The constants are used as `double` return values from `estimateCosts`, creating an implicit type mismatch. | `CostEstimation` | Confusing API; hard to extend with per-format cost profiles. |
@@ -216,7 +216,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 7. **Replace regex-based parsing in `TypeScriptCodeChunker` with a proper parser.**
    Integrate a TypeScript AST parser (e.g., `typescript-java` via JNA, or a tree-sitter binding, or the `@typescript-eslint` parser via a Node.js sidecar). At minimum, replace the `METHOD_PATTERN` regex with a brace-matching parser that handles multi-line signatures, template literals, and decorators. The current regex will silently misparse any non-trivial TypeScript file.
 
-8. **Replace regex-based parsing in `VisualBasicCodeChunker` with a proper parser.**
+8. **Replace regex-based parsing in `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) with a proper parser.**
    Similarly, use a VB.NET parser (e.g., `Microsoft.CodeAnalysis.VisualBasic` via a sidecar, or a tree-sitter grammar). The current regex approach cannot handle multi-line `Sub`/`Function` declarations, `With` blocks, or `#If` directives.
 
 9. **Make `DocArtifaktType` extensible.**
@@ -269,7 +269,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 ### Priority 4 – Architectural Evolution (Long-term)
 
 19. **Introduce a `CodeParser` abstraction.**
-    Currently, Java uses `JavaParser` (AST), TypeScript uses regex, and VisualBasic uses regex. Define a `CodeParser` interface with `parse(File) → CodeModel` and `CodeModel` as a language-agnostic AST representation. This would allow the TypeScript and VisualBasic chunkers to use proper parsers and would make the chunking logic language-agnostic (operating on `CodeModel` nodes rather than raw lines).
+    Currently, Java uses `JavaParser` (AST), TypeScript uses regex, and VisualBasic (in the `lp-visualbasic` plugin) uses regex. Define a `CodeParser` interface with `parse(File) → CodeModel` and `CodeModel` as a language-agnostic AST representation. This would allow the TypeScript and VisualBasic chunkers to use proper parsers and would make the chunking logic language-agnostic (operating on `CodeModel` nodes rather than raw lines).
 
 20. **Replace the `DocArtifakt` tree with a proper DAG or pipeline.**
     The current `DocArtifakt` tree with `addChild`/`replace`/`postConversionAction` is a mutable tree that is walked recursively by `DocContentCollector`. For complex conversion chains (PDF → Image → MD, with multiple images per PDF), the tree can become deep and wide. Consider a pipeline-based approach (e.g., a `ConversionPipeline` with stages) or a reactive stream (Project Reactor) for the conversion chain.

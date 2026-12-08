@@ -2,6 +2,7 @@ package de.spraener.prjxp.common.language;
 
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
+import de.spraener.prjxp.common.reader.SourceSkeletonizer;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
@@ -20,7 +21,7 @@ import java.util.stream.Stream;
  */
 public interface LanguagePack {
 
-    /** Unique language identifier, e.g. "java", "typescript", "visualbasic". */
+    /** Unique language identifier, e.g. "java", "typescript", "csharp". */
     String language();
 
     /** MIME type carried by this pack's chunks, e.g. "text/x-java-code". */
@@ -62,6 +63,11 @@ public interface LanguagePack {
      * {@code FileViewRegistry}.
      */
     default Optional<FileViewProvider> fileViewProvider() {
+        return Optional.empty();
+    }
+
+    /** Reducer side: this pack's source skeletonizer, or empty if it has none. */
+    default Optional<SourceSkeletonizer> sourceSkeletonizer() {
         return Optional.empty();
     }
 

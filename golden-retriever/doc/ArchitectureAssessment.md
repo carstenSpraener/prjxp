@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary
 
-The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enrichment engine that supports multiple programming languages (Java, TypeScript, Visual Basic) and document formats (Markdown, plain text). It reconstructs source files from indexed chunks, ranks them via pluggable strategies, and assembles context-aware prompts for LLM consumption with configurable content budgets and detail levels.
+The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enrichment engine that supports multiple programming languages (Java, TypeScript built-in; Visual Basic via the `lp-visualbasic` plugin) and document formats (Markdown, plain text). It reconstructs source files from indexed chunks, ranks them via pluggable strategies, and assembles context-aware prompts for LLM consumption with configurable content budgets and detail levels.
 
 **Key Strengths:**
 - Well-defined layered pipeline (FileViewProvider → Retriever → PromptSession → PromptModifier) with clear responsibility boundaries.
@@ -14,7 +14,7 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
 - **Severe code duplication** across four near-identical PromptSession classes (~200 lines of tree-building logic copy-pasted), creating a high maintenance burden and divergence risk.
 - **Fragile string-based prompt manipulation** (indexOf/replace on method names) that will silently corrupt prompts when names appear in comments, strings, or other contexts.
 - **A confirmed null-safety bug** in `TypeScriptRetriever.insertBefore` that will throw `StringIndexOutOfBoundsException` when the target method name is not found.
-- **Cross-language coupling**: `VisualBasicPromptSession.buildSearchHits` accepts `JavaPromptSession.PromptModifier`, violating the language-isolation principle.
+- **Cross-language coupling**: `VisualBasicPromptSession.buildSearchHits` (in the `lp-visualbasic` plugin) accepts `JavaPromptSession.PromptModifier`, violating the language-isolation principle.
 - **N+1 database access** in recursive tree construction (`buildGraphToRoot`) with no batching or depth limit.
 
 ## 2. Architectural Style & Patterns
@@ -42,9 +42,9 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
 
 - **Naming:** Generally good (`sortByFromLine`, `applyInDescendingIndexOrder`, `normalizeForMatch`). However, the field `rootForrest` (typo for "rootForest") appears in all four PromptSession classes. The method `sanatize` in `JavaDocEnricher` is a typo. The constant `CLAzz_FRAME` vs `CLASS_FRAME` inconsistency between Java and TypeScript sections is confusing.
 - **SOLID:**
-  - **S:** FileViewProviders are single-responsibility. Retriever classes, however, combine retrieval, prompt modification, and chunk-combining logic (God-class tendency in `TypeScriptRetriever` and `VisualBasicRetriever`).
+  - **S:** FileViewProviders are single-responsibility. Retriever classes, however, combine retrieval, prompt modification, and chunk-combining logic (God-class tendency in `TypeScriptRetriever` and `VisualBasicRetriever` (in the `lp-visualbasic` plugin)).
   - **O:** The Strategy pattern for ranking is open for extension. The LanguagePack pattern is open for new languages. However, the PromptSession classes are *closed*—adding a new language requires copy-pasting the entire session.
-  - **L:** `VisualBasicPromptSession.buildSearchHits` accepts `JavaPromptSession.PromptModifier`—a clear LSP violation.
+  - **L:** `VisualBasicPromptSession.buildSearchHits` (in the `lp-visualbasic` plugin) accepts `JavaPromptSession.PromptModifier`—a clear LSP violation.
   - **I:** The `PromptModifier` interface is small (one method), which is good. But the *inconsistency* between sessions (3-arg vs 2-arg) fragments the interface.
   - **D:** Retriever classes depend on concrete `PointerRenderer` (instantiated with `new`), not an abstraction.
 - **German strings in production code** ("weitere %d Klassen wegen Groessenlimit nicht enthalten", "Hier ein Rumpf der Klasse", "Du bist ein erfahrener Software-Architekt") reduce readability for international teams and complicate i18n.
@@ -61,7 +61,7 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
 
 - **Critical Bug:** `TypeScriptRetriever.insertBefore` logs a warning when `splittIdx < 0` but then proceeds to `prompt.substring(0, -1)`, which throws `StringIndexOutOfBoundsException`. The `JavaPromptModifier` version correctly returns early.
 - **NPE risks:** `frame.getContent().split("\n", -1)` in all FileViewProviders will NPE if `getContent()` returns null. `chunk.getMetadata().get(...)` in several places assumes non-null metadata.
-- **Inconsistent null handling:** `JavaRetriever` uses `.get()` (throws `NoSuchElementException`), `TypeScriptRetriever` uses `.orElseThrow()`, `VisualBasicRetriever` uses `.orElseThrow()`. The `JavaDocEnricher` calls `cu.getPrimaryType().get()` without checking `isPresent()`.
+- **Inconsistent null handling:** `JavaRetriever` uses `.get()` (throws `NoSuchElementException`), `TypeScriptRetriever` uses `.orElseThrow()`, `VisualBasicRetriever` (in the `lp-visualbasic` plugin) uses `.orElseThrow()`. The `JavaDocEnricher` calls `cu.getPrimaryType().get()` without checking `isPresent()`.
 - **`buildGraphToRoot` mutates input:** `c.setParent(null)` modifies the caller's chunk object as a side effect of a "read" operation. This is a surprising mutation that can corrupt upstream state.
 - **No depth limit** in `buildGraphToRoot` recursion—circular parent references would cause `StackOverflowError`.
 - **`CliArgsParser` calls `System.exit(0)`** on parse errors, preventing Spring's graceful shutdown and making the application untestable in integration contexts.
@@ -77,7 +77,7 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
 
 ## 4. Strengths & Best Practices
 
-1. **Clean FileViewProvider abstraction:** The `FileViewProvider` interface with `mimeType()`, `language()`, and `render(List<PxChunk>)` is a well-designed SPI. The splice-based reconstruction (Java, TypeScript, VB) is a sophisticated approach that preserves original file structure.
+1. **Clean FileViewProvider abstraction:** The `FileViewProvider` interface with `mimeType()`, `language()`, and `render(List<PxChunk>)` is a well-designed SPI. The splice-based reconstruction (Java, TypeScript, VB via the `lp-visualbasic` plugin) is a sophisticated approach that preserves original file structure.
 
 2. **SplicePlan record with descending-order application:** The `applyInDescendingIndexOrder` pattern (sort plans by index descending, then apply) is a correct and elegant solution to the index-invalidation problem when splicing multiple methods into a frame.
 
@@ -104,17 +104,17 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
 | # | Issue | Location | Impact |
 |---|-------|----------|--------|
 | 1 | **`insertBefore` NPE/IOOBE bug** | `TypeScriptRetriever.insertBefore` | When a method name is not found in the prompt, the code logs a warning but then calls `substring(0, -1)`, crashing the entire prompt build. |
-| 2 | **Cross-language type coupling** | `VisualBasicPromptSession.buildSearchHits(JavaPromptSession.PromptModifier, ...)` | VB session depends on Java's modifier interface. Any change to Java's modifier breaks VB. Violates the language-isolation principle. |
+| 2 | **Cross-language type coupling** | `VisualBasicPromptSession.buildSearchHits(JavaPromptSession.PromptModifier, ...)` (in the `lp-visualbasic` plugin) | VB session depends on Java's modifier interface. Any change to Java's modifier breaks VB. Violates the language-isolation principle. |
 | 3 | **`buildGraphToRoot` mutates input + unbounded recursion** | All PromptSession classes | `c.setParent(null)` corrupts the caller's data. Circular references cause `StackOverflowError`. No depth guard. |
 
 ### High (P1)
 
 | # | Issue | Location | Impact |
 |---|-------|----------|--------|
-| 4 | **~800 lines of duplicated PromptSession code** | Java/TS/VB/Markdown PromptSession | Tree-building, ranking, budget logic, and `buildSearchHits` are copy-pasted. Any fix must be applied 4×. Divergence is already visible (different `PromptModifier` signatures, different ranking formulas, different `RankedPrompt` records). |
+| 4 | **~800 lines of duplicated PromptSession code** | Java/TS/Markdown PromptSession (VB in the `lp-visualbasic` plugin) | Tree-building, ranking, budget logic, and `buildSearchHits` are copy-pasted. Any fix must be applied 4×. Divergence is already visible (different `PromptModifier` signatures, different ranking formulas, different `RankedPrompt` records). |
 | 5 | **Fragile string-based prompt mutation** | `JavaPromptModifier.replaceInPrompt`, `TypeScriptRetriever.replaceInPrompt` | `String.replace(methodName, content)` replaces *all* occurrences. If a method name appears in a string literal, comment, or another method's body, the prompt is silently corrupted. |
 | 6 | **N+1 DAO access in tree construction** | `buildGraphToRoot` in all sessions | Each ancestor is a separate `chunkDao.findById` call. No batching, no depth limit. For deep hierarchies with many chunks, this is a significant latency source. |
-| 7 | **`PointerRenderer` instantiated with `new`** | Java/TS/VB/Markdown/Text Retriever | Bypasses DI. Cannot be mocked in tests, cannot be swapped, cannot be configured via `@Value`. |
+| 7 | **`PointerRenderer` instantiated with `new`** | Java/TS/Markdown/Text Retriever (VB in the `lp-visualbasic` plugin) | Bypasses DI. Cannot be mocked in tests, cannot be swapped, cannot be configured via `@Value`. |
 | 8 | **`@Data` on mutable session classes** | All PromptSession classes | Generates `equals`/`hashCode`/`toString` over `HashMap` and `List<ChunkNode>`. Wasteful, potentially recursive (ChunkNode has parent reference), and semantically incorrect. |
 
 ### Medium (P2)
@@ -154,7 +154,7 @@ The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enri
    ```
    Mirror the `JavaPromptModifier` pattern. Add a unit test for the not-found case.
 
-2. **Decouple `VisualBasicPromptSession.buildSearchHits` from `JavaPromptSession.PromptModifier`:** Define a shared `PromptModifier` interface (or use the existing 3-arg one) in a neutral package. Change the VB method signature to accept its own `PromptModifier`.
+2. **Decouple `VisualBasicPromptSession.buildSearchHits` (in the `lp-visualbasic` plugin) from `JavaPromptSession.PromptModifier`:** Define a shared `PromptModifier` interface (or use the existing 3-arg one) in a neutral package. Change the VB method signature to accept its own `PromptModifier`.
 
 3. **Guard `buildGraphToRoot` against cycles and depth:** Add a `Set<String> visited` parameter and a max-depth constant (e.g., 50). Remove the `c.setParent(null)` mutation—instead, return a new `ChunkNode` with `parent = null`.
 

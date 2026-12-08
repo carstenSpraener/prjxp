@@ -151,8 +151,9 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   file-view provider. Scattering these across four extension points made "add a language"
   a multi-module change, and third parties could not add languages without forking.
 - **Decision:** introduce `LanguagePack` (prjxp-common) as the single unit bundling one
-  language's chunker side + retriever side + MIME. Built-in packs (Java, TS, VB) are
-  Spring beans in the engine modules; **external packs are plugin JARs** in
+  language's chunker side + retriever side + MIME. Built-in packs (Java, TS) are
+  Spring beans in the engine modules; **VB, C# and GDScript are external packs
+  (plugin JARs)** in
   `./language-packs`, each loaded into its own isolating class loader
   (`LanguagePackPluginLoader`, registered pre-Bean via `ApplicationContextInitializer`
   from `spring.factories`). Delegation rule: **parent-first** for `de.spraener.prjxp.**`
@@ -195,4 +196,4 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   (−) each pack owns the burden of keeping chunk ids and node ids identical (mitigated by
   a shared id helper per pack, e.g. `CSharpMemberIds`); (−) graph quality is
   language-dependent and uneven (parse recovery, dynamic typing); (−) the `graph*` tools
-  are only meaningful for languages that ship a builder — today Java and C#.
+  are only meaningful for languages that ship a builder — today Java, C#, GDScript and Visual Basic.

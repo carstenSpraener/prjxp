@@ -25,14 +25,6 @@ class PxFileTypeTest {
     }
 
     @Test
-    void from_visualBasicExtensions_returnVisualBasicCode() {
-        assertThat(PxFileType.from(Path.of("a.vb"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.bas"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.cls"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.frm"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-    }
-
-    @Test
     void from_extensionsDeclaredBeforeUnknown_returnMatchingType() {
         assertThat(PxFileType.from(Path.of("a.jsp"))).isEqualTo(PxFileType.JSP);
         assertThat(PxFileType.from(Path.of("a.xml"))).isEqualTo(PxFileType.XML);

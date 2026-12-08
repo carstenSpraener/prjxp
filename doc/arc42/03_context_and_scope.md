@@ -101,7 +101,8 @@ flowchart LR
 ### In scope
 
 - **Code languages:** Java (full: methods, javadoc, class frames, symbol metadata),
-  TypeScript, Visual Basic (code sections + file views; no `symbol_*` metadata yet),
+  TypeScript (both built-in), Visual Basic (via the external `lp-visualbasic` plugin
+  pack: code sections + file views; no `symbol_*` metadata yet),
   C# (via the external `lp-csharp` plugin pack: type frames, methods, XML docs,
   symbol metadata **and a code graph** — loaded from a plugin JAR, not compiled into the
   host), GDScript (separate plugin pack: header/fields/func sections; no symbol metadata,

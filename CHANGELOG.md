@@ -4,6 +4,23 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
+## [Unreleased]
+
+### Added
+
+- **Visual Basic code graph:** the `lp-visualbasic` plugin now ships a
+  `VisualBasicCodeGraphBuilder` — one node per type and per member (ids byte-identical to
+  the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`) and
+  conservatively resolved `CALL` edges. The host's graph-based re-ranking
+  (`leiden_cluster_id` / `leiden_weight`) now works for VB chunks.
+- The VB scanner is hardened for real-world VB.NET and VBA/VB6 sources (BOM, CRLF, line
+  continuations, generic types, `Attribute VB_Name`, `Implements`, `Property` pairs).
+
+### Changed
+
+- Visual Basic is now an external language pack (`lp-visualbasic`); remove the built-in
+  VB chunker/retriever/file-view/skeletonizer from the host.
+
 ## [0.9.3] — 2026-11-29
 
 Patch release: 0.9.2 shipped its images, but its `Java CI with Gradle` run failed

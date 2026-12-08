@@ -4,10 +4,10 @@ How to build, deploy and operate external Language Packs for prjxp.
 
 A **Language Pack** bundles everything prjxp needs to support one programming
 language: a chunking side (files → `PxChunk`s) and a retrieval side (a
-`GoldenRetriever`). Built-in packs (Java, TypeScript, Visual Basic) are Spring
-beans inside the engine modules; **external packs are plugin JARs** that are
-loaded at startup into the shared `LanguagePackRegistry` and become visible to
-chunking, retrieval and the grep language filter alike.
+`GoldenRetriever`). Built-in packs (Java, TypeScript) are Spring beans inside the
+engine modules; **Visual Basic, C# and GDScript are external packs (plugin JARs)**
+that are loaded at startup into the shared `LanguagePackRegistry` and become
+visible to chunking, retrieval and the grep language filter alike.
 
 ## Building a plugin
 
@@ -69,6 +69,14 @@ public class CSharpPack implements LanguagePack {
     }
 }
 ```
+
+The `lp-visualbasic` plugin is a complete example of a language plugin: it provides
+a `VisualBasicCodeChunker`, a `VisualBasicRetriever`, a `VisualBasicFileViewProvider`,
+a `VisualBasicSourceSkeletonizer` (used by docpipe's `source-skeleton` helper) and a
+`codeGraph()` override backed by `VisualBasicCodeGraphBuilder`. The host drives the
+builder's lifecycle — `beginRun(projectRoot)` once, `process(file)` per matching file,
+then `build()` — and the builder returns the **raw** graph; all weighting and clustering
+happens in the host, never in the builder.
 
 ## The shared host API
 

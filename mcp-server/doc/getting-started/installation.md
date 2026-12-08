@@ -68,7 +68,9 @@ Without that file, only the baked-in `/app/application.yaml` (derived from `dock
 
 ### Optional: Language Pack plugins
 
-Place external language-pack JARs (e.g. `lp-csharp-plugin.jar`) in `./language-packs/` on the host. They are mounted at `/app-source/language-packs` and loaded at startup. They are never baked into the image. Override the directory with `PRJXP_LANGUAGE_PACKS_DIR`.
+Place external language-pack JARs (e.g. `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`) in `./language-packs/` on the host. They are mounted at `/app-source/language-packs` and loaded at startup. They are never baked into the image. Override the directory with `PRJXP_LANGUAGE_PACKS_DIR`.
+
+Note: Visual Basic is **not** built into the image anymore — it is provided by the `lp-visualbasic` plugin.
 
 ### Optional: in-app documentation
 

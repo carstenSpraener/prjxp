@@ -30,14 +30,12 @@
  *   </li>
  *   <li>
  *     {@link de.spraener.prjxp.docpipe.prompt.SourceSkeletonResolver} includes reduced source
- *     skeletons using registered {@link de.spraener.prjxp.docpipe.prompt.SourceSkeletonizer}
- *     implementations, falling back to a full source dump if skeletonization is not available or
- *     fails.
- *   </li>
- *   <li>
- *     {@link de.spraener.prjxp.docpipe.prompt.VisualBasicSourceSkeletonizer} provides skeleton
- *     extraction for Visual Basic source files by preserving declarations and member boundaries
- *     while omitting method bodies.
+ *     skeletons using {@link de.spraener.prjxp.common.reader.SourceSkeletonizer} implementations,
+ *     falling back to a full source dump if skeletonization is not available or fails.
+ *     Skeletonizers are provided either as Spring beans or by
+ *     {@link de.spraener.prjxp.common.language.LanguagePack#sourceSkeletonizer()} via the
+ *     {@link de.spraener.prjxp.common.language.LanguagePackRegistry}; pack-provided
+ *     skeletonizers take precedence over bean-provided ones.
  *   </li>
  *   <li>
  *     {@link de.spraener.prjxp.docpipe.prompt.CurrentFileResolver} injects the content of the
@@ -75,4 +73,3 @@
 package de.spraener.prjxp.docpipe.prompt;
 
 //_This document was generated with Doc|Pipe and qwen3.6-27b-ud-mlx_
-

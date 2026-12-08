@@ -179,3 +179,24 @@ tasks.register('buildLpGdscriptPlugin', Exec) {
     inputs.dir(new File(rootDir, 'prjxp-common/src'))
     outputs.file(lpGdscriptJar)
 }
+
+// ---------------------------------------------------------------------------
+// Visual Basic Language Pack E2E: build the standalone lp-visualbasic plugin.
+// lp-visualbasic is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpVisualbasicDir = new File(rootDir, 'lp-visualbasic')
+def lpVisualbasicJar = new File(lpVisualbasicDir, 'build/libs/lp-visualbasic-plugin.jar')
+
+tasks.register('buildLpVisualbasicPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpVisualbasicDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpVisualbasicDir, 'src'))
+    inputs.file(new File(lpVisualbasicDir, 'build.gradle'))
+    inputs.file(new File(lpVisualbasicDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpVisualbasicJar)
+}

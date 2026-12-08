@@ -1,9 +1,13 @@
 package de.spraener.prjxp.docpipe.prompt;
 
 import com.github.jknack.handlebars.Options;
-import lombok.RequiredArgsConstructor;
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.reader.SourceSkeletonizer;
 import lombok.extern.java.Log;
 import org.apache.commons.io.IOUtils;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
@@ -11,16 +15,32 @@ import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.logging.Level;
 import java.util.stream.Stream;
 
 @Component
-@RequiredArgsConstructor
 @Log
 public class SourceSkeletonResolver implements TemplateResolver {
     private final List<SourceSkeletonizer> skeletonizers;
+    private final LanguagePackRegistry packRegistry;
+
+    public SourceSkeletonResolver(List<SourceSkeletonizer> skeletonizers) {
+        this(skeletonizers, (LanguagePackRegistry) null);
+    }
+
+    public SourceSkeletonResolver(List<SourceSkeletonizer> skeletonizers, LanguagePackRegistry packRegistry) {
+        this.skeletonizers = skeletonizers;
+        this.packRegistry = packRegistry;
+    }
+
+    @Autowired
+    public SourceSkeletonResolver(List<SourceSkeletonizer> skeletonizers,
+                                  ObjectProvider<LanguagePackRegistry> packRegistry) {
+        this(skeletonizers, packRegistry == null ? null : packRegistry.getIfAvailable());
+    }
 
     @Override
     public String getID() {
@@ -43,7 +63,14 @@ public class SourceSkeletonResolver implements TemplateResolver {
 
     private void appendSkeletonOrFallback(Path path, String ending, StringBuilder sb) {
         File sourceFile = path.toFile();
-        Optional<SourceSkeletonizer> skeletonizer = skeletonizers.stream()
+        List<SourceSkeletonizer> candidates = new ArrayList<>();
+        if (packRegistry != null) {
+            for (LanguagePack pack : packRegistry.all()) {
+                pack.sourceSkeletonizer().ifPresent(candidates::add);
+            }
+        }
+        candidates.addAll(skeletonizers);
+        Optional<SourceSkeletonizer> skeletonizer = candidates.stream()
                 .filter(s -> s.supports(sourceFile, ending))
                 .findFirst();
         if (skeletonizer.isEmpty()) {

@@ -1,5 +1,7 @@
 # VisualBasic Retriever Decisions
 
+> **Historisch** — Implementierung lebt seit Phase 06 in `lp-visualbasic`.
+
 Dieses Dokument hält die gemeinsam getroffenen Entscheidungen für den ersten VisualBasic-Retriever in `golden-retriever` fest.
 
 ## Ziel
