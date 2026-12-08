@@ -1,0 +1,2 @@
+# Fixtures whose exact bytes are the point of the test: never normalise line endings.
+lp-gdscript/src/test/resources/fixtures/hardening/crlf.gd -text

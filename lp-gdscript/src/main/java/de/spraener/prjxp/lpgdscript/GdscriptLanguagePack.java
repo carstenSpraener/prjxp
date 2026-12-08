@@ -1,5 +1,6 @@
 package de.spraener.prjxp.lpgdscript;
 
+import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
@@ -12,7 +13,8 @@ import java.util.stream.Stream;
 
 /**
  * Language pack for GDScript: wires the {@link GdscriptCodeChunker},
- * {@link GdscriptRetriever} and {@link GdscriptFileViewProvider}.
+ * {@link GdscriptRetriever}, {@link GdscriptFileViewProvider} and
+ * {@link GdscriptCodeGraphBuilder}.
  * {@link #bind(PxChunkDaoProvider)} re-creates the retriever with the host's
  * dao provider so it can enrich hits (parent header + func doc).
  */
@@ -23,6 +25,8 @@ public class GdscriptLanguagePack implements LanguagePack {
     private final GdscriptCodeChunker chunker = new GdscriptCodeChunker();
     private volatile GdscriptRetriever retriever = new GdscriptRetriever();
     private final GdscriptFileViewProvider fileViewProvider = new GdscriptFileViewProvider();
+    /** Graph side: builds the GDScript code knowledge graph (shared scan → nodes/edges). */
+    private final GdscriptCodeGraphBuilder codeGraphBuilder = new GdscriptCodeGraphBuilder();
 
     @Override
     public String language() {
@@ -42,6 +46,11 @@ public class GdscriptLanguagePack implements LanguagePack {
     @Override
     public Optional<GoldenRetriever> retriever() {
         return Optional.of(retriever);
+    }
+
+    @Override
+    public Optional<CodeGraphBuilder> codeGraph() {
+        return Optional.of(codeGraphBuilder);
     }
 
     @Override

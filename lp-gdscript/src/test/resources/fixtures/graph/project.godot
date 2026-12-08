@@ -1,0 +1,2 @@
+[autoload]
+GameManager="*res://game_manager.gd"
