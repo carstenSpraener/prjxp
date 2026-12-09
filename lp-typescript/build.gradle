@@ -30,6 +30,10 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 test {
     useJUnitPlatform()
     dependsOn shadowJar
+    // Forward the snapshot-write property to the test JVM (Phase 06 golden regeneration)
+    if (project.hasProperty('chunker.snapshot.write')) {
+        systemProperty 'chunker.snapshot.write', project.property('chunker.snapshot.write')
+    }
 }
 
 jacocoTestReport {

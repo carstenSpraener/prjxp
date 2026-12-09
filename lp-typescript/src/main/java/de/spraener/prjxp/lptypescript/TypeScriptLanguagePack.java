@@ -1,18 +1,20 @@
 package de.spraener.prjxp.lptypescript;
 
+import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
+import de.spraener.prjxp.lptypescript.graph.TypeScriptCodeGraphBuilder;
 
 import java.io.File;
 import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * External language pack for TypeScript: chunker, retriever and file-view provider.
- * No code graph and no source skeletonizer — TypeScript has neither today.
+ * External language pack for TypeScript: chunker, retriever, file-view provider and code graph.
+ * No source skeletonizer — TypeScript has none.
  */
 public class TypeScriptLanguagePack implements LanguagePack {
     public static final String LANGUAGE = "typescript";
@@ -20,6 +22,8 @@ public class TypeScriptLanguagePack implements LanguagePack {
     private final TypeScriptCodeChunker chunker = new TypeScriptCodeChunker();
     private volatile TypeScriptRetriever retriever = new TypeScriptRetriever(null);
     private final TypeScriptFileViewProvider fileViewProvider = new TypeScriptFileViewProvider();
+    /** Graph side: builds the TS code knowledge graph; a single instance, {@code beginRun} resets its state. */
+    private final TypeScriptCodeGraphBuilder codeGraphBuilder = new TypeScriptCodeGraphBuilder();
 
     @Override public String language() { return LANGUAGE; }
     @Override public String mimeType() { return TypeScriptCodeChunker.TYPESCRIPT_CODE_MIME_TYPE; }
@@ -28,6 +32,7 @@ public class TypeScriptLanguagePack implements LanguagePack {
     }
 
     @Override public Optional<GoldenRetriever> retriever() { return Optional.of(retriever); }
+    @Override public Optional<CodeGraphBuilder> codeGraph() { return Optional.of(codeGraphBuilder); }
     @Override public Optional<FileViewProvider> fileViewProvider() { return Optional.of(fileViewProvider); }
 
     @Override public void bind(PxChunkDaoProvider chunkDaoProvider) {

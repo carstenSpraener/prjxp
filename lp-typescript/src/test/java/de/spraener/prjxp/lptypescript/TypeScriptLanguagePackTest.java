@@ -5,6 +5,7 @@ import de.spraener.prjxp.common.language.LanguagePackProvider;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
+import de.spraener.prjxp.lptypescript.graph.TypeScriptCodeGraphBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
@@ -50,8 +51,9 @@ class TypeScriptLanguagePackTest {
     }
 
     @Test
-    void noCodeGraphAndNoSourceSkeletonizer() {
-        assertThat(uut.codeGraph()).isEmpty();
+    void codeGraphIsPresentAndNoSourceSkeletonizer() {
+        assertThat(uut.codeGraph()).isPresent();
+        assertThat(uut.codeGraph().orElseThrow()).isInstanceOf(TypeScriptCodeGraphBuilder.class);
         assertThat(uut.sourceSkeletonizer()).isEmpty();
     }
 

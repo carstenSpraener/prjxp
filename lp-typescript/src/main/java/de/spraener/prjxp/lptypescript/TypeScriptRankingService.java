@@ -13,9 +13,6 @@ import java.util.List;
  * constructor uses the {@link GraphRerankConfig} defaults
  * ({@code floor=0.8, bGraph=5.0, cap=5.0, wBase=1.0}); the host's
  * {@code prjxp.graph.rerank.*} properties are not visible to the plugin.
- *
- * <p>No modulator in this phase: TypeScript chunks carry no code graph
- * (no {@code leiden_weight}), so a modulator would be dead code.
  */
 public class TypeScriptRankingService {
     private final List<ChunkRankingStrategy> strategies;
@@ -27,12 +24,13 @@ public class TypeScriptRankingService {
     }
 
     /**
-     * Default: the TS ranker (base) + default graph-rerank weights.
-     * No modulator: TypeScript has no code graph, so the rank is exactly
-     * {@code wBase * baseRank}.
+     * Default: the TS ranker (base) + the Leiden-weight modulator + default graph-rerank
+     * weights. Chunks without a {@code leiden_weight} are not supported by the modulator, so
+     * they keep exactly the old base rank.
      */
     public TypeScriptRankingService() {
-        this(List.of(new TypeScriptChunkRanker()), new GraphRerankConfig());
+        this(List.of(new TypeScriptChunkRanker(), new TypeScriptLeidenWeightRankingStrategy()),
+                new GraphRerankConfig());
     }
 
     /**

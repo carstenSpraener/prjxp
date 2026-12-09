@@ -1,10 +1,17 @@
 package de.spraener.prjxp.lptypescript;
 
+import de.spraener.prjxp.common.graph.GraphMetadata;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.util.ChunkRange;
 import de.spraener.prjxp.common.util.ContentSplitter;
-import de.spraener.prjxp.common.util.ValueContainer;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptFileModel;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptFunction;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptMemberIds;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptMemberKind;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptStructureScanner;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptType;
+import de.spraener.prjxp.lptypescript.syntax.TypeScriptTypeKind;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -13,10 +20,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -32,8 +37,16 @@ import java.util.stream.Stream;
  *       Importe und optionalem JSDoc</li>
  * </ul>
  * <p>
+ * Die Struktur-Erkennung (Typen, Member, Funktionen, Import-Range) liegt im geteilten
+ * {@link TypeScriptStructureScanner}; dieser Chunker baut daraus die Chunk-Content-Texte.
+ * <p>
  * Die Chunk-Größe und Überlappung sind über die Konfigurationsparameter
  * {@code typescript.chunksize} (Default: 1300) und {@code typescript.chunkoverlap} (Default: 100) einstellbar.
+ * <p>
+ * Jeder {@code classFrame}- und {@code method}-Chunk trägt das Metadatum
+ * {@code graph_node} mit seiner eigenen ID (byte-identisch zu den Code-Graph-Knoten-IDs),
+ * damit der Host Chunk → Knoten abbilden und {@code leiden_*} stempeln kann.
+ * Import- und JSDoc-Chunks ({@code imports}/{@code methodDoc}) tragen kein {@code graph_node}.
  *
  * @author ChunkNorris Team
  * @see TypeScriptCodeSection
@@ -55,6 +68,9 @@ public class TypeScriptCodeChunker implements PxChunker {
 
     private static final Logger log = Logger.getLogger(TypeScriptCodeChunker.class.getName());
 
+    /** Stateless structure scanner; one {@code scan(...)} call per file. */
+    private final TypeScriptStructureScanner scanner = new TypeScriptStructureScanner();
+
     public TypeScriptCodeChunker() {
         this(Integer.getInteger("typescript.chunksize", 1300),
              Integer.getInteger("typescript.chunkoverlap", 100));
@@ -65,21 +81,7 @@ public class TypeScriptCodeChunker implements PxChunker {
         this.overlap = overlap;
     }
 
-    private static final Pattern IMPORT_PATTERN = Pattern.compile("^\\s*import\\s+.*from\\s+['\"].*['\"];?\\s*$");
     private static final Pattern EXPORT_PATTERN = Pattern.compile("^\\s*export\\s+.*");
-    private static final Pattern CLASS_PATTERN = Pattern.compile("^\\s*(export\\s+)?(abstract\\s+)?(class|interface)\\s+(\\w+)");
-    private static final Pattern METHOD_PATTERN = Pattern.compile("^\\s*(public|private|protected)?\\s*(async\\s+)?(\\w+)\\s*\\(.*\\)\\s*(:\\s*\\S+)?\\s*\\{");
-    private static final Pattern FUNCTION_PATTERN = Pattern.compile("^\\s*(export\\s+)?(async\\s+)?function\\s+(\\w+)\\s*\\(.*\\)");
-
-    /**
-     * {@link #METHOD_PATTERN} also matches brace blocks that start like a call, most notably
-     * {@code if (...)}. Such control-flow blocks are not methods; without this guard every
-     * {@code if} block in a class produced a chunk with the same id ({@code Class.if}) and the
-     * lucene store rejected the project as a duplicate semantic node.
-     */
-    private static final Set<String> CONTROL_FLOW_KEYWORDS = Set.of(
-            "if", "else", "for", "while", "do", "switch", "case", "catch", "finally",
-            "try", "throw", "return", "new");
 
     /**
      * Zerlegt eine TypeScript-Datei in semantisch strukturierte Chunks.
@@ -100,11 +102,12 @@ public class TypeScriptCodeChunker implements PxChunker {
     public Stream<PxChunk> chunk(File f) {
         try {
             List<String> codeLines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+            TypeScriptFileModel model = scanner.scan(TypeScriptMemberIds.moduleName(f), f.getName(), codeLines);
 
             List<PxChunk> chunks = new ArrayList<>();
-            chunks.addAll(createClassFrameChunk(f, codeLines));
-            chunks.addAll(createImportChunk(f, codeLines));
-            chunks.addAll(createMethodChunks(f, codeLines));
+            chunks.addAll(createClassFrameChunk(f, model));
+            chunks.addAll(createImportChunk(f, model));
+            chunks.addAll(createMethodChunks(f, model));
 
             return chunks.stream();
         } catch (Exception e) {
@@ -118,37 +121,15 @@ public class TypeScriptCodeChunker implements PxChunker {
         return f.getName().toLowerCase(Locale.ROOT).endsWith(".ts");
     }
 
-    private ChunkRange getImportsRange(List<String> codeLines) {
-        final ValueContainer<Integer> vcFromLine = new ValueContainer<>(Integer.MAX_VALUE);
-        final ValueContainer<Integer> vcToLine = new ValueContainer<>(0);
-
-        for (int i = 0; i < codeLines.size(); i++) {
-            String line = codeLines.get(i);
-            if (IMPORT_PATTERN.matcher(line).matches()) {
-                if (i < vcFromLine.getValue()) {
-                    vcFromLine.setValue(i);
-                }
-                if (i >= vcToLine.getValue()) {
-                    vcToLine.setValue(i + 1);
-                }
-            }
-        }
-
-        if (vcFromLine.getValue() == Integer.MAX_VALUE) {
-            return ChunkRange.EMPTY;
-        }
-        return new ChunkRange(vcFromLine.getValue(), vcToLine.getValue(), codeLines);
-    }
-
-    private Collection<PxChunk> createImportChunk(File src, List<String> codeLines) {
-        ChunkRange importRange = getImportsRange(codeLines);
-        String moduleName = getModuleName(src);
+    private Collection<PxChunk> createImportChunk(File src, TypeScriptFileModel model) {
+        ChunkRange importRange = model.importRange();
+        String moduleName = model.moduleName();
 
         return new ContentSplitter(this.chunkSize, this.overlap).splitContent(importRange, () ->
                 PxChunk.create(
                         c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
                         c -> c.setParent(moduleName),
-                        c -> c.setId(c.getParent() + ".imports"),
+                        c -> c.setId(TypeScriptMemberIds.importsId(moduleName)),
                         c -> c.setFile(src.getAbsolutePath()),
                         c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.IMPORTS.getName())
                 )
@@ -161,183 +142,186 @@ public class TypeScriptCodeChunker implements PxChunker {
         }
     }
 
-    private Collection<? extends PxChunk> createMethodChunks(File f, List<String> codeLines) {
+    private Collection<? extends PxChunk> createMethodChunks(File f, TypeScriptFileModel model) {
         List<PxChunk> chunks = new ArrayList<>();
-        String moduleName = getModuleName(f);
 
-        // Find classes first
-        List<ClassInfo> classInfoList = findClassInfos(codeLines);
-        for( var classInfo : classInfoList) {
-            createClassMethodChunks(f, codeLines, chunks, classInfo, moduleName);
+        // Find classes first; enums and type aliases are graph-only kinds (Phase 03) and
+        // carry no chunk
+        for (var type : model.types()) {
+            if (type.kind() != TypeScriptTypeKind.CLASS && type.kind() != TypeScriptTypeKind.INTERFACE) {
+                continue;
+            }
+            createClassMethodChunks(f, model, chunks, type);
         }
-        createTopLevelFunctionChunks(f, codeLines, chunks, moduleName);
+        createTopLevelFunctionChunks(f, model, chunks);
 
         return chunks;
     }
 
-    private void createClassMethodChunks(File f, List<String> codeLines, List<PxChunk> chunks,
-                                         ClassInfo classInfo, String moduleName) {
-        int classStartLine = classInfo.startLine;
-        int classEndLine = findClassEndLine(codeLines, classStartLine);
+    private void createClassMethodChunks(File f, TypeScriptFileModel model, List<PxChunk> chunks,
+                                         TypeScriptType type) {
+        List<String> codeLines = model.lines();
 
-        for (int i = classStartLine + 1; i < classEndLine; i++) {
-            String line = codeLines.get(i);
-            Matcher methodMatcher = METHOD_PATTERN.matcher(line);
+        // The original line scan jumped to `i = methodEndLine` after each emitted method and
+        // the loop increment skipped one further line; members inside an already emitted
+        // method body were therefore never chunked. The model lists all matching members, so
+        // the same skip is reproduced here.
+        int lastEmittedEndLine = type.startLine();
+        for (var member : type.members()) {
+            if (member.kind() == TypeScriptMemberKind.INTERFACE_SIGNATURE) {
+                continue;   // interface signatures are graph-only (Phase 03) and carry no chunk
+            }
+            if (member.startLine() <= lastEmittedEndLine) {
+                continue;   // inside a previously emitted method body
+            }
+            lastEmittedEndLine = member.endLine();
 
-            if (methodMatcher.matches()) {
-                String methodName = extractMethodName(line);
-                if (CONTROL_FLOW_KEYWORDS.contains(methodName)) {
-                    continue;   // `if (...) {` is control flow, not a method
-                }
-                int methodStartLine = i;
-                int methodEndLine = findMethodEndLine(codeLines, methodStartLine);
-                String prefix = "\t// Method %s in class %s:\n".formatted(methodName, classInfo.name);
-                String id = moduleName + "." + classInfo.name + "." + methodName;
-                boolean hasDoc = false;
+            String prefix = "\t// Method %s in class %s:\n".formatted(member.name(), type.name());
+            String id = member.id();
+            boolean hasDoc = false;
 
-                // Check for JSDoc comment above method
-                if (i > 0 && codeLines.get(i - 1).trim().startsWith("*")) {
-                    int jsdocStart = findJsDocStart(codeLines, i - 1);
-                    if (jsdocStart >= 0) {
-                        StringBuilder jsdocContent = new StringBuilder();
-                        jsdocContent.append(prefix);
-                        hasDoc = true;
-                        for (int j = jsdocStart; j < i; j++) {
-                            jsdocContent.append(codeLines.get(j)).append('\n');
-                        }
-                        chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
-                                .splitContent(jsdocContent, jsdocStart, i, () ->
-                                        PxChunk.create(
-                                                c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
-                                                c -> c.setParent(id),
-                                                c -> c.setId(id + ".jsdoc"),
-                                                c -> c.setFile(f.getAbsolutePath()),
-                                                c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD_DOC.getName())
-                                        )
-                                ));
-                    }
-                }
-
-                // Method implementation
-                StringBuilder methodImpl = new StringBuilder();
-                readLines(codeLines, methodStartLine, methodEndLine, l -> methodImpl.append(l).append('\n'));
-                if (!hasDoc) {
-                    methodImpl.insert(0,prefix);
+            // Check for JSDoc comment above method
+            if (member.docStartLine() >= 0) {
+                StringBuilder jsdocContent = new StringBuilder();
+                jsdocContent.append(prefix);
+                hasDoc = true;
+                for (int j = member.docStartLine(); j < member.startLine(); j++) {
+                    jsdocContent.append(codeLines.get(j)).append('\n');
                 }
                 chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
-                        .splitContent(
-                                methodImpl.toString(),
-                                methodStartLine,
-                                methodEndLine,
-                                () -> PxChunk.create(
+                        .splitContent(jsdocContent, member.docStartLine(), member.startLine(), () ->
+                                PxChunk.create(
                                         c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
-                                        c -> c.setParent(moduleName + "." + classInfo.name),
-                                        c -> c.setId(id),
+                                        c -> c.setParent(id),
+                                        c -> c.setId(TypeScriptMemberIds.docId(id)),
                                         c -> c.setFile(f.getAbsolutePath()),
-                                        c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD.getName())
+                                        c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD_DOC.getName())
                                 )
                         ));
-
-                i = methodEndLine;
             }
+
+            // Method implementation
+            StringBuilder methodImpl = new StringBuilder();
+            readLines(codeLines, member.startLine(), member.endLine(), l -> methodImpl.append(l).append('\n'));
+            if (!hasDoc) {
+                methodImpl.insert(0, prefix);
+            }
+            chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
+                    .splitContent(
+                            methodImpl.toString(),
+                            member.startLine(),
+                            member.endLine(),
+                            () -> PxChunk.create(
+                                    c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
+                                    c -> c.setParent(type.id()),
+                                    c -> c.setId(id),
+                                    c -> c.setFile(f.getAbsolutePath()),
+                                    c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD.getName()),
+                                    c -> c.getMetadata().put(GraphMetadata.GRAPH_NODE, id)
+                            )
+                    ));
         }
     }
 
-    private void createTopLevelFunctionChunks(File f, List<String> codeLines, List<PxChunk> chunks, String moduleName) {
-        for (int i = 0; i < codeLines.size(); i++) {
-            String line = codeLines.get(i);
-            Matcher functionMatcher = FUNCTION_PATTERN.matcher(line);
+    private void createTopLevelFunctionChunks(File f, TypeScriptFileModel model, List<PxChunk> chunks) {
+        List<String> codeLines = model.lines();
+        String moduleName = model.moduleName();
 
-            if (functionMatcher.matches()) {
-                String functionName = extractFunctionName(line);
-                int functionStartLine = i;
-                int functionEndLine = findMethodEndLine(codeLines, functionStartLine);
+        // The original line scan jumped to `i = functionEndLine` after each emitted function
+        // and the loop increment skipped one further line; functions inside an already
+        // emitted function body were therefore never chunked. The model lists all matching
+        // functions, so the same skip is reproduced here.
+        int lastEmittedEndLine = -1;
+        for (var function : model.functions()) {
+            if (function.startLine() <= lastEmittedEndLine) {
+                continue;   // inside a previously emitted function body
+            }
+            lastEmittedEndLine = function.endLine();
 
-                String id = moduleName + "." + functionName;
+            String id = function.id();
 
-                // Check for JSDoc comment
-                if (i > 0 && codeLines.get(i - 1).trim().startsWith("*")) {
-                    int jsdocStart = findJsDocStart(codeLines, i - 1);
-                    if (jsdocStart >= 0) {
-                        StringBuilder jsdocContent = new StringBuilder();
-                        for (int j = jsdocStart; j < i; j++) {
-                            jsdocContent.append(codeLines.get(j)).append('\n');
-                        }
-                        chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
-                                .splitContent(jsdocContent, jsdocStart, i, () ->
-                                        PxChunk.create(
-                                                c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
-                                                c -> c.setParent(id),
-                                                c -> c.setId(id + ".jsdoc"),
-                                                c -> c.setFile(f.getAbsolutePath()),
-                                                c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD_DOC.getName())
-                                        )
-                                ));
-                    }
+            // Check for JSDoc comment
+            if (function.docStartLine() >= 0) {
+                StringBuilder jsdocContent = new StringBuilder();
+                for (int j = function.docStartLine(); j < function.startLine(); j++) {
+                    jsdocContent.append(codeLines.get(j)).append('\n');
                 }
-
-                // Function implementation
-                StringBuilder functionImpl = new StringBuilder();
-                readLines(codeLines, functionStartLine, functionEndLine, l -> functionImpl.append(l).append('\n'));
                 chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
-                        .splitContent(
-                                functionImpl.toString(),
-                                functionStartLine,
-                                functionEndLine,
-                                () -> PxChunk.create(
+                        .splitContent(jsdocContent, function.docStartLine(), function.startLine(), () ->
+                                PxChunk.create(
                                         c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
-                                        c -> c.setParent(moduleName),
-                                        c -> c.setId(id),
+                                        c -> c.setParent(id),
+                                        c -> c.setId(TypeScriptMemberIds.docId(id)),
                                         c -> c.setFile(f.getAbsolutePath()),
-                                        c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD.getName())
+                                        c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD_DOC.getName())
                                 )
                         ));
-
-                i = functionEndLine;
             }
+
+            // Function implementation
+            StringBuilder functionImpl = new StringBuilder();
+            readLines(codeLines, function.startLine(), function.endLine(), l -> functionImpl.append(l).append('\n'));
+            chunks.addAll(new ContentSplitter(this.chunkSize, this.overlap)
+                    .splitContent(
+                            functionImpl.toString(),
+                            function.startLine(),
+                            function.endLine(),
+                            () -> PxChunk.create(
+                                    c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
+                                    c -> c.setParent(moduleName),
+                                    c -> c.setId(id),
+                                    c -> c.setFile(f.getAbsolutePath()),
+                                    c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.METHOD.getName()),
+                                    c -> c.getMetadata().put(GraphMetadata.GRAPH_NODE, id)
+                            )
+                    ));
         }
     }
 
-    private Collection<? extends PxChunk> createClassFrameChunk(File f, List<String> codeLines) {
+    private Collection<? extends PxChunk> createClassFrameChunk(File f, TypeScriptFileModel model) {
         List<PxChunk> chunks = new ArrayList<>();
-        String moduleName = getModuleName(f);
+        List<String> codeLines = model.lines();
 
-        List<ClassInfo> classInfoList = findClassInfos(codeLines);
-        for (var clazz : classInfoList) {
+        for (var type : model.types()) {
+            if (type.kind() != TypeScriptTypeKind.CLASS && type.kind() != TypeScriptTypeKind.INTERFACE) {
+                continue;   // enums and type aliases are graph-only kinds (Phase 03)
+            }
             StringBuilder content = new StringBuilder();
 
             // Add imports
-            content.append(getImportsRange(codeLines).toCode());
-            if (clazz.startLine >= 0) {
-                content.append(codeLines.get(clazz.startLine)).append("\n");
+            content.append(model.importRange().toCode());
+            if (type.startLine() >= 0) {
+                content.append(codeLines.get(type.startLine())).append("\n");
             }
             // Find and add JSDoc comment if exists
-            if (clazz.startLine > 0 && codeLines.get(clazz.startLine - 1).trim().startsWith("*")) {
-                int jsdocStart = findJsDocStart(codeLines, clazz.startLine - 1);
+            if (type.startLine() > 0 && codeLines.get(type.startLine() - 1).trim().startsWith("*")) {
+                int jsdocStart = scanner.findJsDocStart(codeLines, type.startLine() - 1);
                 if (jsdocStart >= 0) {
-                    for (int i = jsdocStart; i < clazz.startLine; i++) {
+                    for (int i = jsdocStart; i < type.startLine(); i++) {
                         content.append(codeLines.get(i)).append('\n');
                     }
                 }
             }
 
             // Add class declaration
-            int classEndLine = findClassEndLine(codeLines, clazz.startLine);
+            int classEndLine = type.endLine();
 
             // Add class members (properties and method signatures)
-            addClassMembers(codeLines, clazz.startLine, classEndLine, content);
+            addClassMembers(codeLines, type.startLine(), classEndLine, content);
 
             content.append("}\n");
 
-            int fromLine = clazz.startLine;
+            int fromLine = type.startLine();
+            String frameId = type.id();
 
             chunks.addAll(
                     new ContentSplitter(this.chunkSize, this.overlap).splitContent(content.toString(), fromLine, classEndLine,
                             () -> PxChunk.create(
                                     c -> c.setMimeType(TYPESCRIPT_CODE_MIME_TYPE),
-                                    c -> c.setId(moduleName + "." + clazz.name),
+                                    c -> c.setId(frameId),
                                     c -> c.setFile(f.getAbsolutePath()),
-                                    c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.CLASS_FRAME.getName())
+                                    c -> c.getMetadata().put(MDKEY_CODESECTION, TypeScriptCodeSection.CLASS_FRAME.getName()),
+                                    c -> c.getMetadata().put(GraphMetadata.GRAPH_NODE, frameId)
                             )
                     )
             );
@@ -354,16 +338,15 @@ public class TypeScriptCodeChunker implements PxChunker {
 
             // Add property declarations
             if (!line.trim().startsWith("//") && !line.trim().startsWith("*") &&
-                    !METHOD_PATTERN.matcher(line).matches() &&
+                    !scanner.isMethodLine(line) &&
                     (line.contains(":") || line.contains("=")) &&
                     !line.contains("{")) {
                 content.append("    ").append(line).append('\n');
             }
 
             // Add method signatures
-            Matcher methodMatcher = METHOD_PATTERN.matcher(line);
-            if (methodMatcher.matches()) {
-                if (CONTROL_FLOW_KEYWORDS.contains(extractMethodName(line))) {
+            if (scanner.isMethodLine(line)) {
+                if (scanner.isControlFlowKeyword(scanner.extractMethodName(line))) {
                     continue;   // control flow is not a class member
                 }
                 if (line.endsWith("{")) {
@@ -396,105 +379,5 @@ public class TypeScriptCodeChunker implements PxChunker {
             }
         }
         return classEndLine;
-    }
-
-    private List<ClassInfo> findClassInfos(List<String> codeLines) {
-        List<ClassInfo> classInfos = new ArrayList<>();
-        for (int i = 0; i < codeLines.size(); i++) {
-            String line = codeLines.get(i);
-            Matcher matcher = CLASS_PATTERN.matcher(line);
-            if (matcher.find()) {
-                String className = matcher.group(4);
-                classInfos.add(new ClassInfo(className, i));
-            }
-        }
-        return classInfos;
-    }
-
-    private int findClassEndLine(List<String> codeLines, int classStartLine) {
-        int braceCount = 0;
-        boolean foundOpening = false;
-
-        for (int i = classStartLine; i < codeLines.size(); i++) {
-            String line = codeLines.get(i);
-            for (char c : line.toCharArray()) {
-                if (c == '{') {
-                    braceCount++;
-                    foundOpening = true;
-                } else if (c == '}') {
-                    braceCount--;
-                    if (foundOpening && braceCount == 0) {
-                        return i + 1;
-                    }
-                }
-            }
-        }
-
-        return codeLines.size();
-    }
-
-    private int findMethodEndLine(List<String> codeLines, int methodStartLine) {
-        int braceCount = 0;
-        boolean foundOpening = false;
-
-        for (int i = methodStartLine; i < codeLines.size(); i++) {
-            String line = codeLines.get(i);
-            for (char c : line.toCharArray()) {
-                if (c == '{') {
-                    braceCount++;
-                    foundOpening = true;
-                } else if (c == '}') {
-                    braceCount--;
-                    if (foundOpening && braceCount == 0) {
-                        return i + 1;
-                    }
-                }
-            }
-        }
-
-        return codeLines.size();
-    }
-
-    private int findJsDocStart(List<String> codeLines, int commentEndLine) {
-        int startLine = commentEndLine;
-        while (startLine >= 0 && (codeLines.get(startLine).trim().startsWith("*") ||
-                codeLines.get(startLine).trim().startsWith("/*"))) {
-            startLine--;
-        }
-        return startLine + 1;
-    }
-
-    private String extractMethodName(String line) {
-        Matcher matcher = METHOD_PATTERN.matcher(line);
-        if (matcher.find()) {
-            return matcher.group(3);
-        }
-        return "unknown";
-    }
-
-    private String extractFunctionName(String line) {
-        Matcher matcher = FUNCTION_PATTERN.matcher(line);
-        if (matcher.find()) {
-            return matcher.group(3);
-        }
-        return "unknown";
-    }
-
-    private String getModuleName(File f) {
-        String name = f.getName();
-        if (name.endsWith(".ts")) {
-            name = name.substring(0, name.length() - 3);
-        }
-        return name;
-    }
-
-    private static class ClassInfo {
-        String name;
-        int startLine;
-
-        ClassInfo(String name, int startLine) {
-            this.name = name;
-            this.startLine = startLine;
-        }
     }
 }

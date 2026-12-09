@@ -196,6 +196,28 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   (−) each pack owns the burden of keeping chunk ids and node ids identical (mitigated by
   a shared id helper per pack, e.g. `CSharpMemberIds`); (−) graph quality is
   language-dependent and uneven (parse recovery, dynamic typing); (−) the `graph*` tools
-  are only meaningful for languages that ship a builder — today Java, C#, GDScript and Visual Basic;
-   languages without a builder (TypeScript, Markdown) get no `graph*` support — their packs
-   ship no `codeGraph()`.
+  are only meaningful for languages that ship a builder — today Java, C#, GDScript,
+   Visual Basic and TypeScript; languages without a builder (Markdown) get no `graph*`
+   support — their packs ship no `codeGraph()`.
+   *(Superseded for TypeScript by D17.)*
+
+## D17 — TypeScript code graph: hand-written line scanner, shared model, no IMPORT edges
+
+- **Context:** TypeScript has no ANTLR grammar or tree-sitter parser available in the
+  plugin's dependency set; the chunker already uses a pure regex/line-based scanner
+  (`TypeScriptStructureScanner`). Reusing that scanner for the graph avoids a second
+  parsing strategy and keeps node ids byte-identical to chunk ids.
+- **Decision:** the `lp-typescript` pack ships a `TypeScriptCodeGraphBuilder` that
+  consumes the shared `TypeScriptStructureScanner` model. The scanner is hardened
+  (Phase 06) for `export default`, BOM, multi-line type headers, full member/field
+  modifier syntax, constructor param-properties, rest/destructured params, and
+  robustness against empty/unbalanced/cyclic files. The graph emits type/member/function
+  nodes plus `CONTAINS`/`EXTENDS`/`IMPLEMENTS`/`FIELD`/`PARAM`/`RETURN`/`GENERIC_ARG`/
+  `CALL` edges. There is deliberately **no** `IMPORT` edge (imports are parsed for
+  type/call resolution but not emitted) and no `tsconfig` path-alias mapping.
+  Weighting (Leiden) and `leiden_*` stamping is the host's job, as for all languages.
+- **Consequences:** (+) no second parser, no host changes, ids stay byte-identical;
+  (+) precision-first edge resolution (ambiguous/unresolvable → no edge);
+  (−) regex/line-based parsing has inherent limits (single-line bodies, `static`
+  methods, template-literal braces) — documented in the pack's README.
+

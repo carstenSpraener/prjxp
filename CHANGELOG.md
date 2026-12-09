@@ -15,6 +15,18 @@ versioning.
   (`leiden_cluster_id` / `leiden_weight`) now works for VB chunks.
 - The VB scanner is hardened for real-world VB.NET and VBA/VB6 sources (BOM, CRLF, line
   continuations, generic types, `Attribute VB_Name`, `Implements`, `Property` pairs).
+- **TypeScript code graph:** the `lp-typescript` plugin now ships a
+  `TypeScriptCodeGraphBuilder` — one node per type, member and top-level function
+  (ids byte-identical to the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`,
+  `PARAM`, `RETURN`, `GENERIC_ARG`) and conservatively resolved `CALL` edges (five-stage
+  precision-first resolution). Every `classFrame`/`method` chunk carries `graph_node`;
+  the host's Leiden re-ranking (`leiden_cluster_id` / `leiden_weight`) now works for TS
+  chunks via the plugin's `TypeScriptLeidenWeightRankingStrategy`.
+- The TS scanner is hardened for real-world sources: `export default class|interface`,
+  BOM, multi-line type headers, full member/field modifier syntax (`readonly`, `override`,
+  `abstract`, `declare`, `static`, `accessor`, `#private`, `?`, `!`), constructor
+  param-properties, rest/destructured params, and robustness against empty/unbalanced/
+  cyclic files.
 
 ### Changed
 
@@ -23,6 +35,8 @@ versioning.
 - TypeScript is now an external language pack (`lp-typescript`); the built-in TypeScript
   chunker/retriever/file-view are removed from the host. The built-in code packs are now
   Java only.
+- `export default class|interface` is now detected by the TS scanner (additive: new
+  frame/method chunks for such declarations; no existing chunk changed). No breaking change.
 
 ### Breaking
 

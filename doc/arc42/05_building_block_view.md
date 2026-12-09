@@ -19,7 +19,7 @@ flowchart TB
 
     ORA[("oragel — incubator,<br/>not in default build")]
     LPC[("lp-csharp — external plugin<br/>(standalone build, not in root)")]
-    LPT[("lp-typescript — external plugin<br/>(standalone build, not in root)")]
+    LPT[("lp-typescript — external plugin<br/>TypeScriptCodeGraphBuilder<br/>(standalone build, not in root)")]
     LPVB[("lp-visualbasic — external plugin<br/>VisualBasicCodeGraphBuilder<br/>(standalone build, not in root)")]
 
     MS --> GR
@@ -56,8 +56,9 @@ as **api** (its DAO types appear in its public signatures). `lp-csharp` is the o
 exception to "in the root build": it is a **standalone Gradle project** that depends on
 `prjxp-common` as a *published Maven artifact* (`compileOnly`) and ships as a plugin JAR
 loaded at runtime into an isolating class loader (see [09](09_design_decisions.md) D15).
-`lp-visualbasic` follows the same pattern and additionally ships a
-`VisualBasicCodeGraphBuilder` that the host's `CodeGraphCoordinator` drives for VB.
+`lp-visualbasic` and `lp-typescript` follow the same pattern and additionally ship a
+`CodeGraphBuilder` that the host's `CodeGraphCoordinator` drives for graph-based
+re-ranking (Leiden clustering) of their chunks.
 
 ### Contained building blocks (Level 1 black boxes)
 

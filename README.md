@@ -41,8 +41,9 @@ class loaders and become visible to chunking, retrieval and the grep language fi
 alike. The
 `lp-csharp` module is the reference implementation: a C# pack shipped as a standalone
 plugin JAR (own class loader, private ANTLR runtime, no host classes bundled).
-`lp-visualbasic` is code-graph-capable: it ships a `VisualBasicCodeGraphBuilder` that
-the host drives for graph-based re-ranking of VB chunks.
+`lp-visualbasic` and `lp-typescript` are code-graph-capable: they ship a
+`CodeGraphBuilder` that the host drives for graph-based re-ranking (Leiden
+clustering) of their chunks.
 
 For finer-grained chunking extensions, Chunk-Norris also leverages the classic
 **Java ServiceLoader mechanism**:

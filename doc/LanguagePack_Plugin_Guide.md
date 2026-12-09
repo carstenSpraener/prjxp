@@ -4,10 +4,10 @@ How to build, deploy and operate external Language Packs for prjxp.
 
 A **Language Pack** bundles everything prjxp needs to support one programming
 language: a chunking side (files → `PxChunk`s) and a retrieval side (a
-`GoldenRetriever`). Built-in packs (Java, TypeScript) are Spring beans inside the
-engine modules; **Visual Basic, C# and GDScript are external packs (plugin JARs)**
-that are loaded at startup into the shared `LanguagePackRegistry` and become
-visible to chunking, retrieval and the grep language filter alike.
+`GoldenRetriever`). Built-in packs (Java) are Spring beans inside the
+engine modules; **TypeScript, Visual Basic, C# and GDScript are external packs
+(plugin JARs)** that are loaded at startup into the shared `LanguagePackRegistry`
+and become visible to chunking, retrieval and the grep language filter alike.
 
 ## Building a plugin
 
@@ -78,10 +78,12 @@ builder's lifecycle — `beginRun(projectRoot)` once, `process(file)` per matchi
 then `build()` — and the builder returns the **raw** graph; all weighting and clustering
 happens in the host, never in the builder.
 
-The `lp-typescript` plugin is the reference for a **regex-parsed** language pack: a
-`TypeScriptCodeChunker` (pure regex, no parser dependency), a `TypeScriptRetriever` and a
-`TypeScriptFileViewProvider` — and deliberately **no** `codeGraph()` and **no**
-skeletonizer. It is the minimal shape of a pack for a language without a code graph.
+The `lp-typescript` plugin is the reference for a **regex/line-based** language pack:
+a `TypeScriptCodeChunker` (pure regex, no parser dependency), a `TypeScriptRetriever`,
+a `TypeScriptFileViewProvider` and a `codeGraph()` override backed by
+`TypeScriptCodeGraphBuilder` (the second regex/line-based graph reference beside
+`lp-gdscript`). The host drives the builder's lifecycle as for all packs; all weighting
+and clustering happens in the host.
 
 ## The shared host API
 

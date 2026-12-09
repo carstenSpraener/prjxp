@@ -133,4 +133,33 @@ class TypeScriptRankingServiceTest {
 
         assertThat(service.rank(chunk("plain.txt"))).isEqualTo(0.0);
     }
+
+    private static PxChunk methodChunk(String content, String leidenWeight) {
+        return PxChunk.create(c -> {
+            c.setId("Foo.bar");
+            c.setContent(content);
+            c.getMetadata().put("typescript_code_section", "method");
+            if (leidenWeight != null) {
+                c.getMetadata().put("leiden_weight", leidenWeight);
+            }
+        });
+    }
+
+    @Test
+    void defaultConstructorMethodChunkWithoutLeidenWeightKeepsBaseRank() {
+        TypeScriptRankingService service = new TypeScriptRankingService();
+        String content = "abcdefghij";   // length 10
+
+        // No leiden_weight ⇒ the modulator does not support the chunk ⇒ weight 0 ⇒ exactly 10 * L.
+        assertThat(service.rank(methodChunk(content, null))).isEqualTo(10.0 * content.length());
+    }
+
+    @Test
+    void defaultConstructorMethodChunkWithLeidenWeightGetsCappedBonus() {
+        TypeScriptRankingService service = new TypeScriptRankingService();
+        String content = "abcdefghij";   // length 10
+
+        // wBase=1.0 * 10 * 10 + min(bGraph=5.0 * 1.0, cap=5.0) = 100 + 5.
+        assertThat(service.rank(methodChunk(content, "1.0"))).isEqualTo(10.0 * content.length() + 5.0);
+    }
 }
