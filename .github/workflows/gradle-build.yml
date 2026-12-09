@@ -47,9 +47,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - name: Build All
-        # shadowJar builds the app fat-JARs; buildLpCsharpPlugin builds the
-        # standalone C# language-pack plugin (published to mavenLocal first).
-        run: ./gradlew shadowJar buildLpCsharpPlugin
+        # shadowJar builds the app fat-JARs; the buildLp*Plugin tasks build the
+        # four standalone language-pack plugins (each published to mavenLocal first).
+        run: ./gradlew shadowJar buildLpCsharpPlugin buildLpGdscriptPlugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -65,5 +65,8 @@ jobs:
             docpipe/build/libs/*-all.jar
             mcp-proxy/build/libs/*-all.jar
             lp-csharp/build/libs/lp-csharp-plugin.jar
+            lp-gdscript/build/libs/lp-gdscript-plugin.jar
+            lp-visualbasic/build/libs/lp-visualbasic-plugin.jar
+            lp-typescript/build/libs/lp-typescript-plugin.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

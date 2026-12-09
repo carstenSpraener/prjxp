@@ -157,6 +157,19 @@ a bundled copy would break class identity and the plugin is rejected at load tim
 [`doc/LanguagePack_Plugin_Guide.md`](../doc/LanguagePack_Plugin_Guide.md) in the
 prjxp root for the full plugin contract.
 
+### Install / deploy
+
+The build produces `lp-csharp/build/libs/lp-csharp-plugin.jar`. Copy it into the host's
+`./language-packs/` directory to install it:
+
+```bash
+cp lp-csharp/build/libs/lp-csharp-plugin.jar ./language-packs/
+```
+
+In the container the directory is mounted at `/app-source/language-packs` and the JAR is
+loaded at startup — it is never baked into the image. Override the directory with
+`PRJXP_LANGUAGE_PACKS_DIR`.
+
 The prjxp root build wires the plugin into the host tests: `:buildLpCsharpPlugin`
 builds the JAR (after publishing `prjxp-common` to mavenLocal) and the
 `stageLpCsharpPlugin` tasks of mcp-server/chunk-norris stage it for the

@@ -406,7 +406,8 @@ projects in `PROJECTS_HOME` are never modified. Back up by exporting the
 volumes:
 
 **Language pack plugins:** mount a directory of plugin JARs (e.g.
-`lp-csharp-plugin.jar`) at `/app-source/language-packs` — the default of
+`lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`,
+`lp-typescript-plugin.jar`) at `/app-source/language-packs` — the default of
 `prjxp.language-packs.dir` (override: `PRJXP_LANGUAGE_PACKS_DIR`). Plugins are
 loaded at startup and are never baked into the image; see
 [LanguagePack_Plugin_Guide.md](LanguagePack_Plugin_Guide.md).

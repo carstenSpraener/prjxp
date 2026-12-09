@@ -21,6 +21,7 @@ flowchart TB
     LPC[("lp-csharp — external plugin<br/>(standalone build, not in root)")]
     LPT[("lp-typescript — external plugin<br/>TypeScriptCodeGraphBuilder<br/>(standalone build, not in root)")]
     LPVB[("lp-visualbasic — external plugin<br/>VisualBasicCodeGraphBuilder<br/>(standalone build, not in root)")]
+    LPS[("lp-gdscript — external plugin<br/>GdscriptCodeGraphBuilder<br/>(standalone build, not in root)")]
 
     MS --> GR
     MS --> LS
@@ -43,6 +44,9 @@ flowchart TB
     LPVB ==>|"compileOnly: host API"| PC
     LPVB -.->|"plugin JAR, own class loader"| CN
     LPVB -.->|"plugin JAR, own class loader"| MS
+    LPS ==>|"compileOnly: host API"| PC
+    LPS -.->|"plugin JAR, own class loader"| CN
+    LPS -.->|"plugin JAR, own class loader"| MS
 
     style PC fill:#e8f0fe,stroke:#4285f4
     style LS fill:#fef7e0,stroke:#f9ab00
@@ -56,9 +60,10 @@ as **api** (its DAO types appear in its public signatures). `lp-csharp` is the o
 exception to "in the root build": it is a **standalone Gradle project** that depends on
 `prjxp-common` as a *published Maven artifact* (`compileOnly`) and ships as a plugin JAR
 loaded at runtime into an isolating class loader (see [09](09_design_decisions.md) D15).
-`lp-visualbasic` and `lp-typescript` follow the same pattern and additionally ship a
-`CodeGraphBuilder` that the host's `CodeGraphCoordinator` drives for graph-based
-re-ranking (Leiden clustering) of their chunks.
+`lp-visualbasic`, `lp-typescript` and `lp-gdscript` follow the same pattern, and all
+four plugin packs additionally ship a `CodeGraphBuilder` that the host's
+`CodeGraphCoordinator` drives for graph-based re-ranking (Leiden clustering) of their
+chunks.
 
 ### Contained building blocks (Level 1 black boxes)
 
@@ -146,7 +151,7 @@ flowchart LR
     ARGS["CliArgsParser<br/>+ PrjXPConfig binding"]
     PROC["ChunkProcess<br/>walk   vetoes   dispatch<br/>JSONL writer (± encrypted)<br/>post-walk"]
     FACT["ChunkerFactory<br/>extends AnnotationBasedChunkerBrokerImpl<br/>+ ServiceLoader brokers"]
-    LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs<br/>incl. lp-typescript/lp-visualbasic)"]
+    LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs<br/>incl. lp-csharp/lp-gdscript/<br/>lp-visualbasic/lp-typescript)"]
     VETO["VetoRegistry<br/>BeanPostProcessor over @ChunkVeto<br/>StandardVetos:<br/>build artifacts   size>1MB<br/>hidden   images   whitelist"]
     subgraph chunkers ["PxChunker implementations"]
         JC["JavaCodeChunker<br/>JavaParser: imports   methods+javadoc<br/>class frames   symbol_* metadata"]
@@ -244,7 +249,7 @@ flowchart LR
         GRE["GRPromptEnrichment<br/>vector search (window 50) →<br/>retriever loop   global budget<br/>fallback iteration (grid 0.05, abort below 0.5)"]
         SP["SearchParams<br/>maxResult   minScore   skeletonsOnly<br/>effectiveMinScore   fallbackRounds"]
     end
-    RR["RetrieverRegistry<br/>pack retrievers (Java + plugins<br/>incl. lp-typescript/lp-visualbasic)<br/>+ plain beans (Markdown)"]
+    RR["RetrieverRegistry<br/>pack retrievers (Java + plugins<br/>incl. lp-csharp/lp-gdscript/<br/>lp-visualbasic/lp-typescript)<br/>+ plain beans (Markdown)"]
     subgraph retrievers ["GoldenRetriever implementations"]
         JR["JavaRetriever<br/>combine by id → JavaPromptSession"]
         TRS["TypeScriptRetriever"]
@@ -353,12 +358,25 @@ flowchart LR
     CCS --> prompt & LLM & io
 ```
 
-### 5.2.8 lp-csharp — the external C# language pack
+### 5.2.8 External language packs (C#, GDScript, Visual Basic, TypeScript)
 
-`lp-csharp` is the reference for a **plugin** pack: a standalone Gradle build against
-`prjxp-common` (published to Maven local, `compileOnly`) that ships one fat JAR
-(`lp-csharp-plugin.jar`) into `./language-packs`. The pack is loaded into an isolating
-class loader and provides everything the host contract allows:
+All four external packs follow the same **plugin** pattern: a standalone Gradle build
+(not part of the root build) against `prjxp-common` (published to Maven local,
+`compileOnly`) that ships one fat JAR (`lp-<x>-plugin.jar`) into `./language-packs`. Each
+pack is loaded into an isolating class loader and provides everything the host contract
+allows: a `LanguagePack` SPI implementation bundling a chunker, a file-view provider, a
+retriever (+`bind()`) and a `codeGraph()` builder. The JAR **never bundles**
+`de.spraener.prjxp.common.**` or `org.slf4j.**` (the host provides them parent-first; a
+bundled copy would break class identity and the plugin is rejected at load).
+
+| Pack | Jar | Chunker | Graph builder | Individual specifics |
+|---|---|---|---|---|
+| **C#** (`lp-csharp`) | `lp-csharp-plugin.jar` | `CSharpCodeChunker` — ANTLR walk over the Roslyn-derived `CSharp.g4` | `CSharpCodeGraphBuilder` (AST-based) | `csharp_code_section` metadata; symbol metadata; `graph_node` on type + member chunks; `CSharpMemberIds` keeps chunk id == node id |
+| **GDScript** (`lp-gdscript`) | `lp-gdscript-plugin.jar` | `GdscriptCodeChunker` — line/indentation-based (shared `GdscriptStructureScanner`) | `GdscriptCodeGraphBuilder` (line-based) | `header`/`fields`/`func`/`funcDoc`/`misc` sections; `graph_node` on `header` + `func` chunks |
+| **Visual Basic** (`lp-visualbasic`) | `lp-visualbasic-plugin.jar` | `VisualBasicCodeChunker` — line/regex-based | `VisualBasicCodeGraphBuilder` (line/regex-based) | case-insensitive member matching; overload suffix ids (`.overloadN`); `graph_node` on `classFrame` + `method` chunks |
+| **TypeScript** (`lp-typescript`) | `lp-typescript-plugin.jar` | `TypeScriptCodeChunker` — regex-based (shared `syntax` scanner) | `TypeScriptCodeGraphBuilder` (line/regex-based) | shared `syntax` package scanner; `graph_node` stamping; 5-stage `CALL` resolution |
+
+**C# in detail** (the reference pack):
 
 | Part | Class | Responsibility |
 |---|---|---|
@@ -368,9 +386,9 @@ class loader and provides everything the host contract allows:
 | Graph builder | `CSharpCodeGraphBuilder` | type and method/ctor nodes, `CONTAINS` plus resolved structural edges and precision-first `CALL`; project-wide index (`simpleName → FQNs`, method index, field/property types, first base type, interface set) |
 | Retriever / reader | `CSharpRetriever`, `CSharpFileViewProvider` | C#-specific parent enrichment and file rendering |
 
-**Deliberate v1 limits:** fields, properties, events and indexers are edge *sources* but
-get no node of their own (their chunks still carry `graph_node`, which then points to a
-non-existent node); `var`, call chains, extension methods and LINQ produce no `CALL`
+**Deliberate v1 limits (C#):** fields, properties, events and indexers are edge *sources*
+but get no node of their own (their chunks still carry `graph_node`, which then points to
+a non-existent node); `var`, call chains, extension methods and LINQ produce no `CALL`
 edge; delegates are modelled as types; parser recovery on unsupported syntax (`out`
 arguments, nested generics `>>`, nullable generic arguments, discards) can attach the
 remaining members of a file to the namespace instead of their class.

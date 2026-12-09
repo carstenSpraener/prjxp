@@ -41,9 +41,9 @@ class loaders and become visible to chunking, retrieval and the grep language fi
 alike. The
 `lp-csharp` module is the reference implementation: a C# pack shipped as a standalone
 plugin JAR (own class loader, private ANTLR runtime, no host classes bundled).
-`lp-visualbasic` and `lp-typescript` are code-graph-capable: they ship a
-`CodeGraphBuilder` that the host drives for graph-based re-ranking (Leiden
-clustering) of their chunks.
+All four plugin packs (`lp-csharp`, `lp-gdscript`, `lp-visualbasic`,
+`lp-typescript`) are code-graph-capable: they ship a `CodeGraphBuilder` that the host
+drives for graph-based re-ranking (Leiden clustering) of their chunks.
 
 For finer-grained chunking extensions, Chunk-Norris also leverages the classic
 **Java ServiceLoader mechanism**:
@@ -176,8 +176,32 @@ files. The LLM can call the prjxp MCP tools over HTTP while generating.
 
 The **C# Language Pack** plugin: a standalone Gradle project (not part of the root
 build) that bundles a C# parser (ANTLR), a structural chunker and a retriever as a
-loadable plugin JAR. It depends on `prjxp-common` from the local Maven repository and
-is loaded by the host into its own class loader at startup.
+loadable plugin JAR (`lp-csharp-plugin.jar`). It depends on `prjxp-common` from the
+local Maven repository and is loaded by the host into its own class loader at startup.
+
+### 📦 lp-gdscript *(standalone)*
+
+The **GDScript Language Pack** plugin: a standalone Gradle project (not part of the
+root build) that bundles a line/indentation-based chunker, a retriever, a file-view
+provider and a code graph as a loadable plugin JAR (`lp-gdscript-plugin.jar`). It
+depends on `prjxp-common` from the local Maven repository and is loaded by the host
+into its own class loader at startup.
+
+### 📦 lp-visualbasic *(standalone)*
+
+The **Visual Basic Language Pack** plugin: a standalone Gradle project (not part of the
+root build) that bundles a line/regex-based chunker, a retriever, a file-view provider
+and a code graph as a loadable plugin JAR (`lp-visualbasic-plugin.jar`). It depends on
+`prjxp-common` from the local Maven repository and is loaded by the host into its own
+class loader at startup.
+
+### 📦 lp-typescript *(standalone)*
+
+The **TypeScript Language Pack** plugin: a standalone Gradle project (not part of the
+root build) that bundles a regex-based chunker, a retriever, a file-view provider and a
+code graph as a loadable plugin JAR (`lp-typescript-plugin.jar`). It depends on
+`prjxp-common` from the local Maven repository and is loaded by the host into its own
+class loader at startup.
 
 ---
 

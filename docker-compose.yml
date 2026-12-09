@@ -61,8 +61,8 @@ services:
       # wizard every time. entry.sh seeds this file on first start.
       - prjxp-hub-config:/app-source
       # External Language Pack plugin JARs (e.g. lp-typescript-plugin.jar,
-      # lp-visualbasic-plugin.jar, lp-csharp-plugin.jar) — loaded at startup, never baked
-      # into the image (see Dockerfile VOLUME).
+      # lp-visualbasic-plugin.jar, lp-csharp-plugin.jar, lp-gdscript-plugin.jar) — loaded
+      # at startup, never baked into the image (see Dockerfile VOLUME).
       - ./language-packs:/app-source/language-packs
       # To update the docs without rebuilding the image, mount your own
       # directory (e.g. DocPipe output) onto the baked-in docs directory:

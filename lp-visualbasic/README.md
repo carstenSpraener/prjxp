@@ -34,13 +34,16 @@ cd lp-visualbasic
 ./gradlew build
 ```
 
-The deliverable is the plugin fat-JAR:
+The build produces `lp-visualbasic/build/libs/lp-visualbasic-plugin.jar`. Copy it into
+the host's `./language-packs/` directory to install it:
 
-```
-build/libs/lp-visualbasic-plugin.jar
+```bash
+cp lp-visualbasic/build/libs/lp-visualbasic-plugin.jar ./language-packs/
 ```
 
-Copy it into the host's `./language-packs` directory to install it.
+In the container the directory is mounted at `/app-source/language-packs` and the JAR is
+loaded at startup — it is never baked into the image. Override the directory with
+`PRJXP_LANGUAGE_PACKS_DIR`.
 
 ## Retrieval side (Phase 03)
 

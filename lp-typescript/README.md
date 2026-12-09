@@ -47,17 +47,20 @@ Chunk size and overlap can be tuned via the system properties
 
 ## Deploy
 
-Drop the fat JAR into the host's language-pack directory — the host loads it into an
-isolating class loader at startup (no host rebuild, no core changes):
+The build produces `lp-typescript/build/libs/lp-typescript-plugin.jar`. Copy it into the
+host's `./language-packs/` directory to install it:
 
 ```bash
 cp lp-typescript/build/libs/lp-typescript-plugin.jar ./language-packs/
 ```
 
-In Docker the JAR is mounted into `/app-source/language-packs` (see the root
-`docker-compose.yml`). **Breaking:** since the built-in TypeScript pack was removed
-from the host, `chunoWhiteList: ts` now requires this JAR to be present — without it,
-`.ts` files are silently dropped.
+In the container the directory is mounted at `/app-source/language-packs` and the JAR is
+loaded at startup — it is never baked into the image. Override the directory with
+`PRJXP_LANGUAGE_PACKS_DIR`.
+
+**Breaking:** since the built-in TypeScript pack was removed from the host,
+`chunoWhiteList: ts` now requires this JAR to be present — without it, `.ts` files are
+silently dropped.
 
 ## Chunk-id contract
 

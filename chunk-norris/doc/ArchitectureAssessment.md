@@ -12,7 +12,7 @@ ChunkNorris is a Spring Boot–based indexing pipeline that walks a project's fi
 
 **Most critical risks:**
 - **Thread-safety gaps** in lazy-initialization paths (`ChunkerFactory`, `AnnotationBasedChunkerBrokerImpl`) and in `DependencyRegistry`/`DependencyRegistryManager` (plain `HashMap` + `synchronized` on one method only).
-- **Regex-based parsing** in the TypeScript chunker (built-in) and the VisualBasic chunker (in the `lp-visualbasic` plugin) is inherently fragile and will silently produce incorrect chunks on non-trivial code.
+- **Regex-based parsing** in the TypeScript chunker (in the `lp-typescript` plugin) and the VisualBasic chunker (in the `lp-visualbasic` plugin) is inherently fragile and will silently produce incorrect chunks on non-trivial code.
 - **God-class tendency** in `JavaCodeChunker` (~350 lines of chunk-creation logic) and `MarkdownChunker` (~250 lines of stateful line-scanning) limits maintainability.
 - **Mixed logging frameworks** (`java.util.logging`, `slf4j`, custom `PxLogService`) across the codebase creates operational confusion.
 
@@ -117,7 +117,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 
 ## 4. Strengths & Best Practices
 
-1. **LanguagePack SPI as the primary extension point.** Each language (Java, TypeScript built-in; VisualBasic in the `lp-visualbasic` plugin) is encapsulated in a `LanguagePack` that bundles its chunker, optional graph builder, and post-walk chunkers. Adding a language is a single-class addition. This is a well-executed Strategy + Composite pattern.
+1. **LanguagePack SPI as the primary extension point.** Each language (Java built-in; TypeScript in the `lp-typescript` plugin, VisualBasic in the `lp-visualbasic` plugin) is encapsulated in a `LanguagePack` that bundles its chunker, optional graph builder, and post-walk chunkers. Adding a language is a single-class addition. This is a well-executed Strategy + Composite pattern.
 
 2. **Three-tier chunker discovery.** `ChunkerFactory` composes annotation-scanned chunkers, language-pack chunkers, and `ServiceLoader`-discovered chunkers, with a clear priority rule (specific > fallback). The `DefaultLineBreakTextChunker` is deliberately *not* `@Chunker`-annotated to preserve fallback semantics — a subtle but correct design decision, well-documented.
 
@@ -154,7 +154,7 @@ The main coupling concern is that `ChunkProcess` directly references `FullTextCh
 
 | # | Risk | Location | Impact |
 |---|---|---|---|
-| H1 | **Regex-based parsing in TypeScript and VisualBasic chunkers.** `TypeScriptCodeChunker` (built-in) uses 5 regex patterns to identify imports, classes, methods, and functions. `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) uses 4 regex patterns. These are inherently fragile: multi-line signatures, template literals, decorators, nested classes, and non-standard formatting will produce incorrect chunks or missed chunks. | `TypeScriptCodeChunker`, `VisualBasicCodeChunker` (plugin) | Silent data quality degradation; incorrect chunk boundaries; missed methods. |
+| H1 | **Regex-based parsing in TypeScript and VisualBasic chunkers.** `TypeScriptCodeChunker` (in the `lp-typescript` plugin) uses 5 regex patterns to identify imports, classes, methods, and functions. `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) uses 4 regex patterns. These are inherently fragile: multi-line signatures, template literals, decorators, nested classes, and non-standard formatting will produce incorrect chunks or missed chunks. | `TypeScriptCodeChunker` (plugin), `VisualBasicCodeChunker` (plugin) | Silent data quality degradation; incorrect chunk boundaries; missed methods. |
 | H2 | **Redundant AST parsing.** `JavaCodeGraphBuilder.process` parses each `.java` file, and `JavaCodeChunker.chunk` parses the *same* file again via `javaParserFactory.parse(f)`. For a project with 1,000 Java files, this doubles the parse time. | `JavaCodeGraphBuilder`, `JavaCodeChunker` | 2× CPU and memory cost for Java file processing. |
 | H3 | **`DocArtifaktType` is a closed enum.** Adding a new document format requires modifying the enum, recompiling, and redeploying. The `fromFile` method does a linear scan of all enum values. | `DocArtifaktType` | Violates OCP; not extensible without code change. |
 | H4 | **`CostEstimation` is an interface with `int` constants.** This is a well-known anti-pattern (interfaces should not carry state). The constants are used as `double` return values from `estimateCosts`, creating an implicit type mismatch. | `CostEstimation` | Confusing API; hard to extend with per-format cost profiles. |

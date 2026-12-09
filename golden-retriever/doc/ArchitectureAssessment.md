@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary
 
-The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enrichment engine that supports multiple programming languages (Java, TypeScript built-in; Visual Basic via the `lp-visualbasic` plugin) and document formats (Markdown, plain text). It reconstructs source files from indexed chunks, ranks them via pluggable strategies, and assembles context-aware prompts for LLM consumption with configurable content budgets and detail levels.
+The Golden Retriever is a Spring Boot–based code retrieval and LLM prompt enrichment engine that supports multiple programming languages (Java built-in; TypeScript via the `lp-typescript` plugin, C# via the `lp-csharp` plugin, Visual Basic via the `lp-visualbasic` plugin, GDScript via the `lp-gdscript` plugin) and document formats (Markdown, plain text). It reconstructs source files from indexed chunks, ranks them via pluggable strategies, and assembles context-aware prompts for LLM consumption with configurable content budgets and detail levels.
 
 **Key Strengths:**
 - Well-defined layered pipeline (FileViewProvider → Retriever → PromptSession → PromptModifier) with clear responsibility boundaries.

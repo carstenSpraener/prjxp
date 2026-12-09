@@ -60,12 +60,12 @@ whitelist `java,ts`) is created — the "just works" default.
 | Extension point | Mechanism | Example implementations |
 |---|---|---|
 | Chunker broker | Java `ServiceLoader` (`META-INF/services/de.spraener.chuno.ChunkerBroker`) + classpath scan for `@ChunkNorrisComponent` | `ChunkerFactory` (built-in), third-party JARs drop in |
-| Chunker | `@Chunker(fileTypes = PxFileType.…)` on methods (or classes) returning `Stream<PxChunk>` | Java code chunker (built-in), TS via `lp-typescript` plugin, VB via `lp-visualbasic` plugin, Markdown, Text, PDF chapter |
+| Chunker | `@Chunker(fileTypes = PxFileType.…)` on methods (or classes) returning `Stream<PxChunk>` | Java code chunker (built-in), TS via `lp-typescript`, C# via `lp-csharp`, VB via `lp-visualbasic`, GDScript via `lp-gdscript` (all plugin packs), Markdown, Text, PDF chapter |
 | Post-walk chunker | `@PostWalkChunker` (no-arg methods, run after the tree walk) | `JavaDependenciesChunker` (jgrapht project dependency graph) |
 | File veto | `@ChunkVeto` on `boolean(Path)` methods, collected by a `BeanPostProcessor` | build artifacts, >1 MB files, hidden files, images, whitelist misses |
-| File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/Markdown providers + TS via `lp-typescript` plugin + VB via `lp-visualbasic` plugin + `GenericFileViewProvider` fallback |
+| File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/Markdown providers + TS/C#/VB/GDScript via their plugin packs + `GenericFileViewProvider` fallback |
 | Chat model supplier | `ChatModelSupplier` beans (`canProvide`/`provide`) | Ollama, OpenAI-compatible, Gemini, LM Studio, Azure |
-| Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java retriever pack, Markdown retriever, plugin retrievers (incl. `lp-typescript`/`lp-visualbasic`) |
+| Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java retriever pack, Markdown retriever, plugin retrievers (incl. `lp-typescript`/`lp-csharp`/`lp-visualbasic`/`lp-gdscript`) |
 | **Language pack** | **`LanguagePack` Spring beans (built-in) + plugin JARs via `LanguagePackProvider` SPI, loaded into isolating class loaders at startup** | Java chunker + retriever packs (built-in), `lp-typescript`/`lp-visualbasic`/`lp-csharp`/`lp-gdscript` (external plugins) |
 
 **Rule of thumb:** adding a new language = one `LanguagePack` (chunker side + retriever
@@ -144,9 +144,16 @@ method names), and serves `contentLevel=FULL` (paged edge lists) or `AGGREGATED`
 is language-agnostic since both `FQN#method` and `Namespace.Type.Method(params)` are
 handled).
 
-**Current coverage:** Java (built-in `JavaCodeGraphBuilder`) and C# (`lp-csharp`
-plugin). TypeScript, Visual Basic and GDScript have no `codeGraph()` yet — their chunks
-carry no `graph_node` and never appear in graph queries.
+**Current coverage:** all five code languages have a `CodeGraphBuilder` — Java
+(built-in `JavaCodeGraphBuilder`) plus the four plugin packs: C# (`lp-csharp`),
+GDScript (`lp-gdscript`), Visual Basic (`lp-visualbasic`) and TypeScript
+(`lp-typescript`). The C# builder is AST-based (ANTLR over the Roslyn grammar); the
+GDScript, Visual Basic and TypeScript builders are line/regex-based (hand-written
+scanners). All four plugin builders emit `CONTAINS`, `EXTENDS`, `FIELD`, `PARAM`,
+`RETURN` and precision-first `CALL` edges; C# and TypeScript additionally emit
+`GENERIC_ARG`, C# also `ANNOTATION`, and GDScript also `IMPORT` (Visual Basic and
+GDScript emit no `GENERIC_ARG`; GDScript no `IMPLEMENTS`). Every pack stamps
+`graph_node` on its type/member chunks, so all five languages appear in graph queries.
 
 ## 8.10 MCP Client Infrastructure (prjxp-common)
 
