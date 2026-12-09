@@ -33,6 +33,26 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
+      - name: Verify committed language-pack plugin JARs
+        # The hub image never bakes a pack in: docker-compose bind-mounts
+        # ./language-packs into /app-source/language-packs and loads whatever is
+        # there at startup. So the four plugin JARs are committed artefacts and
+        # must match the sources — otherwise a clone ships stale or missing
+        # packs (this is how the GDScript JAR once fell several weeks behind).
+        # The shadow JARs are reproducible, so a plain byte comparison works.
+        run: |
+          set -euo pipefail
+          for pack in csharp gdscript visualbasic typescript; do
+            cp "lp-$pack/build/libs/lp-$pack-plugin.jar" language-packs/
+          done
+          if ! git diff --exit-code -- language-packs/; then
+            echo "::error::The committed plugin JARs in ./language-packs are out of date."
+            echo "Rebuild them and commit the result:"
+            echo "  ./gradlew buildLpCsharpPlugin buildLpGdscriptPlugin buildLpVisualbasicPlugin buildLpTypescriptPlugin"
+            echo "  cp lp-*/build/libs/lp-*-plugin.jar language-packs/"
+            exit 1
+          fi
+
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')

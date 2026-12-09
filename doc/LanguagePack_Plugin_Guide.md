@@ -208,6 +208,25 @@ or override the location entirely:
 docker run -e PRJXP_LANGUAGE_PACKS_DIR=/plugins -v ./language-packs:/plugins ...
 ```
 
+### The four in-tree packs ship their JARs
+
+This repository commits the four plugin JARs into `./language-packs`
+(`lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`,
+`lp-typescript-plugin.jar`), so a fresh clone gets all four languages without a
+separate build step. The JARs are build artefacts and must be regenerated
+whenever a pack's sources change:
+
+```bash
+./gradlew buildLpCsharpPlugin buildLpGdscriptPlugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
+cp lp-*/build/libs/lp-*-plugin.jar language-packs/
+```
+
+CI enforces this: the `build` job re-copies the freshly built JARs over the
+committed ones and fails on any difference (`git diff --exit-code --
+language-packs/`). The shadow JARs are reproducible, so the comparison is a
+byte comparison. Ignore the leftover `*-SNAPSHOT.jar` files in that directory;
+they are untracked.
+
 ## Lifecycle
 
 - Plugins are loaded **once at startup** (before any Bean is created) and
