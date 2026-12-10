@@ -186,7 +186,10 @@ flowchart LR
   metadata (FQN, name, type, container FQN, SHA-256 signature hash) for `readBySignature`.
 - **Document pipeline:** `DocConversionRouter` + `ConversionRoutesConfig` route formats to
   conversion agents (accuracy/cost-estimated routes); results feed the Markdown/Text/PDF
-  chunkers. `MetaInfReader` handles META-INF resources.
+  chunkers. `MetaInfReader` handles META-INF resources. The text fallback
+  (`DefaultLineBreakTextChunker`) splits retrieval-sized parts (`prjxp.text.chunksize`,
+  default 2000 chars; `prjxp.text.minchunksize`, default 800) at structural boundaries
+  (headings keep their underline, blank lines separate paragraphs, lines are never cut).
 - **Code graph:** `ChunkProcess` lets the `CodeGraphCoordinator` drive every
   `pack.codeGraph()` builder with one walk (`beginRun` → `process(file)` → `build()`),
   weights each language's raw graph, merges them (node ids are the chunk ids; only
@@ -240,6 +243,13 @@ flowchart LR
 
 - `EmbeddingService.executeForProject(pd, store)` is the in-process entry point used by
   the hub; it stamps `project` on every chunk **before** the incremental check.
+- **Semantic graph (`SemanticGraphBatch`)** runs after embedding (`--enrich-only` re-runs it
+  without re-embedding): it kNN-searches each input chunk (docs/PDF/text plus class frames),
+  then Leiden-clusters the edges. Two rules keep the graph useful on finely chunked corpora:
+  edges never connect two parts of the **same logical chunk id** (a document is not its own
+  semantic neighbour — otherwise every part's nearest vector is the next part of the same
+  file, score 1.0), and the kNN window widens past those parts until `k` cross-document
+  neighbours are found. Clusters therefore span documents instead of being one file each.
 
 ### 5.2.5 golden-retriever
 
