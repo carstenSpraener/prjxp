@@ -115,6 +115,16 @@ public class MathematicsChunker implements PxChunker {
 
     // ---- marker inspection (also used by tests) ----
 
+    /**
+     * True when the line opens a statement block: it starts a paragraph. A line that merely
+     * <em>begins</em> with a marker word but continues a paragraph is a cross-reference
+     * ("Nach Satz 1.2 existiert ..."), not a statement - breaking there cut real proofs in
+     * half on the first corpus that used cross-references.
+     */
+    static boolean isBlockStart(String[] lines, int i) {
+        return i == 0 || isBlank(lines[i - 1]);
+    }
+
     /** True when the line opens a statement (Definition, Satz, Beweis, ...). */
     public boolean isMarkerLine(String line) {
         return line != null && MARKER.matcher(line).find();
@@ -175,10 +185,10 @@ public class MathematicsChunker implements PxChunker {
             return true;                                   // 2. hard cap
         }
         String line = lines[i];
-        if (isProofMarkerLine(line)) {
+        if (isBlockStart(lines, i) && isProofMarkerLine(line)) {
             return false;                                  // 3. proof stays with its statement
         }
-        if (isMarkerLine(line)) {
+        if (isBlockStart(lines, i) && isMarkerLine(line)) {
             return true;                                   // 4. a statement is a unit
         }
         if (currentLength < minChunkSize) {

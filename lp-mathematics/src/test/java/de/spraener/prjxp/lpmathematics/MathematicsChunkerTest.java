@@ -183,6 +183,27 @@ class MathematicsChunkerTest {
                 .isEqualTo(MathematicsLanguagePack.MIME));
     }
 
+    /**
+     * Regression from the first real corpus: textbooks write "Nach Satz 1.2 existiert ..."
+     * mid-paragraph. A marker word at the start of a <em>line</em> is not a statement - only
+     * at the start of a <em>paragraph</em>. Breaking there split a proof in half.
+     */
+    @Test
+    void doesNotBreakAtACrossReferenceInsideAParagraph(@TempDir Path dir) throws IOException {
+        Path tex = dir.resolve("querverweis.tex");
+        Files.writeString(tex, "Satz 2.2 (ZWS) Sei $f$ stetig.\n\n"
+                + "Beweis. Wir definieren die Menge\n\n"
+                + "$$\nM = \\{x : f(x) < 0\\}.\n$$\n\n"
+                + "M ist nichtleer und beschraenkt. Nach\n"
+                + "Satz 1.2 existiert $c = \\sup M$. Daraus folgt die Behauptung. q.e.d.\n");
+
+        List<PxChunk> chunks = chunker.chunk(tex.toFile()).toList();
+        PxChunk proofPart = partWith(chunks, "Beweis.");
+
+        assertThat(proofPart.getContent()).contains("Satz 1.2 existiert");
+        assertThat(proofPart.getContent()).contains("q.e.d.");
+    }
+
     @Test
     void plainTextBreaksAtParagraphs() {
         File md = fixture("plain.md");
