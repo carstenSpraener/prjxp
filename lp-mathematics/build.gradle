@@ -1,0 +1,93 @@
+plugins {
+    id 'java'
+    id 'jacoco'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+group = 'de.spraener.prjxp'
+version = '0.9.4-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenLocal()   // prjxp-common is resolved from the local Maven repository
+    mavenCentral()
+}
+
+dependencies {
+    // compileOnly (NOT implementation): the host provides prjxp-common at runtime,
+    // so it must NOT be bundled into the plugin JAR. Re-added for tests below.
+    compileOnly 'de.spraener.prjxp:prjxp-common:0.9.4-SNAPSHOT'
+
+    testImplementation 'de.spraener.prjxp:prjxp-common:0.9.4-SNAPSHOT'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.12.1'
+    testImplementation 'org.assertj:assertj-core:3.27.7'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+test {
+    useJUnitPlatform()
+    dependsOn shadowJar
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+// The doc's snippet registers without a type (a plain Task has no violationRules);
+// the JacocoCoverageVerification type is required for the rule block below.
+def jacocoCoverageVerification = tasks.register('jacocoCoverageVerification', JacocoCoverageVerification) {
+    dependsOn test
+}
+jacocoCoverageVerification.configure {
+    dependsOn jacocoTestReport
+    // A custom-registered task is not wired by the jacoco plugin: point it at the
+    // test's .exec data and the main classes, or the task is skipped (gate vacuous).
+    executionData test
+    classDirectories = files(sourceSets.main.output)
+    violationRules {
+        rule {
+            element = 'CLASS'
+            limit {
+                counter = 'LINE'
+                value = 'COVEREDRATIO'
+                minimum = 0.80
+            }
+            includes = ['de.spraener.prjxp.lpmathematics.*']
+        }
+    }
+}
+check.dependsOn jacocoCoverageVerification
+
+shadowJar {
+    // Shadow 9 defaults to EXCLUDE, which drops duplicates before transformers
+    // see them. Let the service-file transformer merge all SPI entries.
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    filesMatching([
+            'META-INF/services/**',
+            'META-INF/*.kotlin_module'
+    ]) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    archiveBaseName.set('lp-mathematics')
+    archiveClassifier.set('plugin')
+    archiveVersion.set('')
+    zip64 = true
+    // The host API and logging are provided by the host (parent-first delegation);
+    // a bundled copy would break class identity and the plugin is rejected at load.
+    exclude 'de/spraener/prjxp/common/**'
+    exclude 'org/slf4j/**'
+    mergeServiceFiles()
+}
