@@ -25,6 +25,8 @@ public class MathematicsLanguagePack implements LanguagePack {
     /** The single source of truth for this pack's MIME type. */
     public static final String MIME = "text/x-mathematics";
 
+    private final MathematicsChunker chunker = new MathematicsChunker();
+
     @Override
     public String language() {
         return LANGUAGE;
@@ -42,6 +44,6 @@ public class MathematicsLanguagePack implements LanguagePack {
 
     @Override
     public Stream<PxChunker> findPxChunkers(File f) {
-        return Stream.empty();
+        return chunker.matches(f) ? Stream.of(chunker) : Stream.empty();
     }
 }

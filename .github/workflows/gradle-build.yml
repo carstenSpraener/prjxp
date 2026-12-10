@@ -42,7 +42,7 @@ jobs:
         # The shadow JARs are reproducible, so a plain byte comparison works.
         run: |
           set -euo pipefail
-          for pack in csharp gdscript visualbasic typescript; do
+          for pack in csharp gdscript mathematics visualbasic typescript; do
             cp "lp-$pack/build/libs/lp-$pack-plugin.jar" language-packs/
           done
           if ! git diff --exit-code -- language-packs/; then

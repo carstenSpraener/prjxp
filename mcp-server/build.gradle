@@ -113,6 +113,22 @@ tasks.register('stageLpTypescriptPlugin', Copy) {
     into lpTypescriptStageDir
 }
 
+// ---------------------------------------------------------------------------
+// Mathematics Language Pack E2E: stage the lp-mathematics plugin fat JAR
+// (built by the root-level :buildLpMathematicsPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir. lp-mathematics is the first PROSE pack:
+// the E2E test asserts it is loaded AND that sourceType=code|docs keeps its MIME
+// on the documentation side.
+// ---------------------------------------------------------------------------
+def lpMathematicsJar = new File(rootProject.projectDir, 'lp-mathematics/build/libs/lp-mathematics-plugin.jar')
+def lpMathematicsStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpMathematicsPlugin', Copy) {
+    dependsOn ':buildLpMathematicsPlugin'
+    from lpMathematicsJar
+    into lpMathematicsStageDir
+}
+
 test {
     // Phase 01 (DockerHub): chunk-norris/tibed sind jetzt auf der Classpath — ihre CLI-Runner
     // sind an prjxp.hub.enabled=false gebunden und duerfen in Hub-Tests nicht feuern.
@@ -135,6 +151,9 @@ test {
     // (the property is only consumed by that test, via @DynamicPropertySource).
     dependsOn 'stageLpTypescriptPlugin'
     systemProperty 'prjxp.typescript.e2e.pluginDir', lpTypescriptStageDir.get().asFile.absolutePath
+    // Phase 05: the Mathematics E2E test loads the staged lp-mathematics plugin JAR.
+    dependsOn 'stageLpMathematicsPlugin'
+    systemProperty 'prjxp.mathematics.e2e.pluginDir', lpMathematicsStageDir.get().asFile.absolutePath
 }
 
 jacocoTestCoverageVerification {
