@@ -136,4 +136,113 @@ class DefaultLineBreakTextChunkerTest {
 
         assertThat(uut.matches(f)).isTrue();
     }
+
+    // ---- focus: smaller, structure-aware parts ----
+
+    /** A ~510-char paragraph without internal line breaks. */
+    private static String paragraph(int i) {
+        return "Paragraph " + i + " " + "word ".repeat(100).trim();
+    }
+
+    @Test
+    void paragraphsArePackedIntoFocusedPartsInsteadOfOneGiantPart() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 12; i++) {
+            if (i > 1) {
+                sb.append("\n\n");
+            }
+            sb.append(paragraph(i));
+        }
+        String content = sb.toString();
+        File f = tempDir.resolve("focused.txt").toFile();
+        Files.writeString(f.toPath(), content);
+
+        List<PxChunk> parts = uut.chunk(f).toList();
+
+        // The old 20k packer produced a single ~6k part; focus means several bounded parts.
+        assertThat(parts).hasSizeGreaterThan(1);
+        assertThat(parts).allSatisfy(p ->
+                assertThat(p.getContent().length()).isLessThanOrEqualTo(uut.chunkSize));
+        assertThat(PxChunk.combine(new ArrayList<>(parts)).getContent()).isEqualTo(content);
+        // The line ranges stay contiguous, so "file:line" anchors and readFile(offset) are exact.
+        for (int i = 1; i < parts.size(); i++) {
+            int previousTo = Integer.parseInt(parts.get(i - 1).getToLine());
+            int currentFrom = Integer.parseInt(parts.get(i).getFromLine());
+            assertThat(currentFrom).isEqualTo(previousTo + 1);
+        }
+        assertThat(Integer.parseInt(parts.get(parts.size() - 1).getToLine()))
+                .isEqualTo(content.split("\n", -1).length);
+    }
+
+    @Test
+    void configuredChunkSizeIsHonouredAndStillRecombinesLosslessly() throws Exception {
+        uut.chunkSize = 300;
+        uut.minChunkSize = 0;
+        String content = IntStream.rangeClosed(1, 20)
+                .mapToObj(i -> "line " + i + " " + "y".repeat(40))   // ~50 chars/line
+                .collect(Collectors.joining("\n"));
+        File f = tempDir.resolve("configured.txt").toFile();
+        Files.writeString(f.toPath(), content);
+
+        List<PxChunk> parts = uut.chunk(f).toList();
+
+        assertThat(parts).hasSizeGreaterThan(1);
+        assertThat(parts).allSatisfy(p ->
+                assertThat(p.getContent().length()).isLessThanOrEqualTo(uut.chunkSize));
+        assertThat(PxChunk.combine(new ArrayList<>(parts)).getContent()).isEqualTo(content);
+    }
+
+    @Test
+    void aHeadingKeepsItsUnderlineInTheSamePart() throws Exception {
+        // Generic structure rule (RST/Markdown style): a title line followed by an underline
+        // is never separated from it — otherwise a part would start with a meaningless "=====".
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 6; i++) {
+            if (i > 1) {
+                sb.append("\n\n");
+            }
+            sb.append("Section ").append(i).append('\n')
+                    .append("=".repeat("Section ".length() + 1)).append("\n\n")
+                    .append(paragraph(i));
+        }
+        String content = sb.toString();
+        File f = tempDir.resolve("headings.rst").toFile();
+        Files.writeString(f.toPath(), content);
+
+        List<PxChunk> parts = uut.chunk(f).toList();
+
+        assertThat(parts).hasSizeGreaterThan(1);
+        assertThat(parts).allSatisfy(p ->
+                assertThat(p.getContent()).doesNotStartWith("=".repeat("Section ".length() + 1)));
+        assertThat(PxChunk.combine(new ArrayList<>(parts)).getContent()).isEqualTo(content);
+    }
+
+    @Test
+    void markdownHeadingStartsANewPart() throws Exception {
+        uut.chunkSize = 400;
+        uut.minChunkSize = 0;
+        String content = "# First topic\n" + paragraph(1) + "\n"
+                + paragraph(2) + "\n"
+                + "# Second topic\n" + paragraph(3);
+        File f = tempDir.resolve("md.md").toFile();
+        Files.writeString(f.toPath(), content);
+
+        List<PxChunk> parts = uut.chunk(f).toList();
+
+        assertThat(parts).hasSizeGreaterThan(1);
+        assertThat(parts).anySatisfy(p -> assertThat(p.getContent()).startsWith("# Second topic"));
+        assertThat(PxChunk.combine(new ArrayList<>(parts)).getContent()).isEqualTo(content);
+    }
+
+    @Test
+    void defaultSizesAreFocusedAndModelAgnostic() {
+        // Guard the contract: the text fallback chunks for retrieval, not for archival. The
+        // defaults are deliberately far below the old 20k archival size and configurable per
+        // deployment (prjxp.text.chunksize / prjxp.text.minchunksize).
+        assertThat(DefaultLineBreakTextChunker.DEFAULT_CHUNK_SIZE).isLessThanOrEqualTo(4_000);
+        assertThat(DefaultLineBreakTextChunker.DEFAULT_MIN_CHUNK_SIZE)
+                .isLessThan(DefaultLineBreakTextChunker.DEFAULT_CHUNK_SIZE);
+        assertThat(uut.chunkSize).isEqualTo(DefaultLineBreakTextChunker.DEFAULT_CHUNK_SIZE);
+        assertThat(uut.minChunkSize).isEqualTo(DefaultLineBreakTextChunker.DEFAULT_MIN_CHUNK_SIZE);
+    }
 }
