@@ -24,12 +24,14 @@ class GraphSearchServiceTest {
     private ProjectRegistry projectRegistry;
     @Mock
     private ProjectGraphStore graphStore;
+    @Mock
+    private GraphAvailability graphAvailability;
 
     private GraphSearchService service;
 
     @BeforeEach
     void setUp() {
-        service = new GraphSearchService(projectRegistry, graphStore);
+        service = new GraphSearchService(projectRegistry, graphStore, graphAvailability);
     }
 
     private CodeGraph graph() {

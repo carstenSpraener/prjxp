@@ -109,6 +109,53 @@ class SemanticGraphServiceTest {
     }
 
     @Test
+    void semanticNodeSkipsNeighboursFromTheSameFileAndWidensTheWindow() {
+        // Fine-grained chunking: dozens of parts of one document are each other's nearest
+        // vectors. A semantic neighbour inside the same file is not a discovery — the window
+        // must widen until a different file is found.
+        for (int i = 0; i < 30; i++) {
+            addChunk("p", "big", i, new float[]{1f, 0f, 0f}, "docs/big.md", "s1");
+        }
+        addChunk("p", "other", 0, new float[]{0.9f, 0.1f, 0f}, "docs/other.md", "s1");
+
+        SemanticNodeView view = service.semanticNode(nodeId("p", "big", 0), "p", 3);
+
+        assertThat(view.error()).isNull();
+        assertThat(view.neighbors()).isNotEmpty();
+        assertThat(view.neighbors()).extracting(SemanticNeighbor::file)
+                .containsOnly("docs/other.md");
+    }
+
+    @Test
+    void semanticNodeAcceptsAFilePathBecauseTheOpaqueNodeIdIsHardToObtain() {
+        addChunk("p", "center", 0, new float[]{1f, 0f, 0f}, "docs/center.md", "s1");
+        addChunk("p", "similar", 0, new float[]{1f, 0.05f, 0f}, "docs/similar.md", "s1");
+
+        SemanticNodeView byPath = service.semanticNode("docs/center.md", "p", 10);
+        SemanticNodeView byName = service.semanticNode("center.md", "p", 10);
+
+        assertThat(byPath.error()).isNull();
+        assertThat(byPath.nodeId()).isEqualTo(nodeId("p", "center", 0));
+        assertThat(byPath.neighbors()).extracting(SemanticNeighbor::id)
+                .containsExactly(nodeId("p", "similar", 0));
+        assertThat(byName.nodeId()).isEqualTo(nodeId("p", "center", 0));
+    }
+
+    @Test
+    void semanticOverviewListsEachFileOncePerCluster() {
+        // A cluster made of many parts of one document must not repeat that file three times.
+        for (int i = 0; i < 8; i++) {
+            addChunk("p", "big", i, new float[]{1f, 0f, 0f}, "docs/big.md", "s1");
+        }
+        addChunk("p", "other", 0, new float[]{1f, 0f, 0f}, "docs/other.md", "s1");
+
+        SemanticOverviewView view = service.semanticOverview("p", 10);
+
+        assertThat(view.clusters().getFirst().topFiles())
+                .containsExactlyInAnyOrder("docs/big.md", "docs/other.md");
+    }
+
+    @Test
     void semanticOverviewSortsClustersAndReportsModelAndSidecarWarnings() throws IOException {
         addChunk("p", "large-a", 0, new float[]{1f, 0f, 0f}, "large");
         addChunk("p", "large-b", 0, new float[]{1f, 0f, 0f}, "large");
@@ -146,11 +193,16 @@ class SemanticGraphServiceTest {
     }
 
     private void addChunk(String project, String id, int part, float[] vector, String clusterId) {
+        addChunk(project, id, part, vector, id + ".md", clusterId);
+    }
+
+    private void addChunk(String project, String id, int part, float[] vector, String file,
+                          String clusterId) {
         Metadata metadata = new Metadata();
         metadata.put(PxChunk.PXCHUNK_ID, id);
         metadata.put(PxChunk.PXCHUNK_PROJECT, project);
         metadata.put(PxChunk.PXCHUNK_PART, Integer.toString(part));
-        metadata.put(PxChunk.PXCHUNK_FILE, id + ".md");
+        metadata.put(PxChunk.PXCHUNK_FILE, file);
         metadata.put(PxChunk.PXCHUNK_MIME_TYPE, "text/markdown");
         metadata.put(PxChunk.PXCHUNK_METADATA + "." + GraphMetadata.SEMANTIC_NODE_ID,
                 nodeId(project, id, part));

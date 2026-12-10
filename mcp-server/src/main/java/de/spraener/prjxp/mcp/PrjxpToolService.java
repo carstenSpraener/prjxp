@@ -80,9 +80,16 @@ public class PrjxpToolService {
     @Value("${prjxp.mcp.vector.fallback:keyword}")
     String vectorFallback = "keyword";
 
-    /** Phase 03b: 0 = Gate aus; Fallback auch, wenn der beste Vektor-Treffer darunter liegt. */
-    @Value("${prjxp.mcp.vector.confidence-score:0.85}")
-    double vectorConfidenceScore = 0.85;
+    /**
+     * Phase 03b: the weak-vector gate. The vectorSearch tool is a <em>reference</em> channel —
+     * it delivers pointers, not content — so a content-quality heuristic must not discard
+     * references. The gate is therefore <b>off by default</b> ({@code 0}): the keyword fallback
+     * triggers only on a true dead end (no vector hit), and weak-but-present vector hits are
+     * rendered as pointers for the agent to read. Set a value {@code > 0} (e.g. {@code 0.85})
+     * to re-enable it for a deployment whose index has unreliable low-band hits.
+     */
+    @Value("${prjxp.mcp.vector.confidence-score:0}")
+    double vectorConfidenceScore = 0.0;
 
     public String vectorSearch(
             String userQuestion,
@@ -185,10 +192,12 @@ public class PrjxpToolService {
                 vectorPart, outcome.lexicalHits(), start,
                 outcome.effectiveMinScore(), outcome.fallbackRounds());
         // Phase 03: no vector hit triggers the lexical keyword fallback — even when the AND-lexical
-        // channel found something. Phase 03b: a weak vector hit (best score below the confidence
-        // threshold) triggers it, too. The fallback replaces the pointer blocks with file:line hits,
+        // channel found something. The fallback replaces the pointer blocks with file:line hits,
         // so a query like "Vorgang service process" yields concrete locations instead of pointers.
-        // Gate abschaltbar mit 0.
+        // Phase 03b (opt-in): a weak vector hit (best score below the confidence threshold) would
+        // also trigger it. The tool is a reference channel, so the gate is OFF by default
+        // (confidence-score=0): weak-but-present vector hits are rendered as pointers, never
+        // discarded. Re-enable with a value > 0 for an index with unreliable low-band hits.
         boolean weakVector = vectorConfidenceScore > 0
                 && outcome.hasVectorHit()
                 && outcome.bestVectorScore() < vectorConfidenceScore;

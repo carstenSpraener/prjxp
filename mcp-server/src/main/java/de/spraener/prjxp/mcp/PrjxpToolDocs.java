@@ -18,9 +18,9 @@ public final class PrjxpToolDocs {
             """;
 
     public static final String VECTOR_SEARCH = """
-            Where/how discovery. Short English keywords, identifiers verbatim. Returns up to 10 files with
-            chunk_id, score and a short snippet. Read a hit with readChunks(ids=…) — prefer 1–3 ids.
-            sourceType=code (default) | docs | all; tests only with includeTests=true.
+            Where/how discovery. Short keywords, not questions; identifiers verbatim. Returns up to 10
+            files with chunk_id, score and a short snippet. Read a hit with readChunks(ids=…) — prefer
+            1–3 ids. sourceType=code (default) | docs | all; tests only with includeTests=true.
             """;
 
     public static final String GREP = """
@@ -78,8 +78,8 @@ public final class PrjxpToolDocs {
             """;
 
     public static final String SEMANTIC_GRAPH_NODE = """
-            Project-scoped semantic neighbours with files and scores. Not typed code relationships
-            (graphNode).
+            Semantic neighbours of a node id (from semanticGraphCluster) or of a file path/name.
+            Project-scoped, other files preferred. Not typed code relationships (graphNode).
             """;
 
     public static final String SEMANTIC_GRAPH_OVERVIEW = """

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @ConditionalOnProperty(name = "prjxp.hub.enabled", havingValue = "true")
@@ -42,7 +43,14 @@ public class SemanticGraphService {
     private static final int DEFAULT_TOP_N = 10;
     private static final int MAX_TOP_N = 50;
     private static final int TOP_MEMBERS_PER_CLUSTER = 3;
+    /** Members scanned per cluster so that duplicate parts of one file cannot fill the top list. */
+    private static final int MEMBER_SCAN_PER_CLUSTER = 24;
     private static final int PREVIEW_CHARS = 120;
+
+    /** Neighbour window growth (in multiples of the requested limit) until other files appear. */
+    private static final int NEIGHBOUR_WINDOW_FACTOR = 4;
+    private static final int MIN_NEIGHBOUR_WINDOW = 40;
+    private static final int MAX_NEIGHBOUR_WINDOW = 400;
 
     private final LuceneEmbeddingStore store;
     private final ProjectRegistry projectRegistry;
@@ -87,20 +95,15 @@ public class SemanticGraphService {
 
         String normalizedNodeId = nodeId.trim();
         try {
-            Optional<VectorChunk> optionalChunk = store.readChunkById(normalizedNodeId, project);
+            Optional<VectorChunk> optionalChunk = resolveNode(normalizedNodeId, project);
             if (optionalChunk.isEmpty()) {
                 return SemanticNodeView.unavailable("Chunk nicht gefunden: " + normalizedNodeId);
             }
             VectorChunk chunk = optionalChunk.get();
             int limit = cap(maxEdges, DEFAULT_MAX_EDGES, MAX_MAX_EDGES);
             double minScore = config.getSemanticGraph().getThreshold();
-            List<EmbeddingMatch<TextSegment>> matches = store.searchKnn(
-                    Embedding.from(chunk.vector()), limit + 1, minScore, projectFilter(project));
-            List<SemanticNeighbor> neighbors = matches.stream()
-                    .filter(match -> !match.embeddingId().equals(chunk.nodeId()))
-                    .limit(limit)
-                    .map(this::toNeighbor)
-                    .toList();
+            String ownFile = chunk.metadata().get(FILE_FIELD);
+            List<SemanticNeighbor> neighbors = crossFileNeighbours(chunk, project, ownFile, limit, minScore);
             return new SemanticNodeView("semantic", project, chunk.nodeId(),
                     chunk.metadata().get(FILE_FIELD),
                     chunk.metadata().get(MIME_FIELD),
@@ -110,6 +113,90 @@ public class SemanticGraphService {
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read semantic node " + normalizedNodeId, e);
         }
+    }
+
+    /**
+     * Resolves the node argument. The opaque node id is the primary key, but an agent usually
+     * has a <em>file path</em> (from vectorSearch) and no way to obtain the id. Any file path or
+     * file name is therefore resolved leniently to that file's first chunk.
+     */
+    private Optional<VectorChunk> resolveNode(String nodeId, String project) throws IOException {
+        Optional<VectorChunk> direct = store.readChunkById(nodeId, project);
+        if (direct.isPresent() || !looksLikeFilePath(nodeId)) {
+            return direct;
+        }
+        Filter projectFilter = projectFilter(project);
+        String file = bestFileMatch(nodeId, store.countByMetadata(FILE_FIELD, projectFilter).keySet());
+        if (file == null) {
+            return Optional.empty();
+        }
+        List<VectorChunk> chunks = store.searchByMetadata(FILE_FIELD, file, projectFilter, 1);
+        if (chunks.isEmpty()) {
+            return Optional.empty();
+        }
+        VectorChunk first = chunks.get(0);
+        String resolvedId = first.nodeId() != null
+                ? first.nodeId()
+                : VectorChunk.nodeIdFor(project, first.id(), first.part());
+        return store.readChunkById(resolvedId, project);
+    }
+
+    /** Exact, then suffix, then basename match against the project's distinct file values. */
+    private static String bestFileMatch(String requested, Set<String> files) {
+        String normalized = requested.startsWith("/") ? requested : "/" + requested;
+        for (String file : files) {
+            if (file.equals(requested) || file.equals(normalized)) {
+                return file;
+            }
+        }
+        String base = requested.substring(requested.lastIndexOf('/') + 1);
+        List<String> candidates = files.stream()
+                .filter(file -> file.endsWith("/" + requested)
+                        || file.substring(file.lastIndexOf('/') + 1).equals(base))
+                .sorted()
+                .toList();
+        return candidates.isEmpty() ? null : candidates.getFirst();
+    }
+
+    /** A path or a file name — base64 node ids contain neither '/' nor a file extension. */
+    private static boolean looksLikeFilePath(String candidate) {
+        return candidate.contains("/") || candidate.matches(".*\\.[A-Za-z0-9]{1,8}$");
+    }
+
+    /**
+     * kNN neighbours that point at a <em>different</em> file. Chunks of one document are mutual
+     * nearest vectors after fine-grained chunking, so the raw kNN list of a docs project is
+     * "the next parts of the same file" — useless for discovery. The window widens until enough
+     * other files are covered.
+     */
+    private List<SemanticNeighbor> crossFileNeighbours(VectorChunk chunk, String project,
+                                                       String ownFile, int limit, double minScore)
+            throws IOException {
+        Filter filter = projectFilter(project);
+        Embedding embedding = Embedding.from(chunk.vector());
+        int window = Math.max(limit * NEIGHBOUR_WINDOW_FACTOR, MIN_NEIGHBOUR_WINDOW);
+        while (true) {
+            List<EmbeddingMatch<TextSegment>> matches =
+                    store.searchKnn(embedding, window + 1, minScore, filter);
+            List<SemanticNeighbor> neighbors = matches.stream()
+                    .filter(match -> !match.embeddingId().equals(chunk.nodeId()))
+                    .filter(match -> !sameFile(match, ownFile))
+                    .limit(limit)
+                    .map(this::toNeighbor)
+                    .toList();
+            if (neighbors.size() >= limit || matches.size() <= window || window >= MAX_NEIGHBOUR_WINDOW) {
+                return neighbors;
+            }
+            window = Math.min(MAX_NEIGHBOUR_WINDOW, window * 2);
+        }
+    }
+
+    private static boolean sameFile(EmbeddingMatch<TextSegment> match, String file) {
+        if (file == null || match.embedded() == null || match.embedded().metadata() == null) {
+            return false;
+        }
+        Object other = match.embedded().metadata().toMap().get(FILE_FIELD);
+        return file.equals(other);
     }
 
     public SemanticOverviewView semanticOverview(String project, Integer topN) {
@@ -128,11 +215,15 @@ public class SemanticGraphService {
                 })
                 .limit(limit)
                 .map(entry -> {
+                    // Distinct files: a cluster built from many parts of one document must not
+                    // report that one file three times.
                     List<String> topFiles = store.searchByMetadata(
-                                    CLUSTER_ID_FIELD, entry.getKey(), projectFilter, TOP_MEMBERS_PER_CLUSTER)
+                                    CLUSTER_ID_FIELD, entry.getKey(), projectFilter, MEMBER_SCAN_PER_CLUSTER)
                             .stream()
                             .map(chunk -> chunk.metadata().get(FILE_FIELD))
                             .filter(Objects::nonNull)
+                            .distinct()
+                            .limit(TOP_MEMBERS_PER_CLUSTER)
                             .toList();
                     return new SemanticClusterSummary(
                             entry.getKey(), Math.toIntExact(entry.getValue()), topFiles);
