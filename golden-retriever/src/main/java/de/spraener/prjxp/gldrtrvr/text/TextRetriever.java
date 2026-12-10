@@ -1,5 +1,7 @@
 package de.spraener.prjxp.gldrtrvr.text;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.DocWindower;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.ScoredChunk;
@@ -10,7 +12,7 @@ import de.spraener.prjxp.common.retrieval.PointerRenderer;
 import de.spraener.prjxp.common.retrieval.SearchParams;
 import de.spraener.prjxp.common.store.PxChunkDao;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -32,11 +34,43 @@ import java.util.function.Function;
  * therefore reach this retriever via {@code vectorSearch}/{@code grep}.
  */
 @Service
-@RequiredArgsConstructor
 public class TextRetriever implements GoldenRetriever {
     public static final String MIME = "text/plain";
     private final PxChunkDaoProvider chunkDaoProvider;
     private final PointerRenderer pointerRenderer = new PointerRenderer();
+
+    /**
+     * Prose packs bring their own MIME type (mathematics: {@code text/x-mathematics}). This
+     * retriever is the one that presents prose as-is, so it serves them too - otherwise the
+     * vector search finds those chunks and the context stays empty because no retriever claims
+     * the MIME. {@code null} in tests / non-Spring construction: only {@link #MIME}.
+     */
+    private final LanguagePackRegistry languagePacks;
+
+    /** Non-Spring construction (tests): plain-text only. */
+    public TextRetriever(PxChunkDaoProvider chunkDaoProvider) {
+        this(chunkDaoProvider, null);
+    }
+
+    @Autowired
+    public TextRetriever(PxChunkDaoProvider chunkDaoProvider,
+                         @Autowired(required = false) LanguagePackRegistry languagePacks) {
+        this.chunkDaoProvider = chunkDaoProvider;
+        this.languagePacks = languagePacks;
+    }
+
+    /** True for plain text and for every MIME a prose pack declares; never for code MIMEs. */
+    boolean accepts(String mimeType) {
+        if (MIME.equals(mimeType)) {
+            return true;
+        }
+        if (languagePacks == null || mimeType == null) {
+            return false;
+        }
+        return languagePacks.all().stream()
+                .filter(LanguagePack::prose)
+                .anyMatch(pack -> mimeType.equals(pack.mimeType()));
+    }
 
     /** Max chars a non-code (doc) chunk may have before it is windowed. Initialized with the
      *  property default so that non-Spring construction (tests) behaves like the configured default. */
@@ -59,7 +93,7 @@ public class TextRetriever implements GoldenRetriever {
         StringBuilder prompt = new StringBuilder();
         PxChunkDao chunkDao = chunkDaoProvider.get(projectName).orElseThrow();
         List<ScoredChunk> textChunks = combineScoredChunksByID(chunkDao, chunks).stream()
-                .filter(sc -> MIME.equals(sc.chunk().getMimeType()))
+                .filter(sc -> accepts(sc.chunk().getMimeType()))
                 // No score sort: the incoming order is the rank-fused order. The channels score
                 // on non-comparable scales (cosine 0..1, BM25 unbounded), so a raw-score sort
                 // would put every BM25 hit above every semantic one.
