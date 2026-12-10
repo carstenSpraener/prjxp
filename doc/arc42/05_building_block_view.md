@@ -334,6 +334,10 @@ flowchart LR
   (chunkers, retrievers, readers, the Lucene store) become visible in one process.
 - Bean-name discipline: CLI runners are named `chunoRun`/`tibedRun` and gated by
   `prjxp.hub.enabled` (active only when the hub is disabled; the hub runs the pipeline in-process).
+- `SourceTypeFilter` translates `sourceType=code|docs` into a MIME filter and derives the
+  boundary from the language packs: a MIME type is code exactly when a pack claims it,
+  everything else is prose. A fixed list here hid whole documentation projects from
+  `sourceType=docs` (`text/plain` was "code") and had to be edited per new document format.
 
 ### 5.2.7 docpipe
 

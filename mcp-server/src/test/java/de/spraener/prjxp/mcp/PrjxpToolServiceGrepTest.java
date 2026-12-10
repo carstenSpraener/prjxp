@@ -21,6 +21,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,6 +45,7 @@ class PrjxpToolServiceGrepTest {
     @Mock ConfigCatalogService configCatalogService;
     @Mock QueryStatsCollector queryStats;
     @Mock de.spraener.prjxp.mcp.cache.SearchResultCache searchCache;
+    @Mock SourceTypeFilter sourceTypeFilter;
 
     PrjxpToolService service;
 
@@ -54,7 +57,9 @@ class PrjxpToolServiceGrepTest {
     void setUp() {
         service = new PrjxpToolService(enrichment, grepSearchService, readerService, symbolReaderService,
                 projectRegistry, fileListService, fileGraphService, semanticGraphService,
-                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache);
+                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache,
+                sourceTypeFilter);
+        lenient().when(sourceTypeFilter.mimeFilters(any())).thenReturn(java.util.Map.of());
     }
 
     @Test

@@ -56,6 +56,7 @@ public class PrjxpToolService {
     private final ConfigCatalogService configCatalogService;
     private final QueryStatsCollector queryStats;
     private final SearchResultCache searchCache;
+    private final SourceTypeFilter sourceTypeFilter;
 
     /** Phase 03: the cached vector-search result — the rendered text plus the hit count for the query stats. */
     record ToolSearchResult(String text, int resultCount) {}
@@ -159,7 +160,7 @@ public class PrjxpToolService {
         params.setContentLevel(level);
         params.setMaxContentLength(enrichment.getMaxContentLength());
         params.setMaxChunksPerFile(enrichment.getMaxChunksPerFile());
-        params.setVectorFilters(SourceTypeFilter.mimeFilters(effectiveSourceType));
+        params.setVectorFilters(sourceTypeFilter.mimeFilters(effectiveSourceType));
         params.setSnippetChars(240);
         params.setDeduplicate(true);
         params.setReadChunksHint(true);
@@ -205,7 +206,7 @@ public class PrjxpToolService {
         if (deadEnd && "keyword".equalsIgnoreCase(vectorFallback)) {
             List<String> terms = QueryKeywords.extract(userQuestion, 8);
             GrepResult fallback = grepSearchService.searchKeywords(terms, resolved, null, 3, includeTests,
-                    SourceTypeFilter.mimeFilters(effectiveSourceType));
+                    sourceTypeFilter.mimeFilters(effectiveSourceType));
             String context = header + renderKeywordFallback(terms, fallback, effectiveSourceType);
             String result = String.format("%s\n%s", prefix, context);
             log.info(String.format("    responding with %d chars (about %d tokens) of content", result.length(), result.length() / 4));

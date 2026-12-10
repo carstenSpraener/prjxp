@@ -57,6 +57,7 @@ class PrjxpToolServiceVectorSearchTest {
     @Mock ConfigCatalogService configCatalogService;
     @Mock QueryStatsCollector queryStats;
     @Mock SearchResultCache searchCache;
+    @Mock SourceTypeFilter sourceTypeFilter;
 
     PrjxpToolService service;
 
@@ -64,7 +65,9 @@ class PrjxpToolServiceVectorSearchTest {
     void setUp() {
         service = new PrjxpToolService(enrichment, grepSearchService, readerService, symbolReaderService,
                 projectRegistry, fileListService, fileGraphService, semanticGraphService,
-                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache);
+                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache,
+                sourceTypeFilter);
+        lenient().when(sourceTypeFilter.mimeFilters(any())).thenReturn(java.util.Map.of());
         service.vectorStartScore = 0.95;
         service.vectorMinScore = 0.80;
         service.requireVectorHit = true;
@@ -252,14 +255,18 @@ class PrjxpToolServiceVectorSearchTest {
     @Test
     void fallbackRespectsSourceType() {
         stubDeadEnd();
+        Map<String, String> codeFilter = Map.of(PxChunk.PXCHUNK_MIME_TYPE, "text/x-java-code");
+        when(sourceTypeFilter.mimeFilters("code")).thenReturn(codeFilter);
         when(grepSearchService.searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(), any()))
                 .thenReturn(new GrepResult(List.of(), 0, "Keine Keyword-Treffer für: chunker, pipeline"));
 
         service.vectorSearch("chunker pipeline", "p", null, null, "code", null, null);
 
-        // sourceType=code must reach the keyword search as a negated doc-mime filter
+        // The sourceType must be translated by the filter and reach both the vector path and the
+        // keyword fallback. Which mime types that spec contains is covered by SourceTypeFilterTest.
+        verify(sourceTypeFilter, times(2)).mimeFilters("code");
         verify(grepSearchService).searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(),
-                eq(Map.of(PxChunk.PXCHUNK_MIME_TYPE, "!text/markdown|application/pdf")));
+                eq(codeFilter));
     }
 
     @Test

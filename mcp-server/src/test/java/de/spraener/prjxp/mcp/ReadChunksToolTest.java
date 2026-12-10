@@ -22,6 +22,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
@@ -59,6 +61,8 @@ class ReadChunksToolTest {
     private de.spraener.prjxp.mcp.rest.QueryStatsCollector queryStats;
     @Mock
     private de.spraener.prjxp.mcp.cache.SearchResultCache searchCache;
+    @Mock
+    private SourceTypeFilter sourceTypeFilter;
 
     private PrjxpToolService tool;
 
@@ -66,7 +70,8 @@ class ReadChunksToolTest {
     void setUp() {
         tool = new PrjxpToolService(enrichment, grepSearchService, readerService, symbolReaderService,
                 projectRegistry, fileListService, fileGraphService, semanticGraphService, chunkDaoProvider,
-                graphSearchService, configCatalogService, queryStats, searchCache);
+                graphSearchService, configCatalogService, queryStats, searchCache, sourceTypeFilter);
+        lenient().when(sourceTypeFilter.mimeFilters(any())).thenReturn(java.util.Map.of());
     }
 
     @Test
