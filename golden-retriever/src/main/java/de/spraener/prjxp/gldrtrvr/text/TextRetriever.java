@@ -60,7 +60,9 @@ public class TextRetriever implements GoldenRetriever {
         PxChunkDao chunkDao = chunkDaoProvider.get(projectName).orElseThrow();
         List<ScoredChunk> textChunks = combineScoredChunksByID(chunkDao, chunks).stream()
                 .filter(sc -> MIME.equals(sc.chunk().getMimeType()))
-                .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
+                // No score sort: the incoming order is the rank-fused order. The channels score
+                // on non-comparable scales (cosine 0..1, BM25 unbounded), so a raw-score sort
+                // would put every BM25 hit above every semantic one.
                 .toList();
         // Doc-specific content budget (Phase 03c): docs get a smaller budget than code
         int budget = Math.min(params.getMaxContentLength(), docMaxContentLength);
@@ -147,7 +149,9 @@ public class TextRetriever implements GoldenRetriever {
      * file is presented (mirrors {@code MarkdownRetriever}).
      */
     private List<ScoredChunk> combineScoredChunksByID(PxChunkDao chunkDao, List<ScoredChunk> chunks) {
-        Map<String, List<ScoredChunk>> chunkMap = new HashMap<>();
+        // LinkedHashMap: the fused rank order must survive the grouping (a HashMap would
+        // scramble it, and re-sorting by score is wrong across channels).
+        Map<String, List<ScoredChunk>> chunkMap = new LinkedHashMap<>();
         for (var c : chunks) {
             chunkMap.computeIfAbsent(c.chunk().getId(), k -> new ArrayList<>()).add(c);
         }

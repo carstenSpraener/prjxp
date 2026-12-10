@@ -289,4 +289,23 @@ class TextRetrieverTest {
 
         assertThat(prompt.split("→ readFile\\(", -1).length - 1).isEqualTo(1);
     }
+
+    @Test
+    void fusionOrderIsPreservedInsteadOfRawScoreOrder() {
+        // The fused list puts the semantic hit first. Its cosine score (0.90) is numerically
+        // SMALLER than the BM25 score of the lexical-only hit (6.5); a raw-score sort would
+        // flip them and bury the better document — the "how to fade between scenes" failure.
+        PxChunk semantic = textChunk("a.rst:text", "docs/a.rst", "semantic doc", 0, 1);
+        PxChunk lexical = textChunk("b.rst:text", "docs/b.rst", "lexical doc", 0, 1);
+        db.put("a.rst:text", List.of(semantic));
+        db.put("b.rst:text", List.of(lexical));
+
+        String prompt = retriever.buildPromptForFindings("default",
+                List.of(new ScoredChunk(semantic, 0.90), new ScoredChunk(lexical, 6.5)),
+                pointersParams()).toString();
+
+        assertThat(prompt.indexOf("docs/a.rst"))
+                .as("the fused order must survive the raw BM25 score")
+                .isLessThan(prompt.indexOf("docs/b.rst"));
+    }
 }

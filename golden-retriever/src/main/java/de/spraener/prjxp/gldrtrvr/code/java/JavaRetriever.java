@@ -68,10 +68,9 @@ public class JavaRetriever implements GoldenRetriever {
     private StringBuilder buildPointersPrompt(String projectName, List<ScoredChunk> chunks, SearchParams params) {
         StringBuilder prompt = new StringBuilder();
         int budget = params.getMaxContentLength();
-        // combineScoredChunksByID returns a HashMap order: sort by score so the block per file
-        // is the best-ranked chunk of that file.
+        // No score sort: the incoming order is the rank-fused order. BM25 scores are unbounded
+        // and would outrank every cosine hit on the same file ordering.
         List<ScoredChunk> sorted = new ArrayList<>(chunks);
-        sorted.sort(Comparator.comparingDouble(ScoredChunk::score).reversed());
         Map<String, Integer> hitsByFile = new HashMap<>();
         for (var sc : sorted) {
             String file = sc.chunk().getFile();
@@ -119,7 +118,7 @@ public class JavaRetriever implements GoldenRetriever {
     }
 
     private List<ScoredChunk> combineScoredChunksByID(PxChunkDao chunkDao, List<ScoredChunk> chunks) {
-        Map<String, List<ScoredChunk>> chunkMap = new HashMap<>();
+        Map<String, List<ScoredChunk>> chunkMap = new LinkedHashMap<>();
         for (var c : chunks) {
             if (isJavaChunk(c.chunk())) {
                 List<ScoredChunk> idList = chunkMap.computeIfAbsent(c.chunk().getId(), k -> new ArrayList<>());
