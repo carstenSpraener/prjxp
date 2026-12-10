@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -59,6 +61,37 @@ public class MathematicsChunker implements PxChunker {
 
     private static final String MARKER_WORDS =
             "Definition|Satz|Theorem|Lemma|Korollar|Corollary|Proposition|Beweis|Proof";
+
+    /**
+     * LaTeX theorem environments. A textbook declares statements as environments; the visible
+     * word ("Theorem 3.1") does not exist in the source at all, so a prose-marker chunker finds
+     * nothing and silently degrades to paragraph splitting.
+     */
+    private static final Pattern ENV_BEGIN =
+            Pattern.compile("^\\s*\\\\begin\\{([a-zA-Z]+)}");
+    /** Env name -> kind. Statements that own a chunk. */
+    private static final Map<String, String> MAJOR_ENVS = Map.ofEntries(
+            Map.entry("thm", "theorem"), Map.entry("theorem", "theorem"),
+            Map.entry("defn", "definition"), Map.entry("definition", "definition"),
+            Map.entry("lemma", "lemma"),
+            Map.entry("prop", "proposition"), Map.entry("proposition", "proposition"),
+            Map.entry("cor", "corollary"), Map.entry("corollary", "corollary"));
+    /**
+     * Envs that only break once the part is large enough. Examples, exercises and remarks are
+     * short and numerous (one textbook has 800 exercises); breaking at every one would shred
+     * the corpus into fragments.
+     */
+    private static final Map<String, String> SOFT_ENVS = Map.of(
+            "example", "example",
+            "exercise", "exercise",
+            "remark", "remark");
+    private static final Set<String> PROOF_ENVS = Set.of("proof");
+    /** Any statement environment, used to count what a part left open. */
+    private static final Pattern STATEMENT_ENV = Pattern.compile(
+            "\\\\(begin|end)\\{(thm|theorem|defn|definition|lemma|prop|proposition|cor|corollary"
+                    + "|proof|example|exercise|remark)}");
+    /** {@code \label{thm:arch}} — the only stable identifier, numbering is generated at compile time. */
+    private static final Pattern LABEL = Pattern.compile("\\\\label\\{([^}]+)}");
     private static final Pattern MARKER = Pattern.compile(
             "^\\s*(?:\\*\\*|\\\\textbf\\{)?\\s*(" + MARKER_WORDS + ")\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern PROOF_MARKER = Pattern.compile(
@@ -125,14 +158,34 @@ public class MathematicsChunker implements PxChunker {
         return i == 0 || isBlank(lines[i - 1]);
     }
 
-    /** True when the line opens a statement (Definition, Satz, Beweis, ...). */
+    /** True when the line opens a statement, as an environment or as a prose marker. */
     public boolean isMarkerLine(String line) {
-        return line != null && MARKER.matcher(line).find();
+        if (line == null) {
+            return false;
+        }
+        String env = envName(line);
+        if (env != null) {
+            return MAJOR_ENVS.containsKey(env) || SOFT_ENVS.containsKey(env) || PROOF_ENVS.contains(env);
+        }
+        return MARKER.matcher(line).find();
     }
 
     /** True when the line opens a proof, which must stay with the statement above it. */
     public boolean isProofMarkerLine(String line) {
-        return line != null && PROOF_MARKER.matcher(line).find();
+        if (line == null) {
+            return false;
+        }
+        String env = envName(line);
+        if (env != null) {
+            return PROOF_ENVS.contains(env);
+        }
+        return PROOF_MARKER.matcher(line).find();
+    }
+
+    /** The environment name of a {@code \begin{...}} line, or null. */
+    private static String envName(String line) {
+        Matcher matcher = ENV_BEGIN.matcher(line);
+        return matcher.find() ? matcher.group(1).toLowerCase(Locale.ROOT) : null;
     }
 
     // ---- splitting ----
@@ -161,6 +214,11 @@ public class MathematicsChunker implements PxChunker {
         }
         if (sb.length() > 0) {
             ranges.add(new int[]{startLine, lines.length});
+        } else if (!ranges.isEmpty()) {
+            // Trailing blank lines carry no content of their own (an empty buffer is not a
+            // part), but they are part of the file. Keep them with the last part so the file
+            // still recombines byte-identically - one real textbook ends with three newlines.
+            ranges.get(ranges.size() - 1)[1] = lines.length;
         }
 
         List<PxChunk> parts = new ArrayList<>();
@@ -185,11 +243,24 @@ public class MathematicsChunker implements PxChunker {
             return true;                                   // 2. hard cap
         }
         String line = lines[i];
-        if (isBlockStart(lines, i) && isProofMarkerLine(line)) {
+        String env = envName(line);
+        boolean blockStart = isBlockStart(lines, i);
+
+        // A \begin{...} is unambiguous structure; a prose marker word is not (it may be a
+        // cross-reference like "Nach Satz 1.2 existiert ..."), so only the latter needs a
+        // paragraph start to count.
+        if (env != null ? PROOF_ENVS.contains(env) : blockStart && isProofMarkerLine(line)) {
             return false;                                  // 3. proof stays with its statement
         }
-        if (isBlockStart(lines, i) && isMarkerLine(line)) {
-            return true;                                   // 4. a statement is a unit
+        if (env != null) {
+            if (MAJOR_ENVS.containsKey(env)) {
+                return true;                               // 4a. a statement owns a chunk
+            }
+            if (SOFT_ENVS.containsKey(env) && currentLength >= minChunkSize) {
+                return true;                               // 4b. examples/exercises: only if large
+            }
+        } else if (blockStart && isMarkerLine(line)) {
+            return true;                                   // 4c. a prose statement owns a chunk
         }
         if (currentLength < minChunkSize) {
             return false;                                  // 5. no fragments
@@ -229,28 +300,104 @@ public class MathematicsChunker implements PxChunker {
 
     // ---- metadata ----
 
-    /** Sets {@code kind}/{@code theorem_id} per part; a part without a number inherits the last one. */
+    /**
+     * Sets {@code kind}/{@code theorem_id} per part.
+     *
+     * <p>A long statement is split by the hard size cap, so most parts of a real textbook are
+     * <em>continuations</em> that carry no marker of their own. They are recognised
+     * structurally: a part whose preceding text left a statement environment open (or that
+     * directly follows a marked statement) belongs to that statement and inherits its kind
+     * and id. Without this, half of a 2 000-chunk corpus degrades to {@code kind=text} and a
+     * "show me the theorem" filter returns fragmentary prose.
+     *
+     * <p>Inheritance deliberately does not chain: only a part that starts a statement can
+     * hand its identity on, so a long commentary after {@code \end{proof}} does not end up
+     * labelled as the theorem.
+     */
     private static void annotate(List<PxChunk> parts) {
         String lastTheoremId = null;
+        String previousKind = "text";
+        boolean previousMarked = false;
+        int openEnvs = 0;
+
         for (PxChunk part : parts) {
-            String firstLine = firstNonBlankLine(part.getContent());
-            String kind = kindOf(firstLine);
-            Matcher id = MARKER_ID.matcher(firstLine == null ? "" : firstLine);
-            String theoremId = id.find() ? id.group(1) : lastTheoremId;
+            String content = part.getContent();
+            String firstLine = firstNonBlankLine(content);
+            String ownKind = kindOf(firstLine);
+            boolean marked = !"text".equals(ownKind);
+            // Still inside a statement that the size cap cut open.
+            boolean continues = openEnvs > 0 || (previousMarked && !"text".equals(previousKind));
+
+            String kind = marked ? ownKind : (continues ? previousKind : "text");
+            String theoremId = idOf(firstLine);
+            if (theoremId == null && (continues || marked)) {
+                theoremId = lastTheoremId;
+            }
             if (theoremId != null) {
                 lastTheoremId = theoremId;
                 part.getMetadata().put(THEOREM_ID, theoremId);
             }
             part.getMetadata().put(KIND, kind);
+
+            openEnvs = Math.max(0, openEnvs + statementEnvDelta(content));
+            previousKind = kind;
+            previousMarked = marked;
         }
     }
 
+    /** Net number of statement environments opened by this text (negative when it closes them). */
+    static int statementEnvDelta(String content) {
+        int delta = 0;
+        Matcher matcher = STATEMENT_ENV.matcher(content);
+        while (matcher.find()) {
+            delta += "begin".equals(matcher.group(1)) ? 1 : -1;
+        }
+        return delta;
+    }
+
+    /** The statement kind: env name mapped, prose marker lower-cased, else {@code text}. */
     private static String kindOf(String line) {
         if (line == null) {
             return "text";
         }
+        String env = envName(line);
+        if (env != null) {
+            String mapped = MAJOR_ENVS.get(env);
+            if (mapped == null) {
+                mapped = SOFT_ENVS.get(env);
+            }
+            if (mapped == null) {
+                mapped = PROOF_ENVS.contains(env) ? "proof" : "text";
+            }
+            return mapped;
+        }
         Matcher matcher = MARKER.matcher(line);
         return matcher.find() ? matcher.group(1).toLowerCase(Locale.ROOT) : "text";
+    }
+
+    private static boolean isProofOpening(String line) {
+        if (line == null) {
+            return false;
+        }
+        String env = envName(line);
+        return env != null ? PROOF_ENVS.contains(env) : PROOF_MARKER.matcher(line).find();
+    }
+
+    /**
+     * The statement identifier. LaTeX numbers statements at compile time, so a {@code .tex}
+     * corpus contains no "Theorem 4.2" — {@code \label{thm:arch}} is the only stable handle.
+     * Prose sources carry the number inline instead.
+     */
+    private static String idOf(String line) {
+        if (line == null) {
+            return null;
+        }
+        Matcher label = LABEL.matcher(line);
+        if (label.find()) {
+            return label.group(1);
+        }
+        Matcher id = MARKER_ID.matcher(line);
+        return id.find() ? id.group(1) : null;
     }
 
     private static String firstNonBlankLine(String content) {
