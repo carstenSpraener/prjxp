@@ -40,6 +40,10 @@ public class SemanticEdgeBuilder {
 
     private record Neighbor(String nodeId, double score) {}
 
+    /** Start and cap of the kNN window used to see past same-document parts. */
+    private static final int MIN_NEIGHBOUR_WINDOW = 20;
+    private static final int MAX_NEIGHBOUR_WINDOW = 1_000;
+
     public List<VectorChunk> selectInputChunks(List<VectorChunk> chunks) {
         return chunks.stream().filter(this::isLeidenInput).toList();
     }
@@ -65,17 +69,26 @@ public class SemanticEdgeBuilder {
         Set<String> inputNodeIds = input.stream()
                 .map(VectorChunk::nodeId)
                 .collect(Collectors.toSet());
+        // node id -> logical chunk id (= one document/unit). Two parts of the same unit are not
+        // semantic neighbours: their similarity is an artefact of the split, not knowledge.
+        Map<String, String> unitByNode = new HashMap<>();
+        for (VectorChunk chunk : input) {
+            unitByNode.put(chunk.nodeId(), chunk.id() == null ? chunk.nodeId() : chunk.id());
+        }
         Map<String, Boolean> isDoc = new HashMap<>();
         for (VectorChunk chunk : input) {
             isDoc.put(chunk.nodeId(), DOC_MIMES.contains(chunk.metadata().get(MIME_KEY)));
         }
 
-        Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, config);
+        Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, unitByNode, config);
 
         Map<String, SemanticEdge> edges = new LinkedHashMap<>();
         for (VectorChunk chunk : input) {
             for (Neighbor neighbor : topK.getOrDefault(chunk.nodeId(), List.of())) {
                 String neighborId = neighbor.nodeId();
+                if (sameUnit(chunk.nodeId(), neighborId, unitByNode)) {
+                    continue;
+                }
                 if (isCodeCode(chunk.nodeId(), neighborId, isDoc)) {
                     continue;
                 }
@@ -117,7 +130,7 @@ public class SemanticEdgeBuilder {
      */
     private Map<String, List<Neighbor>> searchTopK(
             LuceneEmbeddingStore store, String project, List<VectorChunk> input,
-            Set<String> inputNodeIds, EdgeConfig config) throws IOException {
+            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config) throws IOException {
         int parallelism = config.parallelism() <= 0
                 ? Math.min(Runtime.getRuntime().availableProcessors(), AUTO_PARALLELISM_CAP)
                 : config.parallelism();
@@ -128,7 +141,7 @@ public class SemanticEdgeBuilder {
         if (parallelism <= 1 || input.size() <= 1) {
             for (VectorChunk chunk : input) {
                 topK.put(chunk.nodeId(),
-                        searchNeighbours(store, project, chunk, inputNodeIds, config));
+                        searchNeighbours(store, project, chunk, inputNodeIds, unitByNode, config));
             }
         } else {
             ThreadFactory factory = new ThreadFactory() {
@@ -145,7 +158,7 @@ public class SemanticEdgeBuilder {
                 List<Future<List<Neighbor>>> futures = new ArrayList<>(input.size());
                 for (VectorChunk chunk : input) {
                     futures.add(pool.submit(
-                            () -> searchNeighbours(store, project, chunk, inputNodeIds, config)));
+                            () -> searchNeighbours(store, project, chunk, inputNodeIds, unitByNode, config)));
                 }
                 for (int i = 0; i < input.size(); i++) {
                     try {
@@ -174,24 +187,44 @@ public class SemanticEdgeBuilder {
     /** One kNN search plus the input/mutual pre-filtering for a single chunk. */
     private List<Neighbor> searchNeighbours(
             LuceneEmbeddingStore store, String project, VectorChunk chunk,
-            Set<String> inputNodeIds, EdgeConfig config) throws IOException {
-        List<EmbeddingMatch<TextSegment>> matches = store.searchKnn(
-                Embedding.from(chunk.vector()),
-                config.k(),
-                config.minScore(),
-                new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project));
-        List<Neighbor> neighbors = new ArrayList<>();
-        for (EmbeddingMatch<TextSegment> match : matches) {
-            String neighborId = match.embeddingId();
-            if (neighborId.equals(chunk.nodeId()) || !inputNodeIds.contains(neighborId)) {
-                continue;
+            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config)
+            throws IOException {
+        String ownUnit = unitByNode.get(chunk.nodeId());
+        Embedding query = Embedding.from(chunk.vector());
+        int window = Math.max(config.k(), MIN_NEIGHBOUR_WINDOW);
+        while (true) {
+            List<EmbeddingMatch<TextSegment>> matches = store.searchKnn(
+                    query, window + 1, config.minScore(),
+                    new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project));
+            List<Neighbor> neighbors = new ArrayList<>();
+            for (EmbeddingMatch<TextSegment> match : matches) {
+                String neighborId = match.embeddingId();
+                if (neighborId.equals(chunk.nodeId()) || !inputNodeIds.contains(neighborId)) {
+                    continue;
+                }
+                if (match.score() < config.minScore()) {
+                    continue;
+                }
+                // Parts of the same document are not neighbours — see buildSemanticEdges.
+                if (ownUnit != null && ownUnit.equals(unitByNode.get(neighborId))) {
+                    continue;
+                }
+                neighbors.add(new Neighbor(neighborId, match.score()));
+                if (neighbors.size() >= config.k()) {
+                    break;
+                }
             }
-            if (match.score() < config.minScore()) {
-                continue;
+            boolean exhausted = matches.size() < window + 1;
+            if (neighbors.size() >= config.k() || exhausted || window >= MAX_NEIGHBOUR_WINDOW) {
+                return neighbors;
             }
-            neighbors.add(new Neighbor(neighborId, match.score()));
+            window = Math.min(MAX_NEIGHBOUR_WINDOW, window * 2);
         }
-        return neighbors;
+    }
+
+    private static boolean sameUnit(String first, String second, Map<String, String> unitByNode) {
+        String firstUnit = unitByNode.get(first);
+        return firstUnit != null && firstUnit.equals(unitByNode.get(second));
     }
 
     private boolean isCodeCode(String first, String second, Map<String, Boolean> isDoc) {

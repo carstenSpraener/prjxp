@@ -124,6 +124,49 @@ class SemanticEdgeBuilderTest {
         });
     }
 
+    /**
+     * A document is not its own semantic neighbour. Fine-grained chunking gives one file dozens
+     * of near-identical parts; without this rule they are each other's top-1 match and the
+     * semantic graph degenerates into "next part of the same file" (score 1.0).
+     */
+    @Test
+    void neverLinksTwoPartsOfTheSameDocument() throws IOException {
+        for (int part = 0; part < 6; part++) {
+            addPart("p", "one.rst", part, new float[]{1f, 0f, 0f}, "text/plain");
+        }
+        addPart("p", "two.rst", 0, new float[]{0.9f, 0.1f, 0f}, "text/plain");
+        List<VectorChunk> input = inputFor("p");
+
+        List<SemanticEdge> edges = builder.buildSemanticEdges(
+                store, "p", input, new EdgeConfig(5, 0.85, false));
+
+        assertThat(edges).isNotEmpty();
+        assertThat(edges).allSatisfy(edge -> assertThat(unitOf(input, edge.source()))
+                .as("edge %s -> %s must cross documents", edge.source(), edge.target())
+                .isNotEqualTo(unitOf(input, edge.target())));
+    }
+
+    /**
+     * The k nearest vectors can all belong to one document (dozens of parts). The builder must
+     * widen its kNN window until it sees neighbours outside that document, otherwise a fine
+     * chunked corpus produces no cross-document edges at all.
+     */
+    @Test
+    void widensTheWindowUntilCrossDocumentNeighboursAreFound() throws IOException {
+        for (int part = 0; part < 20; part++) {
+            addPart("p", "big.rst", part, new float[]{1f, 0f, 0f}, "text/plain");
+        }
+        addPart("p", "other.rst", 0, new float[]{0.9f, 0.1f, 0f}, "text/plain");
+        List<VectorChunk> input = inputFor("p");
+
+        List<SemanticEdge> edges = builder.buildSemanticEdges(
+                store, "p", input, new EdgeConfig(3, 0.85, false));
+
+        assertThat(edges).anyMatch(edge -> connects(edge,
+                VectorChunk.nodeIdFor("p", "big.rst", 0),
+                VectorChunk.nodeIdFor("p", "other.rst", 0)));
+    }
+
     @Test
     void appliesThresholdAndMutualNeighborSetting() throws IOException {
         addChunk("p", "a", unitAtDegrees(-15), "text/markdown", null, null);
@@ -131,12 +174,14 @@ class SemanticEdgeBuilderTest {
         addChunk("p", "c", unitAtDegrees(5), "text/markdown", null, null);
         List<VectorChunk> input = inputFor("p");
 
+        // k=1: each node keeps its single best neighbour. b's best is c, so a-b is one-sided.
         List<SemanticEdge> mutual = builder.buildSemanticEdges(
-                store, "p", input, new EdgeConfig(2, 0.95, true));
+                store, "p", input, new EdgeConfig(1, 0.95, true));
         List<SemanticEdge> nonMutual = builder.buildSemanticEdges(
-                store, "p", input, new EdgeConfig(2, 0.95, false));
+                store, "p", input, new EdgeConfig(1, 0.95, false));
 
         assertThat(mutual).noneMatch(edge -> connects(edge, nodeId("p", "a"), nodeId("p", "b")));
+        assertThat(mutual).anyMatch(edge -> connects(edge, nodeId("p", "b"), nodeId("p", "c")));
         assertThat(nonMutual).anyMatch(edge -> connects(edge, nodeId("p", "a"), nodeId("p", "b")));
         assertThat(nonMutual).allSatisfy(edge -> assertThat(edge.strength()).isGreaterThanOrEqualTo(0.95));
     }
@@ -259,6 +304,23 @@ class SemanticEdgeBuilderTest {
         metadata.put(PxChunk.PXCHUNK_METADATA + ".semantic_node_id",
                 VectorChunk.nodeIdFor(project, id, 0));
         store.add(Embedding.from(vector), TextSegment.from(id, metadata));
+    }
+
+    private void addPart(String project, String id, int part, float[] vector, String mime) {
+        Metadata metadata = new Metadata();
+        metadata.put(PxChunk.PXCHUNK_ID, id);
+        metadata.put(PxChunk.PXCHUNK_PROJECT, project);
+        metadata.put(PxChunk.PXCHUNK_PART, Integer.toString(part));
+        metadata.put(PxChunk.PXCHUNK_MIME_TYPE, mime);
+        metadata.put(PxChunk.PXCHUNK_FILE, id);
+        metadata.put(PxChunk.PXCHUNK_METADATA + ".semantic_node_id",
+                VectorChunk.nodeIdFor(project, id, part));
+        store.add(Embedding.from(vector), TextSegment.from(id + "-" + part, metadata));
+    }
+
+    private static String unitOf(List<VectorChunk> chunks, String nodeId) {
+        return chunks.stream().filter(chunk -> chunk.nodeId().equals(nodeId))
+                .findFirst().orElseThrow().id();
     }
 
     private void addChunk(String project, String id, float[] vector, String mime,
