@@ -92,6 +92,30 @@ class LiveUpdateScannerTest {
                 "{\"id\":\"c1\",\"file\":\"a.java\",\"project\":\"" + name + "\",\"generatedAt\":" + generatedAt + "}\n");
     }
 
+    /**
+     * A live project may declare {@code rootDir} below its marker directory (marker at "Mathe/",
+     * sources at "Mathe/ra"). Chunks are keyed relative to <em>rootDir</em> ({@code ch-der.tex}),
+     * so the scanner must relativise against the same directory - with the marker directory it
+     * produced {@code ra/ch-der.tex}, concluded every file had been deleted and wiped the whole
+     * index on the first live scan.
+     */
+    @Test
+    void scan_withRootDirBelowTheMarkerDir_doesNotDeleteEverything() throws Exception {
+        writeDiskFile("ra/ch-der.tex", System.currentTimeMillis());
+        ProjectDefinition def = new ProjectDefinition();
+        def.setName("p");
+        def.setRootDir(projectRoot.resolve("ra").toString());   // sources one level below the marker
+        ProjectEntry live = new ProjectEntry("p", projectRoot, ProjectEntry.Kind.LIVE, "live", def, null);
+
+        addChunk("p", "ch-der.tex", "c1", null);   // ChunkProcess writes rootDir-relative names
+        scanner.publishSourceState(live, scanner.captureSourceState(live));
+
+        LiveUpdateScanner.ScanResult result = scanner.scan(live);
+
+        assertThat(result.toDelete()).isEmpty();
+        assertThat(result.toEmbed()).isEmpty();
+    }
+
     @Test
     void scan_liveUpdateDisabled_returnsEmpty() {
         ProjectEntry entry = entry("p");
