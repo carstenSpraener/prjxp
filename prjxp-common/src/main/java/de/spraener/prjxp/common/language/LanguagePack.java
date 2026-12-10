@@ -27,6 +27,18 @@ public interface LanguagePack {
     /** MIME type carried by this pack's chunks, e.g. "text/x-java-code". */
     String mimeType();
 
+    /**
+     * True when this pack contributes prose documents (a textbook, a documentation set)
+     * rather than source code. The {@code sourceType=code|docs} filter derives its boundary
+     * from this flag: a MIME type is code exactly when a non-prose pack claims it.
+     *
+     * <p>Default {@code false} keeps every existing pack — and every plugin compiled against
+     * an older API — a code pack. That is the safe assumption, because it is what they were.
+     */
+    default boolean prose() {
+        return false;
+    }
+
     /** Chunker side: chunkers that can process the given file (extension and/or content). */
     default Stream<PxChunker> findPxChunkers(File f) {
         return Stream.empty();

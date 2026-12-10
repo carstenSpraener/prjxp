@@ -16,14 +16,19 @@ import java.util.Map;
  * Translates {@code sourceType=code|docs|all} into a MIME filter.
  *
  * <p>The boundary is <em>derived from the language packs</em>: a MIME type is code exactly
- * when a registered pack claims it. Every other MIME type - {@code text/plain},
- * {@code text/markdown}, {@code application/pdf}, and any format added later - is prose.
- * A fixed list here would silently hide whole projects from {@code sourceType=docs} (a
- * pure documentation project with {@code text/plain} chunks was unsearchable), and would
- * have to be edited for every new document format.
+ * when a registered <em>code</em> pack claims it ({@link LanguagePack#prose()} is false).
+ * Every other MIME type - {@code text/plain}, {@code text/markdown}, {@code application/pdf},
+ * the MIME of a prose pack, and any format added later - is prose. A fixed list here would
+ * silently hide whole projects from {@code sourceType=docs} (a pure documentation project
+ * with {@code text/plain} chunks was unsearchable), and would have to be edited for every
+ * new document format.
  *
- * <p>Without any pack there is no boundary to draw, so no filter is produced rather than a
- * meaningless one.
+ * <p>The split is explicit rather than inferred from missing capabilities: a language pack
+ * without a {@code CodeGraphBuilder} is still a code pack, and a prose pack is one even
+ * though it ships no graph either.
+ *
+ * <p>Without any code pack there is no boundary to draw, so no filter is produced rather
+ * than a meaningless one.
  */
 @Service
 @ConditionalOnProperty(name = "prjxp.hub.enabled", havingValue = "true")
@@ -49,6 +54,7 @@ public class SourceTypeFilter {
     /** The MIME types the loaded language packs claim, sorted for a deterministic filter spec. */
     private List<String> codeMimes() {
         return languagePacks.all().stream()
+                .filter(pack -> !pack.prose())
                 .map(LanguagePack::mimeType)
                 .filter(StringUtils::isNotBlank)
                 .map(String::trim)

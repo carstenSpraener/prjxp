@@ -30,6 +30,14 @@ class SourceTypeFilterTest {
         return pack;
     }
 
+    private static LanguagePack prosePack(String language, String mime) {
+        LanguagePack pack = mock(LanguagePack.class);
+        when(pack.language()).thenReturn(language);
+        when(pack.mimeType()).thenReturn(mime);
+        when(pack.prose()).thenReturn(true);
+        return pack;
+    }
+
     @Test
     void allAndUnknownValuesReturnNoFilter() {
         assertThat(uut.mimeFilters("all")).isEmpty();
@@ -93,6 +101,41 @@ class SourceTypeFilterTest {
 
         assertThat(uut.mimeFilters("code"))
                 .containsEntry(PxChunk.PXCHUNK_MIME_TYPE, "text/x-java-code");
+    }
+
+    /**
+     * A pack that chunks textbooks (mathematics, law, ...) is not a code pack. Without this
+     * distinction the pack's MIME would count as code, and a prose corpus would be invisible
+     * for sourceType=docs - the exact defect that made godot-docs unsearchable.
+     */
+    @Test
+    void prosePackMimeIsNotCode() {
+        LanguagePack java = pack("java", "text/x-java-code");
+        LanguagePack mathematics = prosePack("mathematics", "text/x-mathematics");
+        when(languagePacks.all()).thenReturn(List.of(java, mathematics));
+
+        assertThat(uut.mimeFilters("code"))
+                .containsEntry(PxChunk.PXCHUNK_MIME_TYPE, "text/x-java-code");
+    }
+
+    @Test
+    void prosePackMimeIsNotExcludedFromDocs() {
+        LanguagePack java = pack("java", "text/x-java-code");
+        LanguagePack mathematics = prosePack("mathematics", "text/x-mathematics");
+        when(languagePacks.all()).thenReturn(List.of(java, mathematics));
+
+        assertThat(uut.mimeFilters("docs"))
+                .containsEntry(PxChunk.PXCHUNK_MIME_TYPE, "!text/x-java-code");
+    }
+
+    /** Only prose packs: no code MIME exists, so neither side has anything to filter. */
+    @Test
+    void proseOnlyPacksProduceNoFilter() {
+        LanguagePack mathematics = prosePack("mathematics", "text/x-mathematics");
+        when(languagePacks.all()).thenReturn(List.of(mathematics));
+
+        assertThat(uut.mimeFilters("code")).isEmpty();
+        assertThat(uut.mimeFilters("docs")).isEmpty();
     }
 
     @Test
