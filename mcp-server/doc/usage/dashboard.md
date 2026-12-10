@@ -1,88 +1,97 @@
 # Dashboard
 
-The Dashboard is the primary monitoring view in the PRJXP Hub web UI. It provides real-time visibility into system health, query performance, and the status of indexed projects. All data is fetched via polling from the Hub backend and rendered without requiring a page reload.
+The Dashboard is the primary monitoring view of the PRJXP Hub web UI. It displays real-time system health, query statistics, and a project overview, all refreshed automatically via polling—no manual reload required.
 
 The page is organized into three sections:
 
 | Section | Content |
 |---------|---------|
 | **System Health** | Four metric cards (CPU, Memory, Disk, Connections) |
-| **Query Stats** | Two chart panels (Response Times, Cache Performance) plus a summary |
+| **Query Stats** | Two chart panels (Response Times, Cache Performance) plus a cache hit-rate figure |
 | **Projects** | A table of indexed projects with chunk/embedding counts and live-update status |
 
-A **Setup Status Banner** appears at the top when the Hub is not yet fully configured.
+The page title reads **Dashboard** and carries a `neon-glow` CSS class for visual emphasis.
 
 ## System Health
 
-The System Health section displays four `metric-card` components in a `.metrics-grid` container:
+The System Health section renders four `metric-card` elements inside a `.metrics-grid` container:
 
-| Card | Data field | Example |
-|------|-----------|---------|
-| CPU | `cpuUsage` | 0.2 (20 %) |
-| Memory | `usedMemory` / `totalMemory` | 8 / 16 GB |
-| Disk | `freeDiskSpace` / `totalDiskSpace` | 10 / 20 GB |
-| Connections | `activeConnections` | 2 |
+| Card | Data fields (from `SystemHealth`) |
+|------|-----------------------------------|
+| CPU | `cpuUsage` (fraction, e.g. `0.2` = 20 %) |
+| Memory | `usedMemory` / `totalMemory` (GiB) |
+| Disk | `freeDiskSpace` / `totalDiskSpace` (GiB) |
+| Connections | `activeConnections` (count) |
 
-The health data is polled every **5 seconds** via `DashboardService.pollHealth(5000)`. While the first response has not arrived, the section displays the text **"Loading system health"**. If the poll fails, the error is swallowed and an empty `SystemHealth` object is rendered, so the cards show zeroed values rather than an error state.
+The component polls the backend every **5 000 ms** (`pollHealth(5000)`). While the first response has not yet arrived, the section displays the placeholder text **"Loading system health"**. If the poll fails, the error is swallowed and an empty `SystemHealth` object is rendered, so the cards simply show zero/blank values rather than an error banner.
 
 ## Query Statistics
 
-The Query Stats section contains two `chart-panel` components in a `.charts-grid` container:
+The Query Stats section contains two `chart-panel` elements inside a `.charts-grid` container:
 
 ### Response Times chart
 
-| Data point | Source field |
-|------------|-------------|
+Two data points are plotted:
+
+| Label | Source field |
+|-------|-------------|
 | Avg | `avgResponseTimeMs` |
 | P95 | `p95ResponseTimeMs` |
 
 ### Cache Performance chart
 
-| Data point | Source field |
-|------------|-------------|
+Two data points are plotted:
+
+| Label | Source field |
+|-------|-------------|
 | Hits | `cacheHits` |
 | Misses | `cacheMisses` |
 
-Both charts are populated dynamically: each time the `pollQueryStats(10000)` observable emits, the component's `updateChartData` method maps the raw `QueryStats` fields into `ChartDataPoint` arrays. Missing values default to `0`.
+A **cache hit rate** percentage is also displayed, computed as:
 
-**Data source.** The metrics come from the backend `QueryStatsCollector`, which is filled by `VectorSearchService`, `GrepSearchService`, `ByIndexSearchService` and `PrjxpToolService.vectorSearch` — each search call records its latency and result count.
+```
+hitRate = round( cacheHits / (cacheHits + cacheMisses) × 100 )
+```
 
-**Cache performance.** Only vector searches are cached (`SearchResultCache`, configured via `prjxp.metrics.cache.ttl-seconds`, default 60, and `prjxp.metrics.cache.max-entries`, default 512). Grep and index searches always count as cache misses. The cache is invalidated per project after every successful pipeline run (`SearchCacheInvalidator`); the TTL acts as a safety net.
+If both counters are zero the rate is reported as **0**.
 
-**Empty state.** Until `totalQueries > 0`, both charts show **"No data available"** and the section displays the hint "Noch keine Queries erfasst – Werte erscheinen nach der ersten Suche."; the summary is only rendered once real data exists.
+The component polls the backend every **10 000 ms** (`pollQueryStats(10000)`). Each successful response triggers an internal `updateChartData` call that repopulates the chart signals.
 
-The section shows a **Total Queries** summary (`totalQueries`). `recentQueries` remains an API field but is not rendered in the UI.
+### Empty state
 
-Query stats are polled every **10 seconds**. A failed poll is caught and replaced with an empty `QueryStats`, so the charts simply retain their last known values.
+When no queries have been recorded yet (`totalQueries` is 0 or absent), both charts are hidden and the hint **"Noch keine Queries erfasst"** is shown instead. Once the first query data arrives, the hint disappears and the charts render.
 
 ## Projects Table
 
-The Projects section renders a table (one row per project) with the following columns:
+The Projects section renders a table (one row per project) inside a `.dashboard-section` container. Each row exposes the following `ProjectInfo` fields:
 
-| Column | Source field | Notes |
-|--------|-------------|-------|
-| Name | `name` | e.g. `demo` |
-| Status | `status` | e.g. `READY` |
-| Files | `fileCount` | Number of source files indexed |
-| Chunks | `chunkCount` | Number of code chunks created |
-| Embeddings | `embeddingCount` | Number of vectors stored |
-| Live Update | `liveUpdate.status` | e.g. `IDLE` — rendered via `LiveUpdateIndicatorComponent` |
+| Column | Description |
+|--------|-------------|
+| Name | Project name (e.g. `demo`) |
+| Status | Indexing status (e.g. `READY`) |
+| Chunks | `chunkCount` |
+| Embeddings | `embeddingCount` |
+| Files | `fileCount` |
+| Live update | A `LiveUpdateIndicatorComponent` showing the current `liveUpdate.status` (e.g. `IDLE`) |
 
-Projects are polled every **10 seconds** via `DashboardService.pollProjects(10000)`. While the first response is pending, the section shows **"Loading projects"**. If the poll fails, the table displays **"No projects found"**.
+The component polls the backend every **10 000 ms** (`pollProjects(10000)`) so that counts and the live-update indicator stay current without a page reload.
+
+### Loading and empty states
+
+- While the first poll is in flight: **"Loading projects"**
+- If the poll returns an empty list or fails: **"No projects found"**
 
 ## Polling and Error Handling
 
-All three data streams are set up in `ngOnInit` and use RxJS `catchError` to prevent a single failed HTTP call from breaking the UI:
+All three data sources are wrapped in RxJS `Observable`s stored as Angular signals. The `ngOnInit` lifecycle hook subscribes to each:
 
 ```ts
-// Health – 5 s interval
 this.health$.set(
   this.dashboardService.pollHealth(5000).pipe(
     catchError(() => of({} as SystemHealth))
   )
 );
 
-// Query stats – 10 s interval, also feeds the charts
 this.queryStats$.set(
   this.dashboardService.pollQueryStats(10000).pipe(
     catchError(() => of({} as QueryStats)),
@@ -90,7 +99,6 @@ this.queryStats$.set(
   )
 );
 
-// Projects – 10 s interval
 this.projects$.set(
   this.dashboardService.pollProjects(10000).pipe(
     catchError(() => of([]))
@@ -98,48 +106,44 @@ this.projects$.set(
 );
 ```
 
-Because the observables are stored in Angular **signals** (`health$`, `queryStats$`, `projects$`) and consumed through `AsyncPipe`, the UI updates reactively on every poll without a full re-render.
+Key behaviours:
+
+- **Polling intervals** – Health: 5 s; Query stats: 10 s; Projects: 10 s.
+- **Error tolerance** – Every stream uses `catchError` to emit an empty/default object on failure, so a transient backend outage degrades gracefully to zero values instead of crashing the UI.
+- **Chart updates** – The `tap` operator on the query-stats stream calls `updateChartData` on every emission, keeping the chart signals in sync with the latest response.
 
 ## Setup Status Banner
 
-A `SetupStatusBannerComponent` is rendered above the three sections. It is driven by `SetupService`, which exposes three signals:
+The Dashboard imports `SetupStatusBannerComponent` and renders it at the top of the page. It surfaces the current setup state (exposed via `SetupService` as `status`, `error`, and `loading` signals). This allows operators to see at a glance whether the Hub has completed its initial configuration or is still in a degraded state.
 
-| Signal | Purpose |
-|--------|---------|
-| `status` | Current setup state (e.g. `null` when ready) |
-| `error` | Error message if setup failed |
-| `loading` | `true` while the status check is in flight |
-
-When the Hub is fully configured the banner is hidden; otherwise it surfaces the current setup state or error to the operator.
-
-## Page Layout Summary
+## Layout Summary
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│  h1 "Dashboard"  (class: neon-glow)                │
+│  Dashboard  (h1.neon-glow)                         │
 │  [SetupStatusBanner]                               │
 ├─────────────────────────────────────────────────────┤
 │  .dashboard-section  –  System Health              │
 │  ┌───────────────────────────────────────────────┐ │
 │  │ .metrics-grid                                │ │
-│  │  [CPU] [Memory] [Disk] [Connections]         │ │
+│  │ [CPU] [Memory] [Disk] [Connections]          │ │
 │  └───────────────────────────────────────────────┘ │
 ├─────────────────────────────────────────────────────┤
 │  .dashboard-section  –  Query Stats                │
 │  ┌───────────────────────────────────────────────┐ │
 │  │ .charts-grid                                 │ │
-│  │  [Response Times chart] [Cache chart]        │ │
-│  │  Total Queries: N                            │ │
+│  │ [Response Times chart] [Cache chart]         │ │
+│  │ Cache hit rate: NN %                         │ │
 │  └───────────────────────────────────────────────┘ │
 ├─────────────────────────────────────────────────────┤
 │  .dashboard-section  –  Projects                   │
 │  ┌───────────────────────────────────────────────┐ │
-│  │ <table>  Name | Status | Files | Chunks | …  │ │
+│  │ <table>  (one <tr> per project)              │ │
 │  └───────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────┘
 ```
 
-The page title carries the `neon-glow` CSS class for the Hub's dark-theme visual style.
+All three sections are always present in the DOM; their inner content transitions between loading, populated, and empty states as polling data arrives.
 
 _This document was generated with Doc|Pipe._
 

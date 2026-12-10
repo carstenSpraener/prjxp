@@ -1,184 +1,203 @@
 # Installation
 
-This chapter covers how to deploy the PRJXP Hub as a self-hosted Docker Compose stack. The Hub provides a web UI for importing projects, chunking source code, embedding chunks, and answering questions via retrieval-augmented generation.
+This chapter covers how to deploy the PRJXP Hub as a self-hosted Docker Compose stack. The Hub provides a web UI for importing projects, running the chunk → embed → retrieve pipeline, and answering questions about your codebase via retrieval-augmented generation.
 
 ## Prerequisites
 
 Before starting the stack, ensure the following are available on the host:
 
-- **Docker Engine** with the Compose plugin (`docker compose` command).
-- **An external embedding model** reachable from the host. The Hub calls an OpenAI-compatible embeddings API by default:
+- **Docker Engine** with the **Docker Compose** plugin (v2).
+- **An embedding model endpoint** reachable from the container. The default configuration points to an LM Studio instance on the host:
 
-  | Variable | Default | Purpose |
-  |---|---|---|
-  | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | Base URL of the embedding provider |
-  | `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Model identifier sent to the provider |
-  | `EMBEDDING_API_KEY` | `dummy` | API key (set a real key if your provider requires one) |
+  ```
+  EMBEDDING_API_BASE_URL=http://host.docker.internal:1234/v1
+  EMBEDDING_MODEL_NAME=mxbai-embed-large-v1
+  ```
 
-  The default assumes an OpenAI-compatible endpoint (e.g. LM Studio) on the host at port 1234. If you use a different provider (OpenAI, AOAI, Ollama, TEI, …), override these variables in your `.env` file.
+  Adjust these values in your `.env` file to match your actual provider (e.g., Ollama, a hosted API).
 
-- **A GitHub Personal Access Token** (optional, only for private repositories). The token is encrypted at rest using the passphrase in `PRJXP_HUB_GITHUB_TOKEN_KEY`.
+- **Optional – GitHub Personal Access Token (PAT):** Required only if you import private repositories. You must also supply a passphrase for encrypting the PAT at rest:
 
-- **Sufficient RAM and CPU** for the JVM. The container is tuned with `-XX:MaxRAMPercentage=75.0` and the G1 garbage collector.
+  ```
+  PRJXP_HUB_GITHUB_TOKEN_KEY=your-encryption-passphrase
+  ```
 
-## Architecture and Services
+- **Optional – Language Pack plugin JARs:** Place external language-pack JARs (e.g., `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`) in a `./language-packs` directory next to your `docker-compose.yml`. They are loaded at startup and are never baked into the image.
 
-The Compose file defines three containers on a shared bridge network (`prjxp-network`):
+- **Optional – Custom documentation:** To serve your own docs in the in-app browser without rebuilding the image, prepare a directory (e.g., DocPipe output) that you will bind-mount onto `/app/doc` (see the volume section below).
 
-| Service | Image | Host Port | Internal Port | Role |
-|---|---|---|---|---|
-| `apache-proxy` | `httpd:2.4-alpine` | `${APACHE_PORT:-80}` | 80 | Reverse proxy; routes external traffic to the frontend |
-| `frontend` | `prjxp-frontend` (built from `./frontend`) | — (exposed only) | 8080 | Web UI; proxies API calls to the Hub |
-| `hub` | `prjxp-hub` (built from the repo root) | `${HUB_PORT:-7007}` | 7007 | Core backend: MCP endpoint, import watcher, in-process chunk → embed → retrieve pipeline |
+Create a `.env` file in the same directory as `docker-compose.yml` with at minimum:
 
-Dependency chain: `apache-proxy` → `frontend` → `hub`.
-
-The Hub exposes its MCP endpoint at `http://localhost:7007/mcp` (or `http://<host>:${HUB_PORT}/mcp` when `HUB_PORT` is overridden). The frontend communicates with the Hub over the internal network at `http://hub:7007` (configurable via `PRJXP_HUB_URL`).
-
-All three containers resolve `host.docker.internal` to the Docker host gateway, which is how the Hub reaches an embedding server running on the host.
-
-## Configuration
-
-All runtime configuration is supplied through a single `.env` file in the project root (override the path with `PRJXP_ENV_FILE`). The file is mounted read-only into the Hub container at `/data/prjxp.env`.
-
-### Key variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `APACHE_PORT` | `80` | Host port for the Apache reverse proxy |
-| `HUB_PORT` | `7007` | Host port for the Hub (MCP + REST) |
-| `PRJXP_HUB_URL` | `http://hub:7007` | Upstream URL the frontend uses to reach the Hub |
-| `LUCENE_VECTOR_DIMENSION` | `1024` | Dimensionality of embedding vectors in the Lucene index |
-| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | Embedding provider base URL |
-| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Embedding model name |
-| `EMBEDDING_API_KEY` | `dummy` | Embedding provider API key |
-| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs (private repos) |
-| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | Comma-separated CORS origins (no spaces). Add your public hostname when behind a reverse proxy |
-| `PROJECTS_HOME` | `./import` | Host directory for project imports |
-
-### Optional: project-level Spring configuration
-
-If you place an `application.yml` or `application.yaml` in the directory mounted at `/app-source` (the container working directory), the entrypoint script detects it and appends it to the Spring config search path:
-
-```
-optional:file:/app-source/,optional:file:/app/
+```bash
+# .env
+PRJXP_VERSION=latest
+APACHE_PORT=80
+HUB_PORT=7007
+LUCENE_VECTOR_DIMENSION=1024
+EMBEDDING_API_BASE_URL=http://host.docker.internal:1234/v1
+EMBEDDING_MODEL_NAME=mxbai-embed-large-v1
+EMBEDDING_API_KEY=dummy
 ```
 
-Without that file, only the baked-in `/app/application.yaml` (derived from `docker/application.yaml.docker` at build time) is used.
+## Starting the Stack
 
-### Optional: Language Pack plugins
+From the directory containing `docker-compose.yml`:
 
-Place external language-pack JARs (e.g. `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`) in `./language-packs/` on the host. They are mounted at `/app-source/language-packs` and loaded at startup. They are never baked into the image. Override the directory with `PRJXP_LANGUAGE_PACKS_DIR`.
+```bash
+docker compose up -d
+```
 
-Note: Visual Basic is **not** built into the image anymore — it is provided by the `lp-visualbasic` plugin.
+This pulls the prebuilt images from GHCR (published on every `v*` tag) and starts all three containers on the `prjxp-network` bridge network:
 
-### Optional: in-app documentation
+| Container | Image | Role |
+|-----------|-------|------|
+| `prjxp-apache-proxy` | `httpd:2.4-alpine` | Reverse proxy; the single public entry point |
+| `prjxp-frontend` | `ghcr.io/carstenspraener/prjxp-frontend:${PRJXP_VERSION}` | Web UI (served on internal port 8080) |
+| `prjxp-hub` | `ghcr.io/carstenspraener/prjxp-hub:${PRJXP_VERSION}` | Backend: in-process pipeline, import watcher, MCP endpoint |
 
-The Hub serves documentation from `/app/doc` (baked in from `mcp-server/doc` at build time). To update docs without rebuilding, bind-mount your own directory:
+To stop and remove the stack (volumes are preserved):
+
+```bash
+docker compose down
+```
+
+To also remove named volumes (destroys all project data, indexes, and configuration):
+
+```bash
+docker compose down -v
+```
+
+## Services and Ports
+
+The stack exposes a single public port on the host. Internal traffic flows over the `prjxp-network` bridge network.
+
+| Service | Host Port | Internal Port | Purpose |
+|---------|-----------|---------------|---------|
+| `apache-proxy` | `${APACHE_PORT:-80}` | 80 | Reverse proxy → routes to frontend and hub |
+| `frontend` | *(not published)* | 8080 | Web UI; proxies API calls to `hub:7007` |
+| `hub` | `${HUB_PORT:-7007}` | 7007 | MCP endpoint (`http://localhost:7007/mcp`) and REST API |
+
+The frontend container receives the upstream address via:
+
+```
+PRJXP_HUB_URL=http://hub:7007
+```
+
+Override this in `.env` if your backend runs under a different service name or port.
+
+The Apache proxy uses two configuration files mounted from `./docker/`:
+
+- `apache-httpd.conf` → `/usr/local/apache2/conf/httpd.conf`
+- `apache-proxy.conf` → `/usr/local/apache2/conf/extra/prjxp-proxy.conf`
+
+Both the proxy and the hub declare `extra_hosts: ["host.docker.internal:host-gateway"]` so that `host.docker.internal` resolves to the Docker host (required for reaching an embedding model running on the host).
+
+## Data Volumes and Persistence
+
+All persistent state lives in named Docker volumes or bind mounts. The table below maps each volume to its container path and purpose.
+
+| Volume / Mount | Container Path | Contents |
+|----------------|----------------|----------|
+| `prjxp-hub-config` (named) | `/app-source` | Editable `application.yaml` (setup-wizard state, `prjxp.setup-completed` marker). Seeded from the baked-in `/app/application.yaml` on first start. |
+| `prjxp-hub-data` (named) | `/data` | Lucene index (`/data/lucene-index`), runtime `.env` (`/data/prjxp.env`). |
+| `prjxp-projects` (named) | `/projects` | Imported project working copies. |
+| `prjxp-github` (named) | `/github` | Cloned GitHub repositories (persistent across restarts). |
+| `${PROJECTS_HOME:-./import}` (bind) | `/import` | Staging directory for files you drop in for import. |
+| `./language-packs` (bind) | `/app-source/language-packs` | External language-pack plugin JARs. |
+
+### Why the config must be a volume
+
+The baked-in `/app/application.yaml` lives in the image layer. Without the `prjxp-hub-config` volume, the setup wizard would write to the ephemeral image layer, and every container recreation would reset the wizard. The `entry.sh` script seeds `/app-source/application.yaml` from the baked-in fallback on first start, after which the wizard's values (including `prjxp.setup-completed`) survive restarts.
+
+### Updating documentation without a rebuild
+
+The in-app docs browser reads from `/app/doc` (baked in from `mcp-server/doc`). To swap in your own docs (e.g., DocPipe output) without rebuilding the image, add a bind mount to the `hub` service:
 
 ```yaml
 volumes:
   - ./my-docs:/app/doc
 ```
 
-## Starting the Stack
+## Configuration
 
-From the repository root (where `docker-compose.yml` and `.env` reside):
+The Hub reads its Spring Boot configuration from a priority chain resolved by `entry.sh`:
 
-```bash
-# 1. Create or edit the .env file with your settings
-cp .env.example .env   # if an example is provided; otherwise create manually
-$EDITOR .env
+1. `/app-source/application.yaml` (or `.yml`) — the editable file on the `prjxp-hub-config` volume.
+2. `/app/application.yaml` — the baked-in fallback (`docker/application.yaml.docker`).
 
-# 2. Build and start all services
-docker compose up -d --build
+The working directory inside the container is `/app-source`, so relative paths in the config resolve against that directory.
 
-# 3. (Optional) Follow logs to watch startup
-docker compose logs -f hub
-```
+### Key environment variables (set in `docker-compose.yml` / `.env`)
 
-The `--build` flag builds the `prjxp-hub` and `prjxp-frontend` images from their respective `Dockerfile`s. The Hub image is a four-stage build:
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SERVER_PORT` | `7007` | Port the Hub listens on. |
+| `LUCENE_INDEX_PATH` | `/data/lucene-index` | Location of the Lucene index on the persistent data volume. |
+| `LUCENE_VECTOR_DIMENSION` | `1024` | Dimensionality of embedding vectors. Must match your model. |
+| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | Base URL of the embedding provider. |
+| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Model identifier sent to the provider. |
+| `EMBEDDING_API_KEY` | `dummy` | API key (use a real key for hosted providers). |
+| `PRJXP_HUB_IMPORT_DIR` | `/import` | Directory watched for new imports. |
+| `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for imported project copies. |
+| `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules,branches,tags,.idea,.vs` | Directory names skipped during code scanning. |
+| `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Maximum directory depth for the scanner. |
+| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs. |
+| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.16.*.*,http://localhost:*` | Comma-separated CORS origins (no spaces). Add your public hostname when behind a reverse proxy. |
+| `PRJXP_DOCS_DIR` | `/app/doc` | Directory for the in-app docs browser. |
+| `JAVA_OPTS` | `-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 --add-modules jdk.incubator.vector` | JVM flags for the container. |
 
-1. **gradle-wrapper** – downloads the Gradle distribution (cached; invalidated only when wrapper files change).
-2. **gradle-deps** – resolves all module dependencies into the Gradle cache (invalidated only when `build.gradle` / `libs.versions.toml` change).
-3. **app-builder** – compiles the full source tree and produces three fat JARs: `chunk-norris-all.jar`, `tibed-all.jar`, `mcp-server-all.jar`.
-4. **runtime** – a slim `eclipse-temurin:21-jre-jammy` image containing the three JARs, the entrypoint script, the baked-in `application.yaml`, and system packages (`git`, `curl`, `libgomp1`, `ca-certificates`).
+> **Note:** The embedding variables (`EMBEDDING_API_BASE_URL`, `EMBEDDING_MODEL_NAME`, `EMBEDDING_API_KEY`) must use the exact names referenced in `application.yaml.docker` (no `PRJXP_` prefix).
 
-To stop the stack:
+### Runtime `.env` file
 
-```bash
-docker compose down
-```
-
-To stop and remove named volumes (destroys all indexed data):
-
-```bash
-docker compose down -v
-```
-
-## Data Volumes and Persistence
-
-The Hub container declares three named volumes and several bind mounts. All persistent state lives in the named volumes so that container recreation does not lose data.
-
-| Volume / Mount | Container Path | Contents |
-|---|---|---|
-| `prjxp-projects` (named) | `/projects` | Imported and processed project files |
-| `prjxp-github` (named) | `/github` | Cloned GitHub repositories (persistent across restarts) |
-| `prjxp-hub-data` (named) | `/data` | Lucene index (`/data/lucene-index`), runtime `.env` copy |
-| `${PROJECTS_HOME:-./import}` (bind) | `/import` | Staging area for user-supplied project archives |
-| `./language-packs` (bind) | `/app-source/language-packs` | External language-pack plugin JARs |
-| `${PRJXP_ENV_FILE:-./.env}` (bind, read-only) | `/data/prjxp.env` | Runtime environment variables |
-
-The Lucene index path inside the container is `/data/lucene-index` (set by `LUCENE_INDEX_PATH` in the Compose `environment` block). This overrides the Dockerfile default of `.prjxp-data/lucene-index`, ensuring the index lands on the persistent `prjxp-hub-data` volume rather than an ephemeral anonymous volume.
-
-The entrypoint script enforces a strict precedence rule when sourcing `/data/prjxp.env`: variables already set by the Compose `environment` block or the shell **take precedence**. The `.env` file can only *add* new variables; it cannot override container-specific settings. This prevents a host-oriented relative path (e.g. `LUCENE_INDEX_PATH=.prjxp-data/lucene-index` for local `java -jar` use) from clobbering the container path and forcing a full re-embed on every restart.
+The Hub also sources `/data/prjxp.env` (on the `prjxp-hub-data` volume) at startup. This file can **add** variables but never override values already set by the Compose `environment` block or the shell. This prevents host-oriented values (e.g., a relative `LUCENE_INDEX_PATH` for local `java -jar` use) from clobbering container-specific settings.
 
 ## Verifying a Healthy Startup
 
-After `docker compose up -d`, confirm each service is running:
+After `docker compose up -d`, confirm each container is running:
 
 ```bash
 docker compose ps
 ```
 
-Expected output (all three services in `Up` state):
+Expected output (all three `STATUS` columns show `Up`):
 
 ```
-NAME                STATUS
-prjxp-apache-proxy  Up
-prjxp-frontend      Up
-prjxp-hub           Up
+NAME                IMAGE                                          STATUS
+prjxp-apache-proxy  httpd:2.4-alpine                               Up
+prjxp-frontend      ghcr.io/carstenspraener/prjxp-frontend:latest  Up
+prjxp-hub           ghcr.io/carstenspraener/prjxp-hub:latest       Up
 ```
 
-Check the Hub logs for a successful Spring Boot startup and MCP endpoint registration:
+Check the Hub logs for a clean Spring Boot startup and the MCP endpoint registration:
 
 ```bash
-docker compose logs hub | tail -40
+docker compose logs -f hub
 ```
 
-You should see the Spring Boot banner, the MCP server binding to port 7007, and the import watcher initialising.
+A healthy startup shows the Spring Boot banner, the Lucene index opening (or creating) at `/data/lucene-index`, and the server listening on port `7007`.
 
 Test the MCP endpoint from the host:
 
 ```bash
-curl -s http://localhost:${HUB_PORT:-7007}/mcp
+curl -s http://localhost:7007/mcp
 ```
 
-A successful response (HTTP 200 with a JSON body) confirms the Hub is reachable.
+Open the web UI in a browser:
 
-Test the web UI through the Apache proxy:
-
-```bash
-curl -s -o /dev/null -w "%{http_code}" http://localhost:${APACHE_PORT:-80}/
+```
+http://localhost
 ```
 
-An HTTP `200` (or a redirect to the SPA) confirms the full proxy → frontend → hub chain is operational.
+(Or `http://localhost:${APACHE_PORT}` if you changed the Apache port.)
 
-If the Hub fails to start, the most common causes are:
+On first launch the setup wizard appears. Complete it to write `prjxp.setup-completed` into `/app-source/application.yaml`. Subsequent restarts skip the wizard.
 
-- The embedding provider is unreachable. Verify `EMBEDDING_API_BASE_URL` points to a running service and that `host.docker.internal` resolves (the `extra_hosts` entry handles this on Linux; on Docker Desktop for Mac/Windows it is built in).
-- The Lucene index dimension does not match the embedding model. Ensure `LUCENE_VECTOR_DIMENSION` equals the output dimensionality of the model named in `EMBEDDING_MODEL_NAME`.
-- A stale or corrupt index on the `prjxp-hub-data` volume. As a last resort, remove the volume and re-embed: `docker compose down -v && docker compose up -d`.
+If the Hub container is not `Up`, inspect its logs for common issues:
+
+- **Embedding provider unreachable** – verify `EMBEDDING_API_BASE_URL` is reachable from the container (`docker compose exec hub curl -s $EMBEDDING_API_BASE_URL/models`).
+- **CORS rejection (403)** – add your public hostname to `MCP_CORS_ALLOWED_PATTERNS` in `.env`, then `docker compose up -d` to recreate the container.
+- **Lucene dimension mismatch** – ensure `LUCENE_VECTOR_DIMENSION` matches the output dimension of your embedding model.
 
 _This document was generated with Doc|Pipe._
 

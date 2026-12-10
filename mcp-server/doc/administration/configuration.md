@@ -1,111 +1,54 @@
 # Configuration
 
-PRJXP is configured through a combination of `application.yaml` files and environment variables. This chapter covers every runtime setting a system administrator needs to deploy and operate the Hub.
+PRJXP is configured through a combination of `application.yaml` files and environment variables. The same logical settings appear in two profiles: a **development** profile (run from the repository root) and a **Docker** profile (run inside the Hub container). This chapter documents every runtime setting, the environment variables that override them, and how the two profiles differ.
 
 ## Configuration Files & Resolution
 
-PRJXP ships with two distinct `application.yaml` profiles:
+All PRJXP-specific settings live under the top-level `prjxp` key in `application.yaml`. Spring Boot binds them to the `PrjXPConfig` class via `@ConfigurationProperties(prefix = "prjxp")`.
 
-| Profile | Location | Use case |
-|---------|----------|----------|
-| **Dev** | `mcp-server/src/main/resources/application.yaml` | Local development; relative paths, Ollama embedding, 100 MB upload cap |
-| **Docker** | Baked into the Hub image at `/app/config/application.yaml` | Production; absolute paths, OpenAI-compatible embedding, 2 GB upload cap |
+| Profile | Working directory | Typical file |
+|---------|------------------|--------------|
+| Development | repository root | `application.yaml` (dev) |
+| Docker Hub | `/app` inside the container | `application.yaml` (Docker) |
 
-The MCP server component has its own `application.yaml` (the third file in the source tree) that governs the standalone MCP endpoint.
+Key differences between the two profiles:
 
-### Environment variable resolution
+- **Embedding type** – dev uses `OLLAMA`; Docker uses `OPEN_AI` (any OpenAI-compatible endpoint such as LM Studio).
+- **Upload limits** – dev defaults to `100 MB` (overridable via `PRJXP_MAX_UPLOAD_SIZE`); Docker hard-codes `2 GB` to match the Hub's import limit.
+- **Docs directory** – dev points to `mcp-server/doc` (relative to the repo root); Docker points to `/app/doc` (baked into the image, overridable via a bind mount).
+- **Network addresses** – dev uses `localhost` / LAN IPs; Docker uses `host.docker.internal` to reach services on the host.
+- **Bean overriding** – the Docker profile sets `spring.main.allow-bean-definition-overriding: true` and excludes `**/package-info.java` from devtools restart.
 
-All `${VAR:default}` placeholders are resolved at startup. The following variables are recognised:
+Both profiles share the same `server.port` (default `7007`) and the MCP server protocol (`STREAMABLE`).
 
-| Variable | Default (dev) | Default (Docker) | Purpose |
-|----------|---------------|-------------------|---------|
-| `PRJXP_ROOT_DIR` | `.` | — | Base directory for Hub data (import, projects, chunks) |
-| `PRJXP_MAX_UPLOAD_SIZE` | `100MB` | — | Spring multipart file/request size cap |
-| `PRJXP_EMBEDDING_API_BASE_URL` | `http://localhost:1234/v1` | — | OpenAI-compatible embedding endpoint (dev `embedding-model` block) |
-| `PRJXP_EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | — | Embedding model name (dev `embedding-model` block) |
-| `EMBEDDING_API_BASE_URL` | — | `http://host.docker.internal:1234/v1` | Embedding endpoint (Docker) |
-| `EMBEDDING_MODEL_NAME` | — | `mixedbread-ai/mxbai-embed-large-v1` | Embedding model name (Docker) |
-| `EMBEDDING_API_KEY` | *(unset)* | `dummy` | API key for the embedding provider |
-| `EMBEDDING_TIMEOUT` | — | `180` | Embedding HTTP timeout in seconds (Docker) |
-| `PRJXP_CHAT_TIMEOUT_SECS` | `300` | — | Chat-model HTTP timeout in seconds (dev) |
-| `LUCENE_INDEX_PATH` | — | `/app-source/.prjxp-data/lucene-index` | Lucene index directory (Docker) |
-| `LUCENE_VECTOR_DIMENSION` | — | `1024` | Vector dimensionality of the Lucene index |
-| `PRJXP_DOCS_DIR` | — | `/app/doc` | Source directory for the in-app documentation browser |
-| `PRJXP_HUB_URL` | — | `http://localhost:7007/mcp` | URL the MCP client uses to reach the Hub |
-| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | same | Comma-separated CORS origin patterns |
-| `SERVER_PORT` | `7007` | `7007` | HTTP listen port |
-| `PRJXP_TRANSFER_PASSWORD` | *(unset)* | *(unset)* | Password for encrypted transfer mode |
+## Environment Variables
 
-### Key dev-vs-Docker differences
+Every environment variable referenced in the configuration, with its default and the property it overrides:
 
-- **Embedding backend.** Dev defaults to `OLLAMA` (pointing at a LAN Ollama instance). Docker defaults to `OPEN_AI` (any OpenAI-compatible endpoint, e.g. LM Studio via `host.docker.internal`).
-- **Upload limits.** Dev caps multipart uploads at 100 MB (overridable via `PRJXP_MAX_UPLOAD_SIZE`). The MCP server and Docker profiles hard-code 2 GB to accommodate project archives.
-- **Network addresses.** Dev uses `localhost` / LAN IPs. Docker uses `host.docker.internal` to reach services on the host from inside the container.
-- **Docs directory.** Dev resolves `mcp-server/doc` relative to the working directory (repo root). Docker uses the absolute path `/app/doc`, overridable by bind-mounting a volume onto that path.
-- **`maxSegmentsPerBatch`.** Dev sets 32; Docker sets 250. This value caps the number of texts per single embedding HTTP request so that local models do not time out.
+| Variable | Default | Property overridden | Profile |
+|----------|---------|---------------------|---------|
+| `SERVER_PORT` | `7007` | `server.port` | both |
+| `PRJXP_ROOT_DIR` | `.` | `prjxp.hub.import-dir`, `prjxp.hub.projects-root`, `prjxp.hub.live-jsonl-dir` | dev |
+| `PRJXP_MAX_UPLOAD_SIZE` | `100MB` | `spring.servlet.multipart.max-file-size` / `max-request-size` | dev |
+| `PRJXP_EMBEDDING_API_BASE_URL` | `http://localhost:1234/v1` | `prjxp.embedding-model.provider-url` | dev |
+| `PRJXP_EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | `prjxp.embedding-model.model-name` | dev |
+| `EMBEDDING_API_KEY` | *(no default in dev; `dummy` in Docker)* | `prjxp.embedding-model.api-key` / `prjxp.embedding.apiKey` | both |
+| `PRJXP_CHAT_TIMEOUT_SECS` | `300` | `prjxp.chat-models[0].timeout-secs` | dev |
+| `LUCENE_INDEX_PATH` | `/app-source/.prjxp-data/lucene-index` | `prjxp.embeddingStoreLucene.indexPath` | Docker |
+| `LUCENE_VECTOR_DIMENSION` | `1024` | `prjxp.embeddingStoreLucene.vectorDimension` | Docker |
+| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | `prjxp.embedding.apiBaseURL` | Docker |
+| `EMBEDDING_MODEL_NAME` | `mixedbread-ai/mxbai-embed-large-v1` | `prjxp.embedding.modelName` | Docker |
+| `EMBEDDING_TIMEOUT` | `180` | `prjxp.embedding.timeout` | Docker |
+| `PRJXP_DOCS_DIR` | `/app/doc` | `prjxp.docs.dir` | Docker |
+| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | `mcp.cors.allowed-patterns` | Docker |
+| `PRJXP_HUB_URL` | `http://localhost:7007/mcp` | `prjxp.mcp-servers[0].url` | Docker |
+| `PRJXP_TRANSFER_PASSWORD` | *(used as env-var name for transfer password)* | `prjxp.transfer.passwordEnv` | both |
 
-## Server & Spring Settings
+> **CORS note:** The `allowed-patterns` value is a comma-separated list with **no spaces after commas**. Browsers send an `Origin` header on `POST`/`PUT`/`DELETE`; origins that do not match any pattern are rejected with HTTP 403. When deploying behind a reverse proxy with HTTPS, add your public hostname(s) to this list.
 
-### HTTP server
+## Hub & Storage Paths
 
-```yaml
-server:
-  port: ${SERVER_PORT:7007}
-  forward-headers-strategy: framework
-  tomcat:
-    connection-linger: -1   # dev only; disables Tomcat's keep-alive linger
-```
-
-- `forward-headers-strategy: framework` tells Spring to honour `X-Forwarded-*` headers, which is required when the Hub sits behind a reverse proxy (nginx, Caddy, Traefik, …).
-- `connection-linger: -1` (dev profile) disables Tomcat's connection-linger timeout, useful for long-lived SSE/streaming connections during development.
-
-### Multipart upload limits
-
-```yaml
-spring:
-  servlet:
-    multipart:
-      max-file-size: ${PRJXP_MAX_UPLOAD_SIZE:100MB}   # dev
-      max-request-size: ${PRJXP_MAX_UPLOAD_SIZE:100MB} # dev
-      # Docker / MCP-server profile:
-      max-file-size: 2GB
-      max-request-size: 2GB
-```
-
-Spring's built-in default is 1 MB per file. The Hub's import endpoint accepts project archives (tar, JSONL), so the limit must be raised. The MCP-server profile hard-codes 2 GB to match the Hub's `prjxp.hub.max-tar-bytes` default.
-
-### Bean overriding & devtools (MCP-server profile)
-
-```yaml
-spring:
-  main:
-    allow-bean-definition-overriding: true
-  devtools:
-    restart:
-      additional-exclude: "**/package-info.java"
-```
-
-These settings are specific to the MCP-server module and are not present in the Hub profile.
-
-### MCP server identity
-
-```yaml
-spring:
-  ai:
-    mcp:
-      server:
-        protocol: STREAMABLE
-        name: "prjxp-mcp"      # dev profile only
-        version: "1.0.0"       # dev profile only
-```
-
-The `STREAMABLE` protocol enables the MCP streamable-HTTP transport. The `name` and `version` fields are advertised in the MCP handshake and are set only in the dev profile.
-
-## Hub & Project Configuration
-
-All Hub-specific properties live under the `prjxp` prefix, bound to the `PrjXPConfig` class.
-
-### Hub data directories
+The Hub exposes a web UI and REST endpoints for importing projects, browsing chunks, and managing embedding stores. Its filesystem layout is controlled by three properties (dev profile):
 
 ```yaml
 prjxp:
@@ -118,44 +61,11 @@ prjxp:
 
 | Property | Purpose |
 |----------|---------|
-| `import-dir` | Staging area for uploaded archives before extraction |
-| `projects-root` | Root under which each project's working directory is created |
-| `live-jsonl-dir` | Location of the live `px-chunks.jsonl` files (one per project) |
+| `import-dir` | Staging area for uploaded archives / JSONL files before ingestion. |
+| `projects-root` | Root directory under which each project's data (index, metadata) is stored. |
+| `live-jsonl-dir` | Directory for the live chunk JSONL files produced during ingestion. |
 
-In Docker, `PRJXP_ROOT_DIR` is typically unset, so paths resolve to `./.prjxp-data/…` relative to the container's working directory. Override it (or bind-mount a volume) to persist data across container restarts.
-
-### Project definitions
-
-```yaml
-prjxp:
-  activeProject: "cwd"          # default; name of the project to operate on
-  projects: []                  # list of ProjectDefinition entries
-```
-
-Each `ProjectDefinition` entry (bound from the `projects` list) carries:
-
-- `name` – unique project identifier
-- `rootDir` – source root (default `.`)
-- `jsonlFile` – chunk file name (default `px-chunks.jsonl`)
-- `chunoWhiteList` – file extensions to chunk (default `java,ts`)
-- `tibedBatchSize` – batch size for the tibed pipeline (default `32`)
-- `tibedResetStore` – whether to reset the embedding store before ingestion (default `true`)
-
-If `projects` is empty and `activeProject` is `"cwd"`, the framework synthesises a fallback definition with the defaults above.
-
-### Embedding store references
-
-```yaml
-prjxp:
-  embedding-stores:
-    - project-name: "prjxp"
-      default: true
-    - project-name: "kigbau"
-```
-
-Each entry maps a project name to an embedding store. The entry with `default: true` is used when no explicit store is specified.
-
-### Lucene embedding store
+In Docker, the equivalent Lucene index path is:
 
 ```yaml
 prjxp:
@@ -165,64 +75,58 @@ prjxp:
     name: "prjxp"
 ```
 
-| Property | Default | Description |
-|----------|---------|-------------|
-| `indexPath` | `.prjxp-data/lucene-index` (dev) / `/app-source/.prjxp-data/lucene-index` (Docker) | Directory for the Lucene index |
-| `vectorDimension` | `1024` | Must match the embedding model's output dimension |
-| `name` | `prjxp` | Logical store name |
+The `vectorDimension` must match the output dimension of the configured embedding model. The default `1024` corresponds to `mxbai-embed-large`.
 
-### Documentation browser
+### Embedding Stores
+
+The `prjxp.embedding-stores` list declares which projects have a dedicated embedding store and which one is the default:
 
 ```yaml
+prjxp:
+  embedding-stores:
+    - project-name: "prjxp"
+      default: true
+    - project-name: "kigbau"
+```
+
+### MCP Server References
+
+External MCP servers that the Hub can call (Docker profile):
+
+```yaml
+prjxp:
+  mcp-servers:
+    - name: prjxp
+      type: http
+      url: ${PRJXP_HUB_URL:http://localhost:7007/mcp}
+```
+
+### Docs Browser
+
+```yaml
+# dev
 prjxp:
   docs:
-    dir: mcp-server/doc          # dev (relative to repo root)
-    # dir: ${PRJXP_DOCS_DIR:/app/doc}   # Docker
-```
+    dir: mcp-server/doc
 
-Points to the source directory scanned by the in-app documentation browser. In Docker, bind-mount your docs tree onto `/app/doc` or set `PRJXP_DOCS_DIR`.
-
-### Reader output cap
-
-```yaml
+# Docker
 prjxp:
-  reader-max-output-chars: 100000   # 0 = uncapped
+  docs:
+    dir: ${PRJXP_DOCS_DIR:/app/doc}
 ```
 
-Maximum characters returned by the `readFile` MCP tool. Set to `0` to disable the cap.
+The directory is read at runtime by the in-app documentation browser. In Docker the path is baked into the image; override it with a bind mount on `/app/doc`.
 
-### Enrich-only mode
+## Embedding Model
 
-```yaml
-prjxp:
-  enrichOnly: false   # set by --enrich-only CLI flag; never true in the Hub
-```
+PRJXP supports two embedding back-ends, selected by the `type` field:
 
-When `true`, the tibed pipeline skips ingestion (JSONL read + embedding) and runs only the enrichment phase (semantic graph + signatures) against the existing index. This flag is set exclusively by the `--enrich-only` CLI option and is always `false` in the Hub's in-process pipeline.
+| `type` value | Provider | Typical use |
+|--------------|----------|-------------|
+| `OLLAMA` | Ollama HTTP API | Local GPU inference (dev) |
+| `OPEN_AI` | Any OpenAI-compatible `/v1/embeddings` endpoint | LM Studio, vLLM, hosted APIs (Docker) |
 
-### Transfer configuration (external embedding)
-
-```yaml
-prjxp:
-  transfer:
-    passwordEnv: "PRJXP_TRANSFER_PASSWORD"
-    encrypt: AUTO        # AUTO | ALWAYS | NEVER
-    input: ""
-    output: ""
-    mode: STORE          # STORE | …
-```
-
-Used when the Hub delegates embedding to an external process. `passwordEnv` names the environment variable that holds the transfer password.
-
-## Embedding Configuration
-
-Two YAML blocks configure embedding; they serve different roles:
-
-### `prjxp.embedding` – pipeline embedding model
-
-Used by the tibed ingestion pipeline to generate vectors for chunks.
-
-**Dev profile (Ollama):**
+### Development profile (Ollama)
 
 ```yaml
 prjxp:
@@ -234,7 +138,7 @@ prjxp:
     maxSegmentsPerBatch: 32
 ```
 
-**Docker profile (OpenAI-compatible):**
+### Docker profile (OpenAI-compatible)
 
 ```yaml
 prjxp:
@@ -247,24 +151,27 @@ prjxp:
     maxSegmentsPerBatch: 250
 ```
 
+### All `EmbeddingConfig` properties
+
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `type` | `OLLAMA` \| `OPEN_AI` | `OPEN_AI` | Embedding backend |
-| `apiBaseURL` | String | `http://host.docker.internal:1234` | Base URL of the embedding service |
-| `apiKey` | String | `lm-studio` | API key (excluded from `toString`) |
-| `modelName` | String | `mxbai-embed-large-v1` | Model identifier |
-| `dimensions` | Integer | *(null)* | Optional output vector dimension (e.g. for `text-embedding-3-large`) |
-| `trustAllCerts` | boolean | `false` | Disables TLS certificate validation |
-| `timeout` | int (seconds) | `20` | HTTP timeout per embedding request |
-| `customHeaders` | Map | *(empty)* | Extra HTTP headers sent with each request |
-| `customQueryParams` | Map | *(empty)* | Extra query parameters appended to the URL |
-| `maxSegmentsPerBatch` | int | `32` | Max texts per single HTTP request; the per-project `tibedBatchSize` is split at this boundary |
+| `type` | `OLLAMA` \| `OPEN_AI` | `OPEN_AI` | Back-end selector. |
+| `apiBaseURL` | String | `http://host.docker.internal:1234` | Base URL of the embedding service. |
+| `apiKey` | String | `lm-studio` | API key (excluded from `toString`). |
+| `modelName` | String | `mxbai-embed-large-v1` | Model identifier sent to the provider. |
+| `dimensions` | Integer | *(null)* | Optional output vector dimension (e.g. for `text-embedding-3-large`). |
+| `trustAllCerts` | boolean | `false` | Disables TLS certificate validation for self-signed local endpoints. |
+| `timeout` | int (seconds) | `20` | HTTP timeout per embedding request. |
+| `customHeaders` | Map | *(empty)* | Extra HTTP headers appended to every request. |
+| `customQueryParams` | Map | *(empty)* | Extra query parameters appended to every request. |
+| `maxSegmentsPerBatch` | int | `32` | Maximum texts per single HTTP request. The per-project `tibedBatchSize` is split at this size. |
+| `queryPrompt` | String | `"Represent this sentence for searching relevant passages: "` | Prefix prepended to retrieval queries. Set to `""` for models that need no prompt (bge-m3, e5, …). |
 
-> **Why `maxSegmentsPerBatch` matters:** langchain4j's `OpenAiEmbeddingModel` defaults to 2048 texts per request. A local model (LM Studio, Ollama) will time out on a request that large. Capping the batch keeps every HTTP call small enough to complete within `timeout`.
+> **Why `maxSegmentsPerBatch` matters:** langchain4j's `OpenAiEmbeddingModel` defaults this to 2048, which makes a large `embedAll()` a single giant request that a local model (LM Studio / Ollama) times out on. Capping it keeps every request small enough to complete within `timeout`.
 
-### `prjxp.embedding-model` – user-selectable model (Globals panel)
+### User-configurable embedding model (Globals panel)
 
-A separate, user-configurable embedding model reference exposed in the Hub's Globals UI:
+A separate, simpler reference for the web UI's "Globals" panel:
 
 ```yaml
 prjxp:
@@ -276,13 +183,11 @@ prjxp:
     timeout-secs: 20
 ```
 
-This block is independent of `prjxp.embedding` and allows the operator to switch the embedding model at runtime without restarting the pipeline.
+## Chat Models
 
-## Chat Model Configuration
+Chat models are declared as a list. Each entry carries a **stereotype** (or `stereo-type` in the dev profile) that the DocPipe and other features use to select the appropriate model.
 
-Chat models are declared as a list under `prjxp.chat-models` (dev) or `prjxp.chatModels` (Docker). Each entry is a `PrjXPChatModelReference`.
-
-### Dev profile
+### Development profile
 
 ```yaml
 prjxp:
@@ -294,6 +199,8 @@ prjxp:
       provider-url: "http://localhost:1234/v1"
       timeout-secs: ${PRJXP_CHAT_TIMEOUT_SECS:300}
 ```
+
+The 300-second default accounts for a local 27 B model generating long documents (FAQ, architecture, …). Override with `PRJXP_CHAT_TIMEOUT_SECS` if your hardware is faster or slower.
 
 ### Docker profile
 
@@ -328,23 +235,63 @@ prjxp:
         enable_thinking: false
 ```
 
+> **`enable_thinking: false`** – Qwen 3's "thinking" mode breaks native tool-calling (the function call leaks into the response content as XML). DocPipe relies on native function calling, so thinking is disabled for every stereotype.
+
+### Chat model properties
+
 | Property | Description |
 |----------|-------------|
-| `stereotype` / `stereo-type` | Logical role (e.g. `default`, `detailed`, `documentation`, `javadoc`) |
-| `serverType` / `server-type` | Provider type (`lm-studio`, `openai`, …) |
-| `providerUrl` / `provider-url` | Base URL of the chat endpoint |
-| `modelName` / `model-name` | Model identifier |
-| `apiKey` | API key (may reference an env var) |
-| `timeoutSecs` / `timeout-secs` | HTTP timeout in seconds |
-| `bodyProperties` | Extra JSON fields merged into the request body |
+| `stereotype` / `stereo-type` | Logical role: `default`, `detailed`, `documentation`, `javadoc`, … |
+| `serverType` / `server-type` | Provider type (e.g. `lm-studio`). |
+| `providerUrl` / `provider-url` | Base URL of the chat-completions endpoint. |
+| `modelName` / `model-name` | Model identifier. |
+| `apiKey` | API key (may reference an env var). |
+| `timeoutSecs` / `timeout-secs` | Per-request timeout in seconds. |
+| `bodyProperties` | Arbitrary key-value pairs merged into the JSON request body. |
 
-> **Qwen3 thinking mode:** The `enable_thinking: false` body property is required for Qwen3 models. In thinking mode, the model's internal reasoning leaks into the `content` field as XML, which breaks native function calling. DocPipe relies on function calling, so thinking must be disabled for every stereotype that drives document generation.
+## Server, Network & Upload Limits
 
-> **Timeout guidance:** A local 27 B model takes >60 s for document generation (FAQ, architecture, …). The dev profile defaults to 300 s (overridable via `PRJXP_CHAT_TIMEOUT_SECS`); the Docker profile uses 600 s.
+```yaml
+server:
+  port: ${SERVER_PORT:7007}
+  forward-headers-strategy: framework
+  tomcat:
+    connection-linger: -1        # dev only
+
+mcp:
+  cors:
+    allowed-patterns: ${MCP_CORS_ALLOWED_PATTERNS:http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*}
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 2GB         # Docker (dev: ${PRJXP_MAX_UPLOAD_SIZE:100MB})
+      max-request-size: 2GB      # Docker (dev: ${PRJXP_MAX_UPLOAD_SIZE:100MB})
+  main:
+    allow-bean-definition-overriding: true   # Docker only
+  devtools:
+    restart:
+      additional-exclude: "**/package-info.java"  # Docker only
+  ai:
+    mcp:
+      server:
+        protocol: STREAMABLE
+        name: "prjxp-mcp"        # dev only
+        version: "1.0.0"         # dev only
+```
+
+| Setting | Purpose |
+|---------|---------|
+| `server.port` | TCP port for the Hub web UI and REST API. Default `7007`. |
+| `forward-headers-strategy: framework` | Trusts `X-Forwarded-*` headers from a reverse proxy. |
+| `tomcat.connection-linger: -1` | Disables Tomcat's connection-linger timeout (dev; avoids idle-connection issues with long-running MCP sessions). |
+| `mcp.cors.allowed-patterns` | Comma-separated origin patterns. Non-matching origins receive HTTP 403 on `POST`/`PUT`/`DELETE`. |
+| `spring.servlet.multipart.*` | Must be ≥ the Hub's import limit. Spring's default is 1 MB per file and would reject project archives. |
+| `spring.ai.mcp.server.protocol` | `STREAMABLE` – the MCP transport used by the built-in MCP server. |
 
 ## Semantic Graph, Signatures & Reranking
 
-### Semantic graph
+### Semantic Graph
 
 ```yaml
 prjxp:
@@ -360,15 +307,15 @@ prjxp:
 
 | Property | Default | Description |
 |----------|---------|-------------|
-| `enabled` | `true` | Toggle the semantic-graph enrichment phase |
-| `calibrate` | `false` | Run calibration (adjusts `gamma`/`threshold` empirically) |
-| `gamma` | `1.0` | Similarity decay exponent |
-| `threshold` | `0.85` | Minimum cosine similarity for an edge |
-| `k` | `20` | Number of nearest neighbours per chunk |
-| `requireMutual` | `true` | Edge exists only if A→B **and** B→A both exceed threshold |
-| `parallelism` | `0` | Thread pool size for per-chunk kNN search; `0` = available processors |
+| `enabled` | `true` | Toggle the semantic-graph enrichment phase. |
+| `calibrate` | `false` | Run calibration (used during Phase-05 E2E tuning). |
+| `gamma` | `1.0` | Exponent applied to similarity scores. |
+| `threshold` | `0.85` | Minimum cosine similarity for an edge to be created. |
+| `k` | `20` | Number of nearest neighbours per chunk. |
+| `requireMutual` | `true` | Edge is kept only if both chunks rank each other in their top-k. |
+| `parallelism` | `0` | Thread pool size for the per-chunk kNN search. `0` = available processors. The search is read-only and Lucene's `SearcherManager` is thread-safe, so the speedup is near-linear. |
 
-### Signatures (null-LLM keyword layer)
+### Signatures (Null-LLM keyword layer)
 
 ```yaml
 prjxp:
@@ -380,7 +327,7 @@ prjxp:
 
 Writes TF-IDF keywords per chunk and c-TF-IDF keywords per cluster as chunk metadata after embedding. No LLM call is required.
 
-### Graph reranking
+### Graph Reranking
 
 ```yaml
 prjxp:
@@ -394,53 +341,47 @@ prjxp:
 
 | Property | Value | Description |
 |----------|-------|-------------|
-| `floor` | `0.98` | Minimum multiplicative weight applied to a chunk's score. Weights are degree-centrality values normalised by the max degree of the whole edge set. A floor of 0.98 keeps code chunks on top while damping peripheral nodes (measured mean rank shift ≈ 7 positions). A lower floor (e.g. 0.8) demotes nearly every code chunk by ~20 %, letting semantically weaker doc chunks win even for code-specific queries. |
-| `b-graph` | `5.0` | Graph-similarity boost factor |
-| `cap` | `5.0` | Maximum boost applied |
-| `w-base` | `1.0` | Base weight multiplier |
+| `floor` | `0.98` | Minimum multiplicative weight. Weights are degree-centrality values normalised by the max degree of the whole edge set (external hub types like `java.util.List` dominate it, so the observed range is 0 – 0.145, p99 ≈ 0.026). With `floor = 0.8` nearly every code chunk is demoted by ~20 % and semantically weaker doc chunks win even for code-specific queries. `0.98` keeps code on top while still damping peripheral nodes (measured: mean rank shift ≈ 7 positions). |
+| `b-graph` | `5.0` | Graph-similarity boost factor. |
+| `cap` | `5.0` | Maximum multiplicative weight. |
+| `w-base` | `1.0` | Base weight before graph adjustment. |
 
-## MCP Server & CORS
+### Reader Limits (MCP `readFile` tool)
 
-### MCP client references
+| Property | Default | Description |
+|----------|---------|-------------|
+| `prjxp.reader-max-output-chars` | `100 000` | Maximum characters returned by the `readFile` MCP tool (`0` = uncapped). |
+| `prjxp.reader-max-lines` | `100` | Default line window when no `limit` is given (`full=true` bypasses it). |
+| `prjxp.reader-full-max-lines` | `200` | Hard line cap for `readFile` with `full=true`. Larger files must be paged with `offset`/`limit` or read symbol-by-symbol with `readBySignature`. |
+
+### Transfer (External Embedding)
 
 ```yaml
 prjxp:
-  mcp-servers:
-    - name: prjxp
-      type: http
-      url: ${PRJXP_HUB_URL:http://localhost:7007/mcp}
+  transfer:
+    passwordEnv: "PRJXP_TRANSFER_PASSWORD"
+    encrypt: AUTO
+    input: null
+    output: null
+    mode: STORE
 ```
 
-Declares external MCP servers the Hub can call. The `type: http` entry points back at the Hub's own MCP endpoint by default.
+| Property | Default | Description |
+|----------|---------|-------------|
+| `passwordEnv` | `PRJXP_TRANSFER_PASSWORD` | Name of the environment variable holding the transfer password. |
+| `encrypt` | `AUTO` | `AUTO`, `ON`, or `OFF` – controls whether the transfer payload is encrypted. |
+| `input` | *(null)* | Input file path for the transfer. |
+| `output` | *(null)* | Output file path for the transfer. |
+| `mode` | `STORE` | `STORE` or `EXPORT` – whether to write to the local store or export for external processing. |
 
-### CORS
+### Enrich-Only Flag
 
 ```yaml
-mcp:
-  cors:
-    allowed-patterns: ${MCP_CORS_ALLOWED_PATTERNS:http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*}
+prjxp:
+  enrichOnly: false
 ```
 
-- Comma-separated origin patterns. **No spaces after commas.**
-- Browsers send an `Origin` header on `POST`/`PUT`/`DELETE`. Origins that do not match any pattern are rejected with **403**.
-- The default patterns cover RFC-1918 private ranges and `localhost` on any port.
-- When deploying behind a reverse proxy with HTTPS, append your public hostname(s), e.g.:
-
-```bash
-MCP_CORS_ALLOWED_PATTERNS="http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*,https://prjxp.example.com"
-```
-
-### MCP server protocol
-
-```yaml
-spring:
-  ai:
-    mcp:
-      server:
-        protocol: STREAMABLE
-```
-
-The `STREAMABLE` protocol enables the MCP streamable-HTTP transport (SSE-based). This is the only protocol supported by the current release.
+When `true`, the tibed pipeline skips ingestion (JSONL read + embedding) and runs only the enrichment phase (semantic graph + signatures) against the existing index. Set by the `--enrich-only` CLI flag; never `true` in the Hub (the in-process pipeline always ingests).
 
 _This document was generated with Doc|Pipe._
 

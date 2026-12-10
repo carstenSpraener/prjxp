@@ -3,44 +3,35 @@
 PRJXP uses two categories of AI models:
 
 - **Embedding models** – convert source-code chunks into fixed-size vectors for similarity search.
-- **Chat models** – generate natural-language answers, documentation, and Javadoc via retrieval-augmented generation.
+- **Chat models** – generate natural-language answers (and documentation) from retrieved context.
 
-Both are configured in the Hub's `application.yml` (or via environment variables) and are resolved at startup. This chapter covers every field you need to set when deploying or re-pointing the Hub to a different inference backend.
+Both are configured in the Hub's `application.yml` (or `application.properties`) and can be overridden with environment variables. This chapter covers the configuration fields, supported provider types, and the stereotype mechanism for chat models.
 
 ## Embedding Models
 
-The embedding model is responsible for turning each code chunk into a vector. PRJXP supports two provider types:
+The embedding model is responsible for turning each code chunk into a vector. PRJXP supports two configuration blocks (use one or the other depending on your deployment profile):
 
-| `type` value | Backend | Typical use |
-|---|---|---|
-| `OLLAMA` | Ollama HTTP API | Local GPU/CPU inference |
-| `OPEN_AI` | Any OpenAI-compatible `/v1/embeddings` endpoint | LM Studio, vLLM, hosted APIs |
-
-### Configuration block
+### `prjxp.embedding` (simple / Ollama-style)
 
 ```yaml
 prjxp:
   embedding:
-    type: OPEN_AI                          # or OLLAMA
-    apiBaseURL: ${EMBEDDING_API_BASE_URL:http://host.docker.internal:1234/v1}
-    modelName: ${EMBEDDING_MODEL_NAME:mixedbread-ai/mxbai-embed-large-v1}
-    timeout: ${EMBEDDING_TIMEOUT:180}      # seconds
-    apiKey: ${EMBEDDING_API_KEY:dummy}
-    maxSegmentsPerBatch: 250               # max texts per HTTP request
+    type: OLLAMA            # or OPEN_AI
+    apiBaseURL: http://192.168.188.92:11434
+    modelName: mxbai-embed-large
+    timeout: 60             # seconds
+    maxSegmentsPerBatch: 32 # max texts per HTTP request
 ```
 
-| Field | Description |
-|---|---|
-| `type` | Provider protocol: `OLLAMA` or `OPEN_AI`. |
-| `apiBaseURL` | Base URL of the embedding service. For Ollama this is the Ollama root (e.g. `http://192.168.188.92:11434`). For OpenAI-compatible servers it is the `/v1` prefix. |
-| `modelName` | Model identifier as the provider expects it. |
-| `timeout` | Per-request timeout in seconds. |
-| `apiKey` | Bearer token. Ollama ignores it; OpenAI-compatible servers may require it. |
-| `maxSegmentsPerBatch` | Upper bound on the number of texts sent in a single embedding HTTP call. The per-project `tibedBatchSize` is split at this size. |
+| Field | Type | Description |
+|---|---|---|
+| `type` | `OLLAMA` \| `OPEN_AI` | Provider protocol. `OLLAMA` uses the Ollama REST API; `OPEN_AI` uses the OpenAI-compatible `/v1/embeddings` endpoint. |
+| `apiBaseURL` | String | Base URL of the embedding service (no trailing `/embeddings`). |
+| `modelName` | String | Model identifier as known to the provider. |
+| `timeout` | int | Per-request timeout in seconds. |
+| `maxSegmentsPerBatch` | int | Maximum number of texts sent in a single embedding HTTP request. The per-project `tibedBatchSize` is split at this size. |
 
-### Alternative `embedding-model` block
-
-A second, flatter configuration section exists for deployments that separate the embedding endpoint from the main `embedding` block:
+### `prjxp.embedding-model` (OpenAI-compatible)
 
 ```yaml
 prjxp:
@@ -52,25 +43,31 @@ prjxp:
     timeout-secs: 20
 ```
 
-Use whichever block your deployment profile requires; both are read by the Hub at startup.
+| Field | Type | Description |
+|---|---|---|
+| `server-type` | String | Provider identifier (e.g. `openai`). |
+| `provider-url` | String | Base URL of the OpenAI-compatible API. |
+| `model-name` | String | Model name as exposed by the provider. |
+| `api-key` | String | Bearer token. Can be an environment-variable placeholder. |
+| `timeout-secs` | int | Per-request timeout in seconds. |
 
-## Embedding Stores
-
-Each project gets its own vector store (Lucene-based). The store path and vector dimension are configured globally:
+### `prjxp.embeddingStoreLucene` (vector index)
 
 ```yaml
 prjxp:
   embeddingStoreLucene:
-    indexPath: ${LUCENE_INDEX_PATH:/app-source/.prjxp-data/lucene-index}
+    indexPath: ${LUCENE_VECTOR_DIMENSION:/app-source/.prjxp-data/lucene-index}
     vectorDimension: ${LUCENE_VECTOR_DIMENSION:1024}
 ```
 
-| Field | Description |
-|---|---|
-| `indexPath` | Filesystem path where Lucene index segments are written. Must be writable by the Hub container. |
-| `vectorDimension` | Dimensionality of the embedding vectors. **Must match the output dimension of the configured embedding model** (e.g. `mxbai-embed-large` → 1024). A mismatch causes retrieval failures. |
+| Field | Type | Description |
+|---|---|---|
+| `indexPath` | String | Filesystem path where the Lucene vector index is stored. |
+| `vectorDimension` | int | Dimensionality of the embedding vectors. Must match the output dimension of the chosen embedding model (e.g. `1024` for `mxbai-embed-large`). |
 
-You can also declare named stores per project:
+## Embedding Stores
+
+Each project gets its own embedding store (a separate Lucene index). Declare them under `prjxp.embedding-stores`:
 
 ```yaml
 prjxp:
@@ -80,22 +77,12 @@ prjxp:
     - project-name: "kigbau"
 ```
 
-The entry with `default: true` is used when a project does not specify its own store.
+- `project-name` – logical name of the project; the index is created under the Hub's `projects-root` directory.
+- `default` – mark exactly one store as the fallback for projects that do not have an explicit store.
 
-## Chat Models and Stereotypes
+## Chat Models
 
-Chat models are declared as a **list**. Each entry carries a **stereotype** that tells the Hub which pipeline step should use that model:
-
-| Stereotype | Used for |
-|---|---|
-| `default` | General Q&A / interactive chat in the web UI. |
-| `detailed` | Long-form document generation (FAQ, architecture overviews). |
-| `documentation` | Automated documentation pages. |
-| `javadoc` | Javadoc / API-comment generation. |
-
-If a stereotype is not defined, the Hub falls back to the entry marked `default`.
-
-### Example configuration
+Chat models are declared as a list under `prjxp.chatModels` (or `prjxp.chat-models` in the older YAML style). Each entry carries a **stereotype** that tells the Hub which pipeline step should use that model.
 
 ```yaml
 prjxp:
@@ -128,113 +115,75 @@ prjxp:
         enable_thinking: false
 ```
 
-> **Note:** The kebab-case form (`chat-models`, `stereo-type`, `server-type`, `provider-url`, `timeout-secs`) is also accepted by Spring Boot's relaxed binding. Both forms map to the same `PrjXPChatModelReference` fields.
+### Stereotypes
+
+| Stereotype | Typical use |
+|---|---|
+| `default` | General Q&A / retrieval-augmented answers. |
+| `detailed` | Long-form document generation (FAQ, architecture overviews). |
+| `documentation` | Structured documentation output. |
+| `javadoc` | Javadoc / API-comment generation. |
+
+You may define additional stereotypes; the Hub routes each pipeline step to the matching entry. If no entry matches, the `default` stereotype is used.
+
+### Provider (`serverType`) values observed in the source
+
+| Value | Notes |
+|---|---|
+| `lm-studio` | Local LM Studio server exposing an OpenAI-compatible `/v1/chat/completions` endpoint. |
+| `openai` | Any OpenAI-compatible API (also used for embeddings). |
+| `ollama` | Ollama REST API (used for embeddings; also valid for chat). |
 
 ## Chat Model Configuration Fields
 
-Every entry in the `chatModels` list maps to the `PrjXPChatModelReference` class. The full field set:
+Each entry in the `chatModels` list maps to the `PrjXPChatModelReference` class. All fields are optional unless noted.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `stereotype` | `String` | – | Pipeline role (see table above). |
-| `serverType` | `String` | – | Provider identifier, e.g. `lm-studio`, `openai`, `azure`. Determines which `ChatModelSupplier` is instantiated. |
-| `modelName` | `String` | – | Model name as the provider expects it. |
-| `apiKey` | `String` | – | Authentication token. Excluded from log output. |
-| `providerUrl` | `String` | – | Base URL of the chat-completions endpoint. |
-| `timeoutSecs` | `int` | `60` | Per-request timeout in seconds. |
-| `temperature` | `double` | `0.0` | Sampling temperature. |
-| `prompt` | `String` | – | Optional standing instructions prepended to every conversation. Supports `${ENV_VAR}` placeholders resolved at startup. |
-| `supportsTools` | `Boolean` | `null` | `true`/`false` to force native function calling on or off. `null` (default) = auto-detect: tools are attempted; if the provider rejects them the chat falls back to the text protocol. |
-| `args` | `Map<String,String>` | `{}` | Client/connection-level parameters consumed by the specific `ChatModelSupplier` (e.g. Azure `api-version`, `trust-all-certs`). |
-| `bodyProperties` | `Map<String,Object>` | `{}` | Request-level properties merged into every chat-completion request body as top-level JSON fields. See next section. |
+| `stereotype` | String | – | Pipeline-step identifier (see table above). |
+| `serverType` | String | – | Provider identifier (`lm-studio`, `openai`, `ollama`, …). |
+| `modelName` | String | – | Model name as known to the provider. |
+| `apiKey` | String | – | Bearer token. Excluded from log output (`@ToString.Exclude`). |
+| `providerUrl` | String | – | Base URL of the chat-completions endpoint. |
+| `timeoutSecs` | int | `60` | Per-request timeout in seconds. |
+| `temperature` | double | `0.0` | Sampling temperature. |
+| `prompt` | String | – | Optional standing instructions prepended to every conversation. Supports `${ENV}` placeholders. |
+| `supportsTools` | Boolean | `null` | Explicitly enables/disables native function calling. `null` (default) means auto-detect: tools are attempted and the chat falls back to the text protocol if the provider rejects them. |
+| `args` | Map\<String, String\> | `{}` | Client/connection-level parameters consumed by the individual `ChatModelSupplier` implementation (e.g. Azure endpoint, `api-version`, `trust-all-certs`). |
+| `bodyProperties` | Map\<String, Object\> | `{}` | Request-level properties merged into every chat-completion request body as top-level JSON fields. Use for provider-specific knobs that have no dedicated config field. Values may be booleans, numbers, strings, or nested objects; string values that look like booleans or numbers are coerced to their native JSON type by the supplier. |
 
-### Environment-variable overrides
+### Example: disabling Qwen3 thinking mode
 
-Common overrides you will set in the Docker `docker-compose.yml` or `.env`:
-
-```bash
-PRJXP_CHAT_TIMEOUT_SECS=300
-EMBEDDING_API_BASE_URL=http://host.docker.internal:1234/v1
-EMBEDDING_MODEL_NAME=mixedbread-ai/mxbai-embed-large-v1
-EMBEDDING_API_KEY=your-key-here
-```
-
-## Provider-Specific Request Properties
-
-The `bodyProperties` map lets you inject arbitrary top-level JSON fields into every `/chat/completions` request body without modifying code. Values may be booleans, numbers, strings, or nested objects. String values that look like booleans or numbers are coerced to their native JSON type by the supplier.
-
-### Disabling Qwen3 thinking mode
-
-Qwen3 models expose a "thinking" mode that, when active, leaks the tool-call XML into the `content` field and breaks native function calling. PRJXP's DocPipe relies on function calling, so you must disable it:
+Qwen3's thinking mode leaks tool calls into the response content as XML, which breaks DocPipe's native function calling. Disable it via `bodyProperties`:
 
 ```yaml
 bodyProperties:
   enable_thinking: false
 ```
 
-### Forcing or disabling tool support
+## Environment Variables
 
-If your provider does not support the OpenAI tools schema, set `supportsTools: false` to skip the tool-calling path entirely:
+The following environment variables are referenced in the source configuration. Set them in your Docker `run` / `compose` environment or in the Hub's `.env` file.
 
-```yaml
-- stereotype: default
-  serverType: openai
-  providerUrl: https://api.openai.com/v1
-  modelName: gpt-4o-mini
-  apiKey: ${OPENAI_API_KEY}
-  supportsTools: false
-```
+| Variable | Default | Used by |
+|---|---|---|
+| `PRJXP_EMBEDDING_API_BASE_URL` | `http://localhost:1234/v1` | `embedding-model.provider-url` |
+| `PRJXP_EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | `embedding-model.model-name` |
+| `EMBEDDING_API_KEY` | – | `embedding-model.api-key`, chat `apiKey` |
+| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | `embedding.apiBaseURL` (Docker profile) |
+| `EMBEDDING_MODEL_NAME` | `mixedbread-ai/mxbai-embed-large-v1` | `embedding.modelName` (Docker profile) |
+| `EMBEDDING_TIMEOUT` | `180` | `embedding.timeout` (Docker profile) |
+| `PRJXP_CHAT_TIMEOUT_SECS` | `300` | `chat-models[*].timeout-secs` |
+| `LUCENE_INDEX_PATH` | `/app-source/.prjxp-data/lucene-index` | `embeddingStoreLucene.indexPath` |
+| `LUCENE_VECTOR_DIMENSION` | `1024` | `embeddingStoreLucene.vectorDimension` |
+| `PRJXP_MAX_UPLOAD_SIZE` | `100MB` | `spring.servlet.multipart.max-file-size` / `max-request-size` |
+| `SERVER_PORT` | `7007` | `server.port` |
+| `PRJXP_ROOT_DIR` | `.` | Hub data directories (`import`, `projects`, `chunks`) |
+| `PRJXP_HUB_URL` | `http://localhost:7007/mcp` | MCP server URL for external clients |
+| `PRJXP_DOCS_DIR` | `/app/doc` | In-app documentation browser source directory |
+| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | MCP CORS origin patterns (comma-separated, no spaces) |
 
-Conversely, set `supportsTools: true` to assert that the provider handles tools, bypassing the auto-detect fallback.
-
-### Connection-level arguments
-
-The `args` map is consumed by the supplier at client-creation time (not per-request). Example for an Azure OpenAI endpoint:
-
-```yaml
-- stereotype: default
-  serverType: azure
-  providerUrl: https://my-resource.openai.azure.com
-  modelName: gpt-4o
-  apiKey: ${AZURE_OPENAI_KEY}
-  args:
-    api-version: "2024-06-01"
-    deployment-id: "gpt-4o"
-```
-
-## MCP Server Registration
-
-The Hub exposes its own MCP (Model Context Protocol) endpoint so that external chat clients can query the project index. Register it in the consuming application's config:
-
-```yaml
-prjxp:
-  mcp-servers:
-    - name: prjxp
-      type: http
-      url: ${PRJXP_HUB_URL:http://localhost:7007/mcp}
-```
-
-The Hub's MCP server itself is configured under the Spring AI section:
-
-```yaml
-spring:
-  ai:
-    mcp:
-      server:
-        protocol: STREAMABLE
-        name: "prjxp-mcp"
-        version: "1.0.0"
-```
-
-CORS for the MCP endpoint is controlled by:
-
-```yaml
-mcp:
-  cors:
-    allowed-patterns: ${MCP_CORS_ALLOWED_PATTERNS:http://10.*.*.*,http://172.16.*.*.*,http://192.168.*.*.*,http://localhost:*}
-```
-
-> **Important:** The pattern list is comma-separated with **no spaces** after commas. Browsers send an `Origin` header on POST/PUT/DELETE; origins not matching a pattern are rejected with HTTP 403. Add your public hostname(s) when deploying behind a reverse proxy with HTTPS.
+> **Tip:** When deploying behind a reverse proxy with HTTPS, add your public hostname(s) to `MCP_CORS_ALLOWED_PATTERNS`. Browsers send an `Origin` header on POST/PUT/DELETE; origins not matching the patterns are rejected with HTTP 403.
 
 _This document was generated with Doc|Pipe._
 

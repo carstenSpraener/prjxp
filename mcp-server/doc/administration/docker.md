@@ -1,428 +1,276 @@
 # Docker
 
-PRJXP ships as a self-hosted Docker stack. The `docker-compose.yml` orchestrates three containers on a shared bridge network, and the multi-stage `Dockerfile` produces a single runtime image containing all three Java services. This chapter covers the build pipeline, the service topology, configuration, persistence, and the reverse-proxy layer.
+PRJXP ships as a self-hosted Docker stack. The `docker-compose.yml` orchestrates three containers (reverse proxy, frontend, hub) on a shared bridge network. This chapter covers the image build pipeline, service topology, configuration, data persistence, update procedures, and reverse-proxy setup.
 
 ## Image Build Stages
 
-The `Dockerfile` uses four stages. Each stage is designed so that the most expensive layers (Gradle distribution download, dependency resolution) are invalidated only when their inputs actually change.
+The `Dockerfile` uses a four-stage multi-arch build. All build stages run on `$BUILDPLATFORM` (the native runner architecture) to avoid QEMU emulation overhead; only the final runtime stage is built per target platform (`linux/amd64`, `linux/arm64`).
 
-| Stage | Base image | Purpose | Invalidation trigger |
-|-------|-----------|---------|---------------------|
-| `gradle-wrapper` | `eclipse-temurin:21-jdk-jammy` | Downloads the Gradle distribution via the wrapper | `gradlew` or `gradle/wrapper/` files change |
-| `gradle-deps` | `gradle-wrapper` | Resolves all module dependencies into the Gradle cache | `settings.gradle`, `build.gradle`, `gradle/libs.versions.toml`, or any per-module `build.gradle` changes |
-| `app-builder` | `gradle-deps` | Compiles sources and produces three fat JARs (`shadowJar`) | Any source file changes |
-| *(final)* | `eclipse-temurin:21-jre-jammy` | Assembles the runtime image | Any of the above, plus `mcp-server/doc`, `entry.sh`, or `application.yaml.docker` |
+| Stage | Base Image | Purpose | Cache Invalidation Trigger |
+|-------|-----------|---------|---------------------------|
+| `gradle-wrapper` | `eclipse-temurin:21-jdk-jammy` | Downloads the Gradle distribution via the wrapper | Only when `gradlew` or `gradle/wrapper/` files change |
+| `gradle-deps` | `gradle-wrapper` | Resolves all module dependencies into the Gradle cache | Only when `settings.gradle`, `build.gradle`, `libs.versions.toml`, or any module `build.gradle` changes |
+| `app-builder` | `gradle-deps` | Compiles the three fat JARs (`shadowJar`) | Every source change |
+| *(final)* | `eclipse-temurin:21-jre-jammy` | Runtime image with JRE, git, JARs, docs, entrypoint | Any of the above |
 
-### Stage 1 – `gradle-wrapper`
+### What the final image contains
 
-```dockerfile
-FROM eclipse-temurin:21-jdk-jammy AS gradle-wrapper
-WORKDIR /app
-COPY gradlew ./
-COPY gradle/wrapper/ ./gradle/wrapper/
-RUN ./gradlew --version --no-daemon
-```
+- **Three fat JARs** (copied from `app-builder`):
+  - `/app/chunk-norris-all.jar`
+  - `/app/tibed-all.jar`
+  - `/app/mcp-server-all.jar`
+- **Documentation** at `/app/doc` (from `mcp-server/doc/`)
+- **Entrypoint script** at `/app/entry.sh`
+- **Fallback configuration** at `/app/application.yaml` (baked from `docker/application.yaml.docker`)
+- **System packages**: `ca-certificates`, `curl`, `git` (required for GitHub clone/pull)
+- **Pre-created directories**: `/import`, `/projects`, `/github`, `/app-source/language-packs`
 
-Running `--version` forces the wrapper to download the Gradle distribution into the image layer. This layer is cached until the wrapper files themselves change.
+### Entry point and run modes
 
-### Stage 2 – `gradle-deps`
+`/app/entry.sh` accepts a single mode argument (default `hub`):
 
-```dockerfile
-FROM gradle-wrapper AS gradle-deps
-COPY settings.gradle build.gradle ./
-COPY gradle/libs.versions.toml gradle/cache-warmup.init.gradle ./gradle/
-COPY prjxp-common/build.gradle prjxp-common/
-COPY chunk-norris/build.gradle chunk-norris/
-COPY tibed/build.gradle tibed/
-COPY golden-retriever/build.gradle golden-retriever/
-COPY mcp-server/build.gradle mcp-server/
-COPY docpipe/build.gradle docpipe/
-COPY lucene-store/build.gradle lucene-store/
-COPY mcp-proxy/build.gradle mcp-proxy/
-COPY prjxp-launcher/ prjxp-launcher/
-RUN ./gradlew --no-daemon -I gradle/cache-warmup.init.gradle warmUpDependencyCache
-```
+| Mode | JAR Executed | Behaviour |
+|------|-------------|-----------|
+| `hub` | `mcp-server-all.jar` | Starts the full server (in-process pipeline, import watcher). Exports `PRJXP_HUB_ENABLED=true`. |
+| `chunk` | `chunk-norris-all.jar` | One-shot chunking pipeline; exits on completion. |
+| `embed` | `tibed-all.jar` | One-shot embedding pipeline; exits on completion. |
 
-Only build scripts are copied (no source code). The `cache-warmup.init.gradle` init script resolves every configuration of every module, pulling all JARs into the Gradle dependency cache. The `prjxp-launcher` module is a placeholder with no `build.gradle`; its (otherwise empty) directory is copied because Gradle 9 requires every included project directory to exist.
+The script performs two preparatory steps before dispatching:
 
-### Stage 3 – `app-builder`
+1. **`seed_config_file`** – On first start (empty `/app-source` volume), copies `/app/application.yaml` to `${PRJXP_CONFIG_FILE:-/app-source/application.yaml}` so the setup wizard writes to the persistent volume rather than the ephemeral image layer.
+2. **`load_runtime_env_file`** – Sources `${PRJXP_ENV_FILE:-/data/prjxp.env}` if it exists. The file may only *add* variables; values already present in the environment (from compose `environment:` or the shell) take precedence. This prevents host-oriented relative paths from clobbering container-specific absolute paths.
 
-```dockerfile
-FROM gradle-deps AS app-builder
-COPY . .
-RUN ./gradlew :chunk-norris:shadowJar :tibed:shadowJar :mcp-server:shadowJar --no-daemon
-```
+Configuration resolution order at runtime:
 
-All sources are copied. The build produces three fat JARs:
+1. `${PRJXP_CONFIG_FILE:-/app-source/application.yaml}` (or `.yml` variant)
+2. Fallback: `/app/application.yaml` (baked-in)
 
-- `chunk-norris/build/libs/chunk-norris-all.jar`
-- `tibed/build/libs/tibed-all.jar`
-- `mcp-server/build/libs/mcp-server-all.jar`
-
-### Stage 4 – Final runtime image
-
-```dockerfile
-FROM eclipse-temurin:21-jre-jammy
-WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 ca-certificates curl git \
-    && rm -rf /var/lib/apt/lists/*
-```
-
-The final image is a JRE (not JDK) to keep the footprint small. The installed packages serve specific purposes:
-
-- **`git`** – required for GitHub project import (clone/pull).
-- **`libgomp1`** – OpenMP runtime for vectorised Lucene operations.
-- **`curl`** – used by the entrypoint to poll the embedding-server health endpoint.
-
-The image then copies the three fat JARs, the documentation tree, the entrypoint script, and the baked-in configuration:
-
-```dockerfile
-COPY --from=app-builder /app/chunk-norris/build/libs/chunk-norris-all.jar /app/
-COPY --from=app-builder /app/tibed/build/libs/tibed-all.jar /app/
-COPY --from=app-builder /app/mcp-server/build/libs/mcp-server-all.jar /app/
-COPY mcp-server/doc /app/doc
-COPY prjxp-common/docker/entry.sh /app/entry.sh
-RUN chmod +x /app/entry.sh
-COPY docker/application.yaml.docker /app/application.yaml
-```
-
-Directory and volume declarations:
-
-```dockerfile
-RUN mkdir -p /import /projects /github
-VOLUME /app-source
-VOLUME /app-source/.prjxp-data/lucene-index
-RUN mkdir -p /app-source/language-packs
-VOLUME /app-source/language-packs
-```
-
-The working directory is set to `/app-source` (where `.env` and project-specific configuration live), and the entrypoint is:
-
-```dockerfile
-ENV SPRING_CONFIG_LOCATION=file:/app/
-ENV LUCENE_INDEX_PATH=.prjxp-data/lucene-index
-ENV LUCENE_VECTOR_DIMENSION=1024
-ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 --add-modules jdk.incubator.vector"
-ENV SERVER_PORT=7007
-WORKDIR /app-source
-ENTRYPOINT ["/app/entry.sh"]
-CMD ["hub"]
-```
-
-> **Note:** The `LUCENE_INDEX_PATH` default in the Dockerfile is a *relative* path (`.prjxp-data/lucene-index`). The `docker-compose.yml` overrides it with the absolute path `/data/lucene-index` so the index lands on the persistent named volume. The entrypoint's `load_runtime_env_file` function is designed to prevent a host-oriented `.env` from clobbering this container-specific value (see [Environment Variables](#environment-variables)).
+The resolved path is passed to the JVM as `-Dspring.config.location=file:<path>`.
 
 ## Services
 
-The `docker-compose.yml` defines three services on a shared `prjxp-network` (bridge driver):
-
-| Service | Image | Host port | Internal port | Role |
-|---------|-------|-----------|---------------|------|
-| `apache-proxy` | `httpd:2.4-alpine` | `${APACHE_PORT:-80}` | 80 | Reverse proxy / TLS termination |
-| `frontend` | `prjxp-frontend` (built from `./frontend`) | — (exposed only) | 8080 | Web UI (SPA) |
-| `hub` | `prjxp-hub` (built from `.`) | `${HUB_PORT:-7007}` | 7007 | MCP endpoint, REST API, in-process pipeline |
-
-### Dependency chain
-
-```
-apache-proxy  →  frontend  →  hub
-```
-
-The Apache proxy depends on `frontend`; `frontend` depends on `hub`. All three share the `prjxp-network` bridge.
+The `docker-compose.yml` defines three services on the `prjxp-network` bridge network:
 
 ### `apache-proxy`
 
-```yaml
-apache-proxy:
-  image: httpd:2.4-alpine
-  container_name: prjxp-apache-proxy
-  ports:
-    - "${APACHE_PORT:-80}:80"
-  volumes:
-    - ./docker/apache-httpd.conf:/usr/local/apache2/conf/httpd.conf
-    - ./docker/apache-proxy.conf:/usr/local/apache2/conf/extra/prjxp-proxy.conf
-  command: ["/usr/local/apache2/bin/apachectl", "-D", "FOREGROUND"]
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
-  depends_on:
-    - frontend
-```
-
-The Apache container runs in the foreground and proxies to the `frontend` container. The two configuration files are bind-mounted so you can adjust routing or TLS without rebuilding the image.
+| Property | Value |
+|----------|-------|
+| Image | `httpd:2.4-alpine` |
+| Container name | `prjxp-apache-proxy` |
+| Published port | `${APACHE_PORT:-80}:80` |
+| Config volumes | `./docker/apache-httpd.conf` → `/usr/local/apache2/conf/httpd.conf` |
+| | `./docker/apache-proxy.conf` → `/usr/local/apache2/conf/extra/prjxp-proxy.conf` |
+| Command | `apachectl -D FOREGROUND` |
+| Depends on | `frontend` |
+| Extra hosts | `host.docker.internal:host-gateway` |
 
 ### `frontend`
 
-```yaml
-frontend:
-  image: prjxp-frontend
-  container_name: prjxp-frontend
-  build:
-    context: ./frontend
-    dockerfile: Dockerfile
-  environment:
-    PRJXP_HUB_URL: ${PRJXP_HUB_URL:-http://hub:7007}
-  expose:
-    - "8080"
-  depends_on:
-    - hub
-```
-
-The `PRJXP_HUB_URL` variable tells the SPA where to send API requests. The default `http://hub:7007` resolves via the Docker network. Override it in `.env` if your backend runs under a different service name or port.
+| Property | Value |
+|----------|-------|
+| Image | `ghcr.io/carstenspraener/prjxp-frontend:${PRJXP_VERSION:-latest}` |
+| Container name | `prjxp-frontend` |
+| Exposed port | `8080` (internal only; reached via `apache-proxy`) |
+| Environment | `PRJXP_HUB_URL` (default `http://hub:7007`) |
+| Depends on | `hub` |
+| Local build fallback | `context: ./frontend`, `dockerfile: Dockerfile` |
 
 ### `hub`
 
-```yaml
-hub:
-  image: prjxp-hub
-  container_name: prjxp-hub
-  build:
-    context: .
-    dockerfile: Dockerfile
-  command: ["hub"]
-  env_file:
-    - ${PRJXP_ENV_FILE:-./.env}
-  ports:
-    - "${HUB_PORT:-7007}:7007"
-  expose:
-    - "7007"
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
-  depends_on:
-    - frontend   # (implied by apache-proxy chain)
-```
-
-The `hub` service is the only container that exposes a port to the host by default. The MCP endpoint is reachable at `http://localhost:7007/mcp`. The `extra_hosts` entry maps `host.docker.internal` to the Docker host gateway, allowing the container to reach services running on the host (e.g., an LM Studio or TEI instance).
-
-### Entrypoint modes
-
-The `entry.sh` script accepts a single mode argument:
-
-| Mode | JAR executed | Behaviour |
-|------|-------------|-----------|
-| `chunk` | `chunk-norris-all.jar` | Runs the chunking pipeline and exits. |
-| `embed` | `tibed-all.jar` | Runs the embedding pipeline against the configured external OpenAI-compatible endpoint. |
-| `hub` | `mcp-server-all.jar` | Exports `PRJXP_HUB_ENABLED=true`, starts the embedding server (if not skipped), and runs the long-lived hub server (MCP + REST + import watcher). |
-
-The `hub` mode is the default (`CMD ["hub"]`). When `PRJXP_HUB_ENABLED` is *not* set, the same `mcp-server-all.jar` runs as a one-shot CLI pipeline (chunk → embed → docpipe) and exits. Enabling the hub automatically disables the CLI runners of `chunk-norris`/`tibed`/`docpipe` because they are gated on `prjxp.hub.enabled=false`.
+| Property | Value |
+|----------|-------|
+| Image | `ghcr.io/carstenspraener/prjxp-hub:${PRJXP_VERSION:-latest}` |
+| Container name | `prjxp-hub` |
+| Command | `["hub"]` |
+| Published port | `${HUB_PORT:-7007}:7007` (MCP endpoint: `http://localhost:7007/mcp`) |
+| Exposed port | `7007` (internal) |
+| Env file | `${PRJXP_ENV_FILE:-./.env}` |
+| Extra hosts | `host.docker.internal:host-gateway` |
+| Depends on | *(none; `frontend` depends on it)* |
+| Local build fallback | `context: .`, `dockerfile: Dockerfile` |
 
 ## Environment Variables
-
-Configuration is layered. The entrypoint resolves the Spring config location at startup:
-
-1. If `/app-source/application.yml` or `/app-source/application.yaml` exists, Spring loads from `optional:file:/app-source/,optional:file:/app/`.
-2. Otherwise it falls back to `file:/app/` (the baked-in `application.yaml`).
-
-The runtime `.env` file (mounted at `/data/prjxp.env`) is sourced by `load_runtime_env_file`, but it can only **add** variables. The function snapshots the existing environment, sources the file, then restores the snapshot—so values already set by `docker-compose.yml` `environment` or the Dockerfile `ENV` directives are never overridden. This prevents a host-oriented relative path (e.g., `LUCENE_INDEX_PATH=.prjxp-data/lucene-index`) from clobbering the container-specific absolute path (`/data/lucene-index`).
 
 ### Dockerfile defaults (baked into the image)
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SPRING_CONFIG_LOCATION` | `file:/app/` | Fallback config location |
-| `LUCENE_INDEX_PATH` | `.prjxp-data/lucene-index` | Relative; overridden by compose |
+| `SPRING_CONFIG_LOCATION` | `file:/app/` | Overridden at runtime by `entry.sh` |
+| `LUCENE_INDEX_PATH` | `.prjxp-data/lucene-index` | Relative; overridden by compose to `/data/lucene-index` |
 | `LUCENE_VECTOR_DIMENSION` | `1024` | Embedding vector size |
 | `JAVA_OPTS` | `-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 --add-modules jdk.incubator.vector` | JVM tuning for containers |
 | `SERVER_PORT` | `7007` | HTTP listen port |
 
-### Compose-level overrides (hub service)
+### Compose `hub` service overrides
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `PRJXP_ENV_FILE` | `/data/prjxp.env` | Path to the runtime env file inside the container |
+| `PRJXP_ENV_FILE` | `/data/prjxp.env` | Runtime env file (additive only) |
 | `LUCENE_INDEX_PATH` | `/data/lucene-index` | Absolute path on the persistent data volume |
-| `LUCENE_VECTOR_DIMENSION` | `1024` | (from `.env`) |
-| `PRJXP_HUB_IMPORT_DIR` | `/import` | Where uploaded archives are unpacked |
-| `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for imported project checkouts |
+| `LUCENE_VECTOR_DIMENSION` | `1024` | Override if your embedding model uses a different dimension |
+| `PRJXP_HUB_IMPORT_DIR` | `/import` | Directory for uploaded project archives |
+| `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for extracted project trees |
 | `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules,branches,tags,.idea,.vs` | Directories skipped during source scanning |
 | `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Maximum directory depth for the scanner |
 | `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs (private repos) |
 | `SERVER_PORT` | `7007` | HTTP listen port |
-| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | External embedding provider (e.g., LM Studio) |
+| `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | External embedding provider (e.g. LM Studio) |
 | `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Embedding model identifier |
 | `EMBEDDING_API_KEY` | `dummy` | API key for the embedding endpoint |
-| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | Comma-separated CORS origin patterns (no spaces) |
-| `PRJXP_DOCS_DIR` | `/app/doc` | Directory served by the in-app docs browser |
+| `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.16.*.*,http://localhost:*` | Comma-separated CORS origin patterns (no spaces) |
+| `PRJXP_DOCS_DIR` | `/app/doc` | Docs browser source directory |
 
-> **Naming note:** The embedding variables in `application.yaml.docker` use the names `EMBEDDING_API_BASE_URL`, `EMBEDDING_MODEL_NAME`, etc. (no `PRJXP_` prefix). These names must match the placeholders in the baked-in `application.yaml`—do not rename them.
-
-### Frontend service
+### Compose `frontend` service
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `PRJXP_HUB_URL` | `http://hub:7007` | Upstream API URL for the SPA |
+| `PRJXP_HUB_URL` | `http://hub:7007` | API proxy upstream (scheme + service + port) |
 
-### Apache proxy service
+### `application.yaml` (baked-in fallback)
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `APACHE_PORT` | `80` | Host port for the reverse proxy |
+Key settings referenced by the hub:
 
-## Volumes
+| Key | Default | Notes |
+|-----|---------|-------|
+| `prjxp.embedding.type` | `OPEN_AI` | Embedding provider type |
+| `prjxp.embedding.apiBaseURL` | `${EMBEDDING_API_BASE_URL:http://host.docker.internal:1234/v1}` | |
+| `prjxp.embedding.modelName` | `${EMBEDDING_MODEL_NAME:mixedbread-ai/mxbai-embed-large-v1}` | |
+| `prjxp.embedding.timeout` | `180` | Seconds |
+| `prjxp.embedding.maxSegmentsPerBatch` | `250` | Max texts per embedding HTTP request |
+| `prjxp.chatModels[*].serverType` | `lm-studio` | Three stereotypes: `detailed`, `documentation`, `javadoc` |
+| `prjxp.chatModels[*].bodyProperties.enable_thinking` | `false` | Disables Qwen3 thinking mode (breaks tool-calling) |
+| `prjxp.mcp-servers[0].url` | `${PRJXP_HUB_URL:http://localhost:7007/mcp}` | |
+| `prjxp.docs.dir` | `${PRJXP_DOCS_DIR:/app/doc}` | |
+| `mcp.cors.allowed-patterns` | `${MCP_CORS_ALLOWED_PATTERNS:...}` | |
+| `server.port` | `${SERVER_PORT:7007}` | |
+| `server.forward-headers-strategy` | `framework` | Required behind a reverse proxy |
+| `spring.servlet.multipart.max-file-size` | `2GB` | Must be ≥ `prjxp.hub.max-tar-bytes` |
+| `spring.servlet.multipart.max-request-size` | `2GB` | |
+| `spring.ai.mcp.server.protocol` | `STREAMABLE` | |
+
+> **Note:** Environment variable names in `application.yaml` must match exactly (no `PRJXP_` prefix for embedding keys). The compose `environment:` block and the Dockerfile `ENV` directives supply the values.
+
+## Volumes and Data Persistence
 
 ### Named volumes (Docker-managed)
 
-| Volume | Mounted at | Contents |
+| Volume | Mounted At | Contents |
 |--------|-----------|----------|
-| `prjxp-projects` | `/projects` | Imported project checkouts (persistent across container rebuilds) |
-| `prjxp-github` | `/github` | Cloned GitHub repositories |
-| `prjxp-hub-data` | `/data` | Lucene index (`/data/lucene-index`), runtime `.env` (`/data/prjxp.env`) |
+| `prjxp-projects` | `/projects` | Extracted project trees (persistent) |
+| `prjxp-github` | `/github` | Cloned GitHub repositories (persistent) |
+| `prjxp-hub-data` | `/data` | Lucene index (`/data/lucene-index`), runtime env file (`/data/prjxp.env`) |
+| `prjxp-hub-config` | `/app-source` | Editable `application.yaml` (setup wizard state, `prjxp.setup-completed` marker) |
 
-### Bind mounts
+### Bind mounts (host directories)
 
-| Host path | Container path | Access | Purpose |
-|-----------|---------------|--------|---------|
-| `${PROJECTS_HOME:-./import}` | `/import` | rw | Upload / import staging directory |
-| `${PRJXP_ENV_FILE:-./.env}` | `/data/prjxp.env` | **ro** | Runtime environment file |
-| `./language-packs` | `/app-source/language-packs` | rw | External Language Pack plugin JARs (loaded at startup, never baked into the image) |
-| `./docker/apache-httpd.conf` | `/usr/local/apache2/conf/httpd.conf` | rw | Apache main config |
-| `./docker/apache-proxy.conf` | `/usr/local/apache2/conf/extra/prjxp-proxy.conf` | rw | Apache proxy/virtual-host config |
+| Host Path | Container Path | Purpose |
+|-----------|---------------|---------|
+| `${PROJECTS_HOME:-./import}` | `/import` | Upload destination for project archives |
+| `./language-packs` | `/app-source/language-packs` | External Language Pack plugin JARs (loaded at startup, never baked into the image) |
+| *(optional)* `./my-docs` | `/app/doc` | Override baked-in docs without rebuilding |
 
-### Optional: documentation bind mount
+### Dockerfile `VOLUME` declarations
 
-The docs tree is baked into the image at `/app/doc` (from `mcp-server/doc`). To update documentation without rebuilding the image, add a bind mount in `docker-compose.yml`:
+The image declares three volumes so that Docker creates anonymous volumes if no explicit mount is provided:
 
-```yaml
-volumes:
-  # ... existing volumes ...
-  - ./my-docs:/app/doc
-```
+- `/app-source`
+- `/app-source/.prjxp-data/lucene-index`
+- `/app-source/language-packs`
 
-Point `./my-docs` at your DocPipe output or any directory containing the rendered docs. The `PRJXP_DOCS_DIR` environment variable (default `/app/doc`) tells the hub where to look.
+In the compose file these are superseded by the named volumes and bind mounts listed above.
+
+### Why `/app-source` must be a volume
+
+The baked-in `/app/application.yaml` lives in the image layer. On container recreation (e.g. after `docker compose up -d` following an image update), the image layer is replaced. The setup wizard writes `prjxp.setup-completed` and other user settings to `/app-source/application.yaml`; without a volume, those values would be lost and the wizard would re-appear on every restart.
 
 ## Updating the Stack
 
-### Rebuilding the image
+### Pulling a new release
+
+Release images are published to GHCR on every `v*` tag:
 
 ```bash
-docker compose build hub
+# Set the version in your .env file
+echo "PRJXP_VERSION=1.4.2" >> .env
+
+# Pull the new images and recreate containers
+docker compose pull
 docker compose up -d
 ```
 
-Because of the multi-stage cache, a source-only change re-runs only the `app-builder` and final stages. A change to `build.gradle` or `libs.versions.toml` additionally re-runs `gradle-deps`. A change to the Gradle wrapper re-runs all four stages.
+`docker compose pull` fetches the tagged images from `ghcr.io/carstenspraener/prjxp-hub` and `ghcr.io/carstenspraener/prjxp-frontend`. The `build:` blocks in the compose file serve as a local development fallback (`docker compose build`); in production you should rely on `pull`.
 
-### Updating the frontend
+### Updating the documentation without rebuilding
 
-```bash
-docker compose build frontend
-docker compose up -d
+The docs browser reads from `/app/doc` (configurable via `PRJXP_DOCS_DIR`). To update documentation without rebuilding the image, bind-mount a directory containing your generated docs (e.g. DocPipe output):
+
+```yaml
+# In docker-compose.yml, under the hub service volumes:
+volumes:
+  - ./my-docs:/app/doc
 ```
 
-### Updating documentation without a rebuild
-
-Bind-mount your docs directory onto `/app/doc` (see [Volumes](#volumes)). Then simply replace the files in the host directory and restart the hub:
+Then restart the hub:
 
 ```bash
-docker compose restart hub
+docker compose up -d hub
 ```
 
-No image rebuild is required.
+### Updating configuration
 
-### Updating the runtime `.env`
+- **Runtime settings** (embedding URL, model name, API key, CORS patterns): edit the `environment:` block in `docker-compose.yml` or the `.env` file, then `docker compose up -d`.
+- **Full application config**: edit `/app-source/application.yaml` (the `prjxp-hub-config` volume). The setup wizard and the UI write here.
+- **Additive runtime variables**: place key=value pairs in `/data/prjxp.env` (the `prjxp-hub-data` volume). These are sourced by `entry.sh` but cannot override values already set by compose `environment:` or the Dockerfile `ENV`.
 
-Edit `./.env` (or the file pointed to by `PRJXP_ENV_FILE`) on the host, then:
+### Language Pack plugins
 
-```bash
-docker compose restart hub
-```
-
-The entrypoint re-sources the file on every container start. Remember that the file can only *add* variables; it cannot override values set in `docker-compose.yml` `environment` or the Dockerfile `ENV` directives.
-
-### Updating Apache configuration
-
-Edit `./docker/apache-httpd.conf` and/or `./docker/apache-proxy.conf`, then:
-
-```bash
-docker compose restart apache-proxy
-```
-
-No rebuild is needed because both files are bind-mounted.
+Drop plugin JARs (e.g. `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`) into the `./language-packs` directory on the host. They are loaded at hub startup from `/app-source/language-packs` and are never baked into the image.
 
 ## Reverse Proxy
 
-The `apache-proxy` service (`httpd:2.4-alpine`) sits in front of the `frontend` container and is the single entry point for external traffic.
+The `apache-proxy` service (Apache HTTP 2.4 on Alpine) terminates external traffic and forwards to the `frontend` container on port `8080`.
 
-### Topology
+### Configuration files
 
-```
-Internet / LAN
-       │
-       ▼
-  apache-proxy  :80  (or ${APACHE_PORT})
-       │
-       ▼
-  frontend      :8080  (internal)
-       │
-       ▼
-  hub           :7007  (internal)
-```
+Two files are bind-mounted into the proxy container:
 
-The Apache container runs in the foreground:
+| Host File | Container Path | Role |
+|-----------|---------------|------|
+| `./docker/apache-httpd.conf` | `/usr/local/apache2/conf/httpd.conf` | Main Apache configuration |
+| `./docker/apache-proxy.conf` | `/usr/local/apache2/conf/extra/prjxp-proxy.conf` | PRJXP-specific proxy directives |
 
-```yaml
-command: ["/usr/local/apache2/bin/apachectl", "-D", "FOREGROUND"]
-```
+### Published port
 
-Two configuration files are bind-mounted:
-
-- `./docker/apache-httpd.conf` → `/usr/local/apache2/conf/httpd.conf`
-- `./docker/apache-proxy.conf` → `/usr/local/apache2/conf/extra/prjxp-proxy.conf`
-
-### Forwarded headers
-
-The hub's `application.yaml` sets:
-
-```yaml
-server:
-  forward-headers-strategy: framework
-```
-
-This tells Spring Boot to honour `X-Forwarded-*` headers injected by the Apache proxy, so the application sees the correct client IP, scheme, and host.
-
-### CORS
-
-The MCP endpoint enforces CORS. The allowed origins are controlled by:
-
-```yaml
-mcp:
-  cors:
-    allowed-patterns: ${MCP_CORS_ALLOWED_PATTERNS:http://10.*.*.*,http://172.16.*.*,http://192.16.*.*,http://localhost:*}
-```
-
-The default patterns cover private RFC-1918 ranges and `localhost`. Browsers send an `Origin` header on `POST`/`PUT`/`DELETE` requests; origins that do not match any pattern are rejected with **403**.
-
-When you deploy behind a reverse proxy with a public hostname, add that hostname to the patterns in your `.env`:
+The proxy listens on `${APACHE_PORT:-80}` on the host. Set `APACHE_PORT` in your `.env` if port 80 is occupied:
 
 ```bash
+# .env
+APACHE_PORT=8080
+```
+
+### CORS behind a reverse proxy
+
+Browsers send an `Origin` header on `POST`/`PUT`/`DELETE` requests to the MCP endpoint. Origins not matching `MCP_CORS_ALLOWED_PATTERNS` are rejected with HTTP 403. When deploying behind a reverse proxy with a public hostname, add that origin:
+
+```bash
+# .env
 MCP_CORS_ALLOWED_PATTERNS="http://localhost:*,https://my-host.example.com"
 ```
 
-> **Important:** Separate patterns with commas and **do not include spaces** after the commas.
+> **Important:** Separate patterns with commas and do **not** include spaces after commas.
 
-### TLS termination
+The hub also sets `server.forward-headers-strategy: framework` in `application.yaml`, which tells Spring Boot to honour `X-Forwarded-*` headers injected by the proxy.
 
-TLS is handled by the Apache container. Configure your certificate and `SSLCertificateFile` / `SSLCertificateKeyFile` directives in `./docker/apache-httpd.conf` (or a separate `ssl.conf` included from it), then map port 443 in the compose file:
+### Host-to-container reachability
+
+Both `apache-proxy` and `hub` declare:
 
 ```yaml
-ports:
-  - "${APACHE_PORT:-80}:80"
-  - "443:443"
+extra_hosts:
+  - "host.docker.internal:host-gateway"
 ```
 
-After editing, restart the proxy:
-
-```bash
-docker compose restart apache-proxy
-```
-
-### Accessing the MCP endpoint directly
-
-If you need to reach the MCP endpoint from a client on the host (bypassing the proxy), the hub port is published directly:
-
-```
-http://localhost:7007/mcp
-```
-
-(Or `http://localhost:${HUB_PORT}/mcp` if you changed `HUB_PORT` in `.env`.)
+This allows the containers to reach services running on the Docker host (e.g. an LM Studio instance on `http://host.docker.internal:1234/v1`) regardless of the host's actual IP.
 
 _This document was generated with Doc|Pipe._
 

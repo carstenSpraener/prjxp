@@ -1,287 +1,259 @@
-# Software Architecture Assessment: ChunkNorris – Multi-Language Code & Document Chunking Pipeline
+# Software Architecture Assessment: ChunkNorris (PrjXP Document & Code Chunking Pipeline)
 
 ## 1. Executive Summary
 
-ChunkNorris is a Spring Boot–based indexing pipeline that walks a project's file tree, applies language-specific and document-specific chunking strategies, builds a code knowledge graph (for Java), and emits JSONL artifacts (optionally encrypted) for downstream search/embedding consumers. The architecture is **modular and extensible by design**: a `LanguagePack` SPI, annotation-driven chunker discovery, a Dijkstra-routed document conversion graph, and a veto/filtering layer collectively form a well-structured, multi-strategy pipeline.
+ChunkNorris is a Spring Boot application within the PrjXP platform that walks project source trees, applies exclusion vetoes, routes files to language-specific or generic chunkers, builds code knowledge graphs, and emits JSONL output (optionally encrypted) for downstream search/embedding pipelines. It also handles multi-format document conversion (PDF, DOCX, RTF, HTML → Markdown) via a Dijkstra-based routing engine.
 
-**Key strengths:**
-- Clean plugin architecture (LanguagePack + ServiceLoader + annotation scanning) that makes adding a new language a bounded, low-risk change.
-- A genuinely thoughtful document conversion router using weighted graph shortest-path with accuracy-aware cost surcharges.
-- Precision-first call-graph resolution in the Java code graph builder, avoiding false-positive edges.
-- Consistent fallback strategies (raw-line fallback for unparseable Java, `DefaultLineBreakTextChunker` for unmatched files).
+**Key Strengths:**
+- Well-documented, intention-revealing code with extensive Javadoc explaining *why* decisions were made
+- Clean plugin architecture (`LanguagePack`) enabling language extensibility without modifying core
+- Resilient, fail-soft error handling: a single bad file never aborts the pipeline
+- Thoughtful fallback semantics (DefaultLineBreakTextChunker, raw fallback in JavaCodeChunker)
+- Configuration-driven behavior with sensible defaults and per-project overrides
 
-**Most critical risks:**
-- **Thread-safety gaps** in lazy-initialization paths (`ChunkerFactory`, `AnnotationBasedChunkerBrokerImpl`) and in `DependencyRegistry`/`DependencyRegistryManager` (plain `HashMap` + `synchronized` on one method only).
-- **Regex-based parsing** in the TypeScript chunker (in the `lp-typescript` plugin) and the VisualBasic chunker (in the `lp-visualbasic` plugin) is inherently fragile and will silently produce incorrect chunks on non-trivial code.
-- **God-class tendency** in `JavaCodeChunker` (~350 lines of chunk-creation logic) and `MarkdownChunker` (~250 lines of stateful line-scanning) limits maintainability.
-- **Mixed logging frameworks** (`java.util.logging`, `slf4j`, custom `PxLogService`) across the codebase creates operational confusion.
-
----
+**Most Critical Risks:**
+- **Concurrency hazards in singleton beans** with mutable state (`CodeGraphCoordinator`, `JavaCodeGraphBuilder`, `DependencyRegistry`) that are not thread-safe under parallel stream usage
+- **ThreadLocal-based `VetoContext`** is incompatible with the `.parallel()` streams used in `ChunkProcess`, creating a silent correctness bug
+- **Reflection-based chunker discovery** (`AnnotationBasedChunkerBrokerImpl`) with unsynchronized lazy initialization is fragile and a race condition
+- **Memory-bounded design**: entire files, all AST nodes, and all graph edges are held in memory simultaneously—no streaming or back-pressure for large projects
+- **A confirmed bug in `RtfToHtmlAgent`**: the converted `DocArtifakt` is created but never added to the parent, silently losing the conversion result
 
 ## 2. Architectural Style & Patterns
 
-| Pattern / Style | Where Applied | Assessment |
-|---|---|---|
-| **Spring Boot Idiomatic** | `@SpringBootApplication`, `@Component`, `@Service`, `@Value`, `@ConditionalOnProperty`, `@Profile`, `CommandLineRunner` | Standard; well-used for conditional activation (hub vs. CLI mode). |
-| **Strategy / Plugin** | `PxChunker` interface, `LanguagePack` SPI, `DocConversionAgent` interface | Core extensibility mechanism. Each language or document format is a self-contained strategy. |
-| **Factory + Broker** | `ChunkerFactory` → `ChunkerBroker` implementations (annotation-based, language-pack, ServiceLoader) | Three discovery mechanisms are composed; the factory applies a "specific-over-fallback" priority rule. |
-| **Annotation-Driven Discovery** | `@Chunker`, `@ChunkNorrisComponent`, `@PostWalkChunker`, `@ChunkVeto` | Reduces wiring boilerplate; `AnnotationBasedChunkerBrokerImpl` and `VetoRegistry` scan at runtime. |
-| **Event-Driven (Spring Events)** | `SpringPreWalkEvent`, `CliArgsParsingEvent` | Decouples the pre-walk graph-building phase from the main walk; `@Order` controls listener sequencing. |
-| **Graph / Dijkstra Routing** | `DocConversionRouter` builds a `SimpleDirectedWeightedGraph<DocArtifaktType, DocConversionAgent>` and runs `DijkstraShortestPath` | Elegant solution for multi-step format conversion with cost/accuracy trade-offs. |
-| **Builder (functional)** | `PxChunk.create(Consumer<PxChunk>...)` | All chunkers use a consistent fluent builder; keeps chunk construction declarative. |
-| **Visitor / Tree-Walk** | `JavaCodeGraphBuilder.process()` walks the AST; `DocContentCollector.collectContent()` walks the artifact tree | Standard for hierarchical data. |
-| **Template Method** | `AnnotationBasedChunkerBrokerImpl` (abstract) → `ChunkerFactory` (concrete) | Base class handles scanning; subclass adds language-pack and fallback logic. |
-| **Registry / Service Locator** | `DependencyRegistryManager`, `LanguagePackRegistry`, `VetoRegistry` | Centralized lookup; `VetoRegistry` doubles as a `BeanPostProcessor`. |
-| **Sidecar / Artifact** | `.meta` JSON files, `.graph.json`, `.ast-neighbours.json` | Decouples metadata and graph data from the primary JSONL stream. |
+| Pattern | Where Applied | Assessment |
+|---------|--------------|------------|
+| **Spring Boot Idiomatic** | `@SpringBootApplication`, `@Component`, `@Service`, `@Value`, `@ConditionalOnProperty`, `@Profile` | Standard; well-used for conditional activation and multi-module coexistence |
+| **Strategy / Plugin** | `PxChunker` interface, `LanguagePack`, `LanguagePackRegistry` | Clean; new languages are added by implementing `LanguagePack` without touching core |
+| **Broker / Facade** | `ChunkerBroker`, `LanguagePackBroker`, `ChunkerFactory` | Aggregates multiple chunker sources; the factory adds fallback logic |
+| **Pipeline / Chain of Responsibility** | `DocConversionRouter` → `DocConversionAgent` chain, `ChunkProcess` walk → chunk → enrich → write | Dijkstra pathfinding over a conversion graph is elegant but over-engineered for the current agent count |
+| **Event-Driven** | `SpringPreWalkEvent`, `CliArgsParsingEvent` | Decouples pre-walk preparation (FQN map, graph build) from the walk itself |
+| **Registry** | `VetoRegistry` (BeanPostProcessor), `DependencyRegistryManager`, `LanguagePackRegistry` | Centralizes discovery; the `BeanPostProcessor` approach for vetos is powerful but tightly couples to Spring lifecycle |
+| **Template Method** | `AnnotationBasedChunkerBrokerImpl` (abstract), `DocConversionAgent` (default `accuracy()`) | Provides extension points while enforcing contract |
+| **Builder / Accumulator** | `JavaCodeGraphBuilder` (nodes, edges, calls lists), `CodeGraphCoordinator` | Functional but creates large in-memory state; no incremental emission |
+| **Observer** | `@EventListener` on `SpringPreWalkEvent` | `JavaFQNamesMapper` fills its map before the walk begins |
 
-**Decoupling & Separation of Concerns:**
-The pipeline is cleanly layered: **CLI → ChunkProcess (orchestrator) → ChunkerFactory (discovery) → PxChunker implementations (strategy) → Output (JSONL/encrypted)**. The veto layer, graph-building layer, and document-conversion layer are independent Spring beans that communicate through well-defined interfaces or events. The `LanguagePack` abstraction successfully isolates per-language concerns (chunker + graph builder + post-walk chunker) into a single registration unit.
-
-The main coupling concern is that `ChunkProcess` directly references `FullTextChunker` (an `instanceof` check) and `LanguagePackRegistry` for graph retrieval, creating a mild dependency on specific implementations rather than abstractions.
-
----
+**Decoupling Assessment:**
+The core pipeline (`ChunkProcess` → `ChunkerFactory` → `PxChunker` implementations) is well-decoupled. The document conversion subsystem (`DocConversionRouter` + agents) is self-contained. The code graph subsystem (`CodeGraphCoordinator` + `CodeGraphBuilder` per language) is cleanly separated from chunking. However, `JavaCodeChunker` creates a **circular dependency** (`LanguagePackRegistry → JavaChunkerPack → JavaCodeChunker → CodeGraphCoordinator → LanguagePackRegistry`) that is papered over with `@Lazy`—a code smell indicating the dependency graph needs restructuring.
 
 ## 3. Quality Attribute Evaluation
 
 ### Maintainability & Readability
 
 **Positive:**
-- Javadoc is thorough on complex classes (`DefaultLineBreakTextChunker`, `FullTextChunker`, `JavaCodeGraphBuilder`, `JavaParserFactory`, `DirectoryVetos`). The design rationale is documented inline (e.g., *why* the fallback chunker is not `@Chunker`-annotated, *why* `rootDir` is not cleared in `beginRun()`).
-- Records (`PendingEdge`, `MethodInfo`, `Context`, `ContainerInfo`, `MemberInfo`) are used effectively for immutable value objects.
-- Naming is generally clear and domain-aligned (`PxChunk`, `PxChunker`, `DocArtifakt`, `VetoRegistry`).
+- Exceptional Javadoc quality. Nearly every non-trivial method explains *why*, not just *what* (e.g., `DefaultLineBreakTextChunker` explains the FULLTEXT vs. TEXT marker distinction; `CodeGraphCoordinator` explains the multi-language merge logic).
+- Consistent naming: `PxChunk`, `PxChunker`, `PxFileType`, `PxLogService` prefix makes the domain vocabulary clear.
+- Use of records (`PendingEdge`, `PendingCall`, `MethodInfo`, `Context`, `SpringPreWalkEvent`) for immutable value objects.
+- Lombok `@RequiredArgsConstructor` for constructor injection keeps boilerplate low.
 
 **Negative:**
-- **Mixed logging frameworks.** `@Log` (java.util.logging) appears in ~10 classes, `@Slf4j` (slf4j) in `AnnotationBasedChunkerBrokerImpl`, and `PxLogService` (custom) in others. This makes log aggregation and level management inconsistent.
-- **German and English comments are intermixed** (e.g., `JavaFQNamesMapper` has German comments, `JavaCodeChunker` has German method comments, `TypeScriptCodeChunker` has German Javadoc). For a team or open-source project, a single language is strongly preferred.
-- **`JavaCodeChunker`** is ~350 lines with heavily duplicated method/constructor chunk-creation logic. The `createContainedMethodChunks` method repeats the same Javadoc-extraction + implementation-splitting pattern for methods and constructors verbatim.
-- **`MarkdownChunker`** contains a complex state machine (paragraph buffer, section counters, TOC detection, table-header injection) in a single `chunkMarkdownText` method. The `isEndOfParagraph` logic is non-obvious.
-- **`createMetaChunk`** in `JavaCodeChunker` returns `List.of()` — a dead stub that invites confusion.
-- **`PdfChapterChunker`** is entirely commented out (`//@Component`, `//@ChunkNorrisComponent`) but still present in the source tree.
-- **`javax.print.Doc`** is imported in `Pdf2ImageConversionAgent` and `DocContentCollector` but never used (likely a copy-paste artifact).
+- **`JavaCodeChunker`** (~450 lines) and **`MarkdownChunker`** (~300 lines) are large, multi-responsibility classes. `JavaCodeChunker` handles imports, methods, constructors, enum constants, class frames, meta chunks, raw fallback, and graph metadata stamping. This violates SRP.
+- **`MarkdownChunker`** compiles a `Pattern` on every call to `preprocessLine()`—a performance and readability issue.
+- **`TextDocChunkContext`** has a typo: `scriptSate` (should be `scriptState`).
+- **Mixed logging frameworks**: `java.util.logging` (`@Log`), `slf4j` (`@Slf4j`), and a custom `PxLogService` coexist. This fragments log configuration and makes log-level management inconsistent.
+- **`Pdf2ImageConversionAgent`** imports `javax.print.Doc` (unused, wrong package) and defines non-static inner classes (`Pdf2ImageContext`, `ImageSupplier`) that implicitly capture the outer `this`—a subtle memory-leak vector.
+- **`CostEstimation`** is an interface with `int` constants—should be a `final class` or `enum` to prevent implementation.
+- **`ConversionRoutesConfig`** has `@Data` (generates `equals`/`hashCode`/`toString`) on a Spring-managed config bean—unnecessary and potentially confusing.
+- **`PdfChapterChunker`** is entirely commented out (`//@Component`, `//@ChunkNorrisComponent`) but remains in the source tree—dead code.
 
 ### Extensibility
 
 **Positive:**
-- **Adding a new language** requires: (1) a `PxChunker` implementation, (2) a `LanguagePack` implementation, (3) optional `CodeGraphBuilder`. The `LanguagePackRegistry` auto-discovers Spring beans. No modification to `ChunkProcess` or `ChunkerFactory` is needed.
-- **Adding a new document format** requires: a `DocConversionAgent` implementation + a `DocArtifaktType` enum entry. The Dijkstra router picks it up automatically.
-- **Adding a new veto** requires: a `@Service` with `@ChunkVeto`-annotated methods. `VetoRegistry` (a `BeanPostProcessor`) discovers them at startup.
-- **`ServiceLoader<ChunkerBroker>`** in `ChunkerFactory` allows external JARs to contribute chunkers without Spring.
-- **`@Value`-driven configuration** for chunk sizes, overlaps, and file-size limits allows per-deployment tuning without code changes.
+- **`LanguagePack`** is the primary extension point: a new language (e.g., TypeScript, Python) requires implementing `LanguagePack` (providing chunkers + optional `CodeGraphBuilder`) and registering it as a Spring bean. The `LanguagePackBroker` discovers all packs automatically.
+- **`ServiceLoader<ChunkerBroker>`** in `ChunkerFactory` allows external JARs to contribute additional chunker brokers without modifying the application.
+- **`@Chunker` / `@PostWalkChunker` / `@ChunkVeto`** annotations allow method-level registration, reducing the need for full `PxChunker` implementations for simple cases.
+- **`DocConversionAgent`** is a clean SPI: new format converters are added by implementing the interface and registering as a bean. The router discovers them automatically.
+- **`ConversionRoutesConfig`** allows predefined conversion paths via `application.yml`, bypassing Dijkstra for known routes.
 
 **Negative:**
-- The `DocArtifaktType` enum is a **closed set**. Adding a new format requires modifying the enum, which violates the Open/Closed Principle. A registry or `@ConfigurationProperties`-driven list would be more extensible.
-- `CostEstimation` is an **interface with `int` constants** — an anti-pattern. It should be an enum or a `@ConfigurationProperties` class.
-- The `FullTextChunker` exclusion in `ChunkerFactory.createChunker()` is a hardcoded `instanceof` check. A marker interface or a `isCatchAll()` method on `PxChunker` would be more maintainable.
-- `TextChunker` supports Groovy scripting for line-level processing, but the script discovery (same-name `.groovy` file) is undocumented and fragile.
+- **`AnnotationBasedChunkerBrokerImpl`** hardcodes the root package via constructor parameter (`ChunkerFactory.class.getPackageName()`). A plugin in a different package hierarchy would not be discovered by the annotation scanner. The `ServiceLoader` path partially mitigates this, but the two discovery mechanisms (annotation scan vs. ServiceLoader) have different semantics and are not unified.
+- **`JavaCodeChunker`** is tightly coupled to `JavaFQNamesMapper`, `JavaParserFactory`, `CodeGraphCoordinator`, and `JavaDependencyHandler`. Adding a new language's chunker requires replicating this wiring pattern manually (no generic "code chunker" template).
+- **`DocConversionRouter`** builds the conversion graph on every `findBestPath()` call. For a growing number of agents, this is O(agents²) per file. There is no caching or incremental update mechanism.
+- **`VetoRegistry`** discovers vetos via `BeanPostProcessor`—a new veto must be a Spring bean with a `@ChunkVeto`-annotated method. There is no `ServiceLoader` or configuration-based alternative.
 
 ### Robustness & Error Handling
 
 **Positive:**
-- **Java code graph building** (`JavaCodeGraphBuilder.process`) catches per-file exceptions and logs a warning, never aborting the walk. The `onPreWalk` event listener also catches the outer `Files.walk` exception.
-- **`JavaCodeChunker`** has a two-tier fallback: `ParseProblemException` → raw line-based fallback → empty stream. This ensures a file is never silently lost.
-- **`DefaultLineBreakTextChunker`** and `FullTextChunker` sniff for null bytes to skip binary files, and catch `IOException` gracefully.
-- **`VisualBasicCodeChunker`** (in the `lp-visualbasic` plugin) handles non-UTF-8 files with a `windows-1252` fallback.
-- **`Pdf2TextConversionAgent`** checks for extractable text before attempting conversion (avoids wasted work on scanned PDFs).
-- **`VetoRegistry.VetoMethodWrapper.check`** catches all exceptions and returns `false` (no veto), preventing a single bad veto from crashing the pipeline.
-- **`DocConversionRouter`** handles the case where no path exists (returns empty list).
+- **Fail-soft philosophy**: `CodeGraphCoordinator` catches `Throwable` per builder, per file. `JavaCodeGraphBuilder.process()` catches all exceptions per file. `JavaFQNamesMapper` catches per-file parse failures. A single corrupt file never aborts the run.
+- **`SourceTextReader`** gracefully falls back from UTF-8 to ISO-8859-1, preventing silent file loss for legacy encodings.
+- **`JavaCodeChunker`** has a `rawFallback` path: if parsing fails, the file is still chunked as raw text (line-split), preserving index coverage.
+- **`MarkdownChunker`** catches all exceptions and returns `Stream.empty()` rather than propagating.
+- **`ChunkProcess`** handles `FileNotFoundException` and `IOException` on output file creation, falling back to stdout.
+- **`Pdf2TextConversionAgent.isPdfWithText()`** probes only the first page to determine if a PDF is a scan—efficient and safe.
 
 **Negative:**
-- **`DependencyRegistry`** uses `synchronized` on `addDependency` but **not** on `getDependencies`, `getUsedBy`, or `clear`. If `clear()` is called concurrently with `addDependency`, a `ConcurrentModificationException` or data corruption is possible. The internal maps are plain `HashMap`/`HashSet`, not `ConcurrentHashMap`.
-- **`DependencyRegistryManager`** uses a plain `HashMap` for `dependencyRegistryMap` with no synchronization. In a multi-threaded context (the pipeline uses `.parallel()` streams), this is a race condition.
-- **`AnnotationBasedChunkerBrokerImpl.initChunkers()`** and **`ChunkerFactory.initBrokerList()`** perform lazy initialization without any synchronization (`if (chunkers == null) { initChunkers(); }`). Under concurrent access (`.parallel()` in `ChunkProcess.handlePath`), two threads could both call `initChunkers()`, leading to duplicate entries or `ConcurrentModificationException`.
-- **`VetoContext`** uses a `ThreadLocal` that is set/cleared in `VetoRegistry.shouldVeto(Path, ProjectDefinition)`. If the veto evaluation is called from a thread pool and the `finally` block is bypassed (e.g., `Thread.stop()` or a `SecurityManager`), the `ThreadLocal` leaks. More critically, if `shouldVeto(Path)` (the no-context variant) is called from a parallel stream, the `ThreadLocal` may be `null` and the veto falls back to the global active project — which may be the wrong project in a multi-project hub scenario.
-- **`Pdf2ImageConversionAgent`** inner classes (`Pdf2ImageContext`, `ImageSupplier`) are **non-static inner classes**, implicitly holding a reference to the outer agent. The `Pdf2ImageContext` holds a `PDDocument` (a native resource). If the `postConversionAction` is never invoked (e.g., an exception in a downstream agent), the PDF document is never closed → **native memory leak**.
-- **`Doc2HtmlConversionAgent`** opens a `PrintWriter` to write a `.html` file next to the source file but never closes it in a `finally` block (only `flush` + `close` in the happy path). An exception between `new PrintWriter` and `close` leaks the file handle.
-- **`RtfToHtmlAgent`** opens a `FileInputStream` in a try-with-resources, but the `RTFParser` is instantiated per call. For large RTF files, this is fine, but the `ToHTMLContentHandler` accumulates the entire document in memory with no size limit.
+- **`RtfToHtmlAgent.convert()`** creates a `DocArtifakt htmlArt` but **never calls `input.addChild(htmlArt)`**. The conversion result is silently discarded. This is a confirmed bug.
+- **`Doc2HtmlConversionAgent.convert()`** writes the HTML to a file on disk (`artifakt.getData().getAbsolutePath() + ".html"`) as a side effect. This is a filesystem mutation hidden inside a "conversion" method—violates the principle of least surprise and creates cleanup responsibilities.
+- **`Image2MDConversionAgent`** catches all exceptions and sets the error message as the chunk's data content. The downstream pipeline will index the error string as if it were document content.
+- **`TextChunker`** evaluates Groovy scripts from the filesystem (`scSrv.compile(Path.of(scriptName), engine)`). This is an **arbitrary code execution vector** if an attacker can place a `.groovy` file next to a `.txt` file.
+- **`VetoRegistry.VetoMethodWrapper.check()`** catches all exceptions and returns `false` (no veto). A veto that throws due to a bug will silently allow the file through—no error is logged.
+- **`DocContentCollector.collectContent()`** performs an unchecked cast `(DocArtifakt) child` and calls `artifakt.getPostConversionAction().accept(artifakt)` without null-checking the action (though the default is a no-op lambda, a `null` assignment would NPE).
+- **`Pdf2ImageConversionAgent`** opens a `PDDocument` in `Pdf2ImageContext` and closes it in a `postConversionAction` consumer. If the consumer is never invoked (e.g., an exception in a downstream agent), the PDF document is never closed—resource leak.
 
 ### Performance & Resource Efficiency
 
 **Positive:**
-- **`JavaParserFactory`** shares a single `JavaParser` instance (documented as thread-safe and stateless between calls), avoiding the overhead of creating a parser per file.
-- **`JavaCodeGraphBuilder`** uses a two-pass approach: first registers all methods/constructors into `methodIndex`, then collects calls. This enables intra-class call resolution without re-parsing.
-- **`ContentSplitter`** is a reusable utility that avoids re-reading files for sub-chunking.
-- **`Files.walk`** with `.filter` and `.sorted()` in `JavaCodeGraphBuilder.onPreWalk` is efficient for the pre-walk phase.
-- **`Pdf2TextConversionAgent.isPdfWithText`** reads only the first page to determine if text extraction is viable, avoiding a full parse of scanned PDFs.
-- **`DefaultLineBreakTextChunker`** reads the entire file into a `String` but only sniffs the first 8 KB for binary detection — a reasonable trade-off.
+- **`JavaParserFactory`** shares a single `JavaParser` instance (documented as thread-safe and stateless between calls), avoiding per-call configuration overhead.
+- **`ContentSplitter`** is a reusable utility for character/line-based splitting with configurable overlap—avoids duplicating split logic across chunkers.
+- **`CodeGraphCoordinator`** uses `LinkedHashMap` for deterministic ordering and `putIfAbsent` for deduplication—efficient for the merge step.
+- **`JavaCodeGraphBuilder.lookup()`** uses a two-level map (`fqn → name → List<MethodInfo>`) with arity filtering—O(1) average for method resolution.
+- **`SourceTextReader`** reads the file once; the NUL-byte sniff is a single `indexOf` on the first 8 KB—cheap binary detection.
 
 **Negative:**
-- **`Files.readString`** (used in `DefaultLineBreakTextChunker`, `FullTextChunker`) loads the **entire file into memory** as a single `String`. For large files (the veto allows up to 1 MB by default, but this is configurable), this is a significant heap allocation. A streaming or buffered approach would be more memory-efficient.
-- **`TypeScriptCodeChunker`** calls `content.split("\n", -1)` which creates an array of all lines, then iterates with regex matching per line. For a 100 KB TypeScript file, this is ~2,500 regex evaluations. The `METHOD_PATTERN` regex is particularly expensive (multiple optional groups).
-- **`JavaCodeChunker`** calls `javaParserFactory.parse(f)` **again** (the file was already parsed in `JavaCodeGraphBuilder.process`). This is a redundant full AST parse per Java file. The `CompilationUnit` from the graph builder could be cached and reused.
-- **`MarkdownChunker`** uses a `LineScanner` with a sliding window and calls `scanner.peek(i)` in a loop for `isEndOfParagraph`. For a large markdown file, this is O(n × windowSize) string comparisons.
-- **`DocConversionRouter.estimateConversionCosts`** is **recursive** and creates a new `DocArtifakt` for each recursive step. For a deep conversion chain (e.g., PDF → Image → MD), this creates many short-lived objects. More critically, it **re-estimates costs for every agent at every level**, calling `agent.estimateCosts(f)` which for `Pdf2ImageConversionAgent` opens the PDF to count pages. This is called once per agent per recursion level, potentially opening the same PDF multiple times.
-- **`Pdf2ImageConversionAgent.convert`** renders every page at 300 DPI as a `BufferedImage` (BINARY mode). For a 100-page PDF, this creates ~100 large images in memory simultaneously (held by the `ImageSupplier` objects in the artifact tree). The `postConversionAction` closes the `PDDocument`, but the `BufferedImage` objects remain until the GC collects them.
-- **`ChunkProcess.handlePath`** uses `.parallel()` on the chunker stream, but the downstream `.map(chunk -> toJSONL(chunk)).forEach(str -> out.println(str))` writes to a **single `PrintStream`** which is not thread-safe for concurrent `println` calls. This can produce interleaved or corrupted JSONL output.
-
----
+- **`JavaFQNamesMapper.fillFQNamesMap()`** walks the **entire project tree** and parses **every `.java` file** on a Spring event before the main walk begins. For a large monorepo (10k+ Java files), this is a significant startup cost with no parallelism.
+- **`JavaCodeGraphBuilder`** accumulates all nodes, edges, calls, and constructor calls in `ArrayList`s for the **entire project** before `build()` is called. For a project with 50k+ methods, this is a large heap allocation with no streaming.
+- **`CodeGraphCoordinator`** is a singleton with mutable state (`buildersByLanguage`, `weighted`). If `beginRun` is called concurrently (e.g., hub live-update + full reindex), there is no synchronization—data corruption is possible.
+- **`ChunkProcess.handlePath()`** calls `weightedGraphNodes()` for **every file**, which calls `codeGraphCoordinator.weightedGraph().orElse(null)` and then `.nodeById()`. The `nodeById()` map is rebuilt on every call (it's a method on `CodeGraph`). This is O(n) per file × O(files) = O(n×files) total.
+- **`DocConversionRouter.estimateConversionCosts()`** is a recursive DFS that creates a new `DocArtifakt` and a new `HashSet` at each level. For a graph with cycles (e.g., PDF → Image → MD → PDF), the `visited` set prevents infinite recursion, but the exponential branching for multi-target conversions is unbounded.
+- **`FullTextChunker`** and **`DefaultLineBreakTextChunker`** both read the **entire file into a `String`** in memory. A 50 MB log file would allocate ~100 MB (UTF-16) for the string.
+- **`MarkdownChunker`** reads the entire converted markdown into a `String`, then processes it line-by-line with a `LineScanner` that maintains a sliding window. For a 10 MB document, this is a large allocation.
+- **`ChunkProcess.executeForFiles()`** uses `.parallel()` on the stream of files, but the chunkers (especially `JavaCodeChunker` which calls `codeGraphCoordinator`) are not thread-safe. The `VetoContext` ThreadLocal will not propagate correctly to parallel stream worker threads.
+- **`DependencyRegistry.addDependency()`** is `synchronized`, but `getDependencies()` and `getUsedBy()` are not. Under concurrent access (parallel chunking), a reader may see a partially-updated `HashSet`.
+- **`AnnotationBasedChunkerBrokerImpl.initChunkers()`** and `ChunkerFactory.initBrokerList()` use unsynchronized lazy initialization (`if (chunkers == null) { initChunkers(); }`). Under concurrent first-access, multiple threads may initialize simultaneously.
 
 ## 4. Strengths & Best Practices
 
-1. **LanguagePack SPI as the primary extension point.** Each language (Java built-in; TypeScript in the `lp-typescript` plugin, VisualBasic in the `lp-visualbasic` plugin) is encapsulated in a `LanguagePack` that bundles its chunker, optional graph builder, and post-walk chunkers. Adding a language is a single-class addition. This is a well-executed Strategy + Composite pattern.
+1. **Exceptional documentation quality.** The Javadoc in `DefaultLineBreakTextChunker`, `FullTextChunker`, `CodeGraphCoordinator`, `JavaCodeGraphBuilder`, and `ChunkProcess` explains design rationale, edge cases, and the *why* behind non-obvious decisions (e.g., why the fallback chunker is not annotated `@Chunker`, why `@Lazy` breaks a specific bean cycle, why trailing `\n` handling matters for lossless reconstruction).
 
-2. **Three-tier chunker discovery.** `ChunkerFactory` composes annotation-scanned chunkers, language-pack chunkers, and `ServiceLoader`-discovered chunkers, with a clear priority rule (specific > fallback). The `DefaultLineBreakTextChunker` is deliberately *not* `@Chunker`-annotated to preserve fallback semantics — a subtle but correct design decision, well-documented.
+2. **Plugin architecture via `LanguagePack`.** Adding a new language is a matter of implementing one interface and registering a Spring bean. The `LanguagePackBroker` and `ChunkerFactory` compose all packs transparently. The `ServiceLoader` path in `ChunkerFactory` extends this to external JARs.
 
-3. **Precision-first call resolution in `JavaCodeGraphBuilder`.** The `lookup` method refuses to create a `CALL` edge when multiple overloads match (`matching.size() == 1 ? matching.get(0) : null`). This is a principled trade-off: missing a few edges is better than polluting the graph with false positives. The `CONTROL_FLOW_KEYWORDS` guard in the TypeScript chunker similarly prevents `if (...)` blocks from being misidentified as methods.
+3. **Fail-soft, never-abort error handling.** Every per-file operation is wrapped in try-catch with a warning log. The pipeline continues. This is the correct behavior for a batch indexing tool processing thousands of files.
 
-4. **Dijkstra-based document conversion routing.** `DocConversionRouter` models format conversions as a weighted directed graph and finds the cheapest path, with an accuracy-aware surcharge. Predefined routes (from `ConversionRoutesConfig`) short-circuit the search. This is a clean, data-driven approach to multi-step format conversion.
+4. **Smart fallback semantics.** `DefaultLineBreakTextChunker` is deliberately *not* a `@Chunker`—it is injected into `ChunkerFactory` and added only when no specific chunker matches. This prevents it from shadowing language-specific chunkers while still catching unhandled text files.
 
-5. **Centralized `JavaParserFactory`.** Replaces the global `StaticJavaParser` singleton with a Spring-managed, fixed-configuration parser. The Javadoc explicitly explains *why* (thread-safety, no mutable state between calls). This is a well-reasoned refactoring.
+5. **`SourceTextReader` encoding fallback.** The UTF-8 → ISO-8859-1 fallback with NUL-byte binary detection is a pragmatic, well-documented solution to a real-world problem (legacy 2000s-era source files).
 
-6. **Veto system with `BeanPostProcessor` discovery.** `VetoRegistry` scans all beans for `@ChunkVeto`-annotated methods at startup, eliminating the need for manual registration. The `VetoContext` (ThreadLocal) allows project-scoped veto evaluation in multi-project scenarios.
+6. **`CodeGraphCoordinator` multi-language merge.** The logic for prefixing cluster IDs only when multiple languages contribute, recomputing `external` flags after node merge, and deduplicating by node ID is well-thought-out and correctly handles the multi-language case.
 
-7. **Consistent `PxChunk.create(Consumer<PxChunk>...)` builder.** Every chunker uses the same functional builder pattern, making chunk construction uniform and easy to extend with new metadata keys.
+7. **`JavaCodeGraphBuilder` precision-first call resolution.** The `lookup()` method refuses to guess among overloads (returns `null` if multiple candidates match). This is the correct trade-off for a knowledge graph: a missing edge is better than a wrong edge.
 
-8. **Graph artifact and AST-neighbour sidecar.** The `writeGraphArtifact` and `writeAstNeighboursArtifact` methods in `ChunkProcess` write the weighted code graph and a derived adjacency sidecar, both with optional encryption. The `astNeighboursPath` method carefully avoids overwriting the graph file. This is a well-thought-out artifact strategy.
+8. **`DirectoryVetos.scan()` monotonic source-tree logic.** The left-to-right scan with a monotonic `inSourceTree` flag correctly handles the `src/.../target/Foo.java` case (source wins) while still vetoing `build/generated/src/Foo.java` (excluded dir before source dir).
 
-9. **`rebaseIdToProjectPath` in `ChunkProcess`.** Handles the real-world problem of same-named files in different directories (e.g., multiple `README.md`) by rebasing basename-based IDs onto project-relative paths. The Javadoc explains the motivation (duplicate ID rejection by the store).
+9. **`JavaParserFactory` shared instance.** The Javadoc explicitly explains why a shared `JavaParser` is safe (thread-safe, stateless between calls) and why the old `StaticJavaParser` pattern was problematic. This prevents a future developer from "fixing" it back to per-call instances.
 
-10. **`DirectoryVetos.scan` monotonic source-tree flag.** The left-to-right path scan with a monotonic `inSourceTree` flag correctly handles the case where a source directory appears *after* an excluded directory (e.g., `build/generated/src/Foo.java` is vetoed at `build`, but `src/.../target/Foo.java` is preserved). This is a subtle correctness detail, well-documented.
+10. **`ChunkProcess` ID rebasing.** The `rebaseIdToProjectPath()` logic with detailed Javadoc explaining the collision problem (two `README.md` files in different directories) and the rebasing rule is a well-engineered solution to a real data-integrity issue.
 
----
+11. **`DocConversionRouter` Dijkstra pathfinding.** Using a weighted directed graph with Dijkstra for conversion path selection is an elegant, generalizable approach. The `inaccurateSurcharge` mechanism for accuracy-ranked agents is a clean way to prefer analytic over AI-driven conversions.
+
+12. **`@ConditionalOnProperty` for standard vetos.** The `no-standard-vetos` property allows disabling all standard vetos with a single flag, while `matchIfMissing = true` keeps them active by default. Clean opt-out semantics.
+
+13. **`SpringPreWalkEvent` as a record.** Using a Java record for the event payload is modern, immutable, and self-documenting.
+
+14. **`TransferCrypto` / `TransferSession` for encrypted output.** The pipeline supports optional AES-GCM encryption of the JSONL output with a password from an environment variable, with a repeat banner for the user. Good security practice for a tool that outputs potentially sensitive source code.
 
 ## 5. Identified Risks & Technical Debt
 
-### Critical
+### Critical (Correctness / Data Integrity)
 
-| # | Risk | Location | Impact |
-|---|---|---|---|
-| C1 | **Race condition in lazy initialization.** `AnnotationBasedChunkerBrokerImpl.initChunkers()` and `ChunkerFactory.initBrokerList()` use `if (list == null) { init(); }` without synchronization. `ChunkProcess.handlePath` calls `factory.createChunker()` from a `.parallel()` stream. | `AnnotationBasedChunkerBrokerImpl`, `ChunkerFactory` | Duplicate chunker registration, `ConcurrentModificationException`, or `NullPointerException` under concurrent access. |
-| C2 | **Thread-unsafe `DependencyRegistry` / `DependencyRegistryManager`.** `DependencyRegistry` uses `synchronized` on `addDependency` but not on `getDependencies`/`getUsedBy`/`clear`. Internal maps are `HashMap`/`HashSet`. `DependencyRegistryManager` uses a plain `HashMap` with no synchronization. | `DependencyRegistry`, `DependencyRegistryManager` | Data corruption or `ConcurrentModificationException` when `JavaDependencyHandler.fillDependencies` is called from parallel streams. |
-| C3 | **Non-thread-safe `PrintStream` in parallel pipeline.** `ChunkProcess.handlePath` uses `.parallel()` on the chunker stream, and the resulting chunks are written to a single `PrintStream` via `out.println(str)`. `PrintStream.println` is synchronized, but the *mapping* step (`toJSONL`) and the *writing* step are in the same parallel pipeline, and `PrintStream` is not designed for high-throughput concurrent writes. | `ChunkProcess.handlePath` | Interleaved or corrupted JSONL lines under load. |
-| C4 | **Native resource leak in `Pdf2ImageConversionAgent`.** `Pdf2ImageContext` (non-static inner class) holds a `PDDocument`. The `postConversionAction` closes it, but if a downstream agent throws before the action is invoked, the PDF is never closed. Additionally, `BufferedImage` objects (300 DPI, BINARY) for all pages are held in the artifact tree simultaneously. | `Pdf2ImageConversionAgent` | Native memory leak (PDFBox uses native resources); heap exhaustion for large PDFs. |
+| # | Issue | Location | Impact |
+|---|-------|----------|--------|
+| C1 | **`RtfToHtmlAgent` never adds the converted artifact to the parent.** The `htmlArt` is created but `input.addChild(htmlArt)` is missing. | `RtfToHtmlAgent.convert()` | RTF → HTML conversion silently produces no output. Any pipeline relying on this path gets empty results. |
+| C2 | **`VetoContext` ThreadLocal is incompatible with `.parallel()` streams.** `ChunkProcess.handlePath()` and `executeForFiles()` use `.parallel()`, but `VetoRegistry.shouldVeto(path, pd)` sets a ThreadLocal that will not be visible to ForkJoinPool worker threads. | `VetoContext`, `ChunkProcess` | Vetos may silently not apply in parallel execution paths, allowing excluded files (build artifacts, node_modules) into the index. |
+| C3 | **`CodeGraphCoordinator` and `JavaCodeGraphBuilder` are singletons with mutable, non-synchronized state.** `beginRun()` clears and repopulates fields. If called concurrently (hub live-update + full reindex), data corruption occurs. | `CodeGraphCoordinator`, `JavaCodeGraphBuilder` | Corrupted graph data, missing nodes/edges, or `ConcurrentModificationException` under concurrent access. |
+| C4 | **`DependencyRegistry` has a race condition.** `addDependency()` is `synchronized`, but `getDependencies()` and `getUsedBy()` read from the same `HashMap`/`HashSet` without synchronization. | `DependencyRegistry` | Under parallel chunking, a reader may see a partially-mutated `HashSet`, leading to `ConcurrentModificationException` or inconsistent dependency data. |
+| C5 | **`AnnotationBasedChunkerBrokerImpl` and `ChunkerFactory` have unsynchronized lazy initialization.** `if (chunkers == null) { initChunkers(); }` is not thread-safe. | `AnnotationBasedChunkerBrokerImpl`, `ChunkerFactory` | Under concurrent first-access, multiple threads may initialize the list simultaneously, leading to duplicate chunkers or `ConcurrentModificationException`. |
 
-### High
+### High (Performance / Resource)
 
-| # | Risk | Location | Impact |
-|---|---|---|---|
-| H1 | **Regex-based parsing in TypeScript and VisualBasic chunkers.** `TypeScriptCodeChunker` (in the `lp-typescript` plugin) uses 5 regex patterns to identify imports, classes, methods, and functions. `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) uses 4 regex patterns. These are inherently fragile: multi-line signatures, template literals, decorators, nested classes, and non-standard formatting will produce incorrect chunks or missed chunks. | `TypeScriptCodeChunker` (plugin), `VisualBasicCodeChunker` (plugin) | Silent data quality degradation; incorrect chunk boundaries; missed methods. |
-| H2 | **Redundant AST parsing.** `JavaCodeGraphBuilder.process` parses each `.java` file, and `JavaCodeChunker.chunk` parses the *same* file again via `javaParserFactory.parse(f)`. For a project with 1,000 Java files, this doubles the parse time. | `JavaCodeGraphBuilder`, `JavaCodeChunker` | 2× CPU and memory cost for Java file processing. |
-| H3 | **`DocArtifaktType` is a closed enum.** Adding a new document format requires modifying the enum, recompiling, and redeploying. The `fromFile` method does a linear scan of all enum values. | `DocArtifaktType` | Violates OCP; not extensible without code change. |
-| H4 | **`CostEstimation` is an interface with `int` constants.** This is a well-known anti-pattern (interfaces should not carry state). The constants are used as `double` return values from `estimateCosts`, creating an implicit type mismatch. | `CostEstimation` | Confusing API; hard to extend with per-format cost profiles. |
-| H5 | **`VetoContext` ThreadLocal in parallel streams.** `VetoRegistry.shouldVeto(Path, ProjectDefinition)` sets a ThreadLocal, evaluates vetos, and clears it in a `finally`. But `ChunkProcess.handlePath` is called from a `.parallel()` stream, and `StandardVetos`/`DirectoryVetos` read the ThreadLocal. If the parallel stream uses a different thread than the one that set the context, the veto sees `null` and falls back to the global active project. | `VetoContext`, `VetoRegistry`, `ChunkProcess` | Incorrect veto decisions in multi-project or parallel scenarios. |
-| H6 | **`DocConversionRouter.estimateConversionCosts` is recursive and re-opens files.** For `Pdf2ImageConversionAgent`, `estimateQuantity` calls `pageCount` which opens the PDF. This is called once per agent per recursion level. For a PDF → Image → MD chain, the PDF is opened 2–3 times. | `DocConversionRouter`, `Pdf2ImageConversionAgent` | Unnecessary I/O; performance degradation for large documents. |
+| # | Issue | Location | Impact |
+|---|-------|----------|--------|
+| H1 | **`JavaFQNamesMapper` walks and parses the entire project tree synchronously on a Spring event.** No parallelism, no incremental update. | `JavaFQNamesMapper.fillFQNamesMap()` | For a 10k-file Java project, this is a multi-minute blocking operation before the main walk begins. |
+| H2 | **`JavaCodeGraphBuilder` accumulates all nodes/edges/calls in memory for the entire project.** No streaming or incremental emission. | `JavaCodeGraphBuilder` | For a large monorepo, heap usage can reach several GB. No back-pressure mechanism. |
+| H3 | **`ChunkProcess.handlePath()` calls `weightedGraphNodes()` per file**, which rebuilds the `nodeById()` map each time. | `ChunkProcess` | O(n_nodes) per file × O(files) = O(n_nodes × files) total. For 10k files and 50k nodes, this is 500M map lookups. |
+| H4 | **`DocConversionRouter.buildGraph()` is called on every `findBestPath()` invocation.** The graph is rebuilt from scratch for every file. | `DocConversionRouter` | O(agents) per file. With 10 agents and 1000 files, this is 10k graph constructions. |
+| H5 | **`FullTextChunker` and `DefaultLineBreakTextChunker` read entire files into a `String`.** A 50 MB file → ~100 MB heap (UTF-16). | Both chunkers | OOM risk for large files. No streaming or chunked reading. |
+| H6 | **`Pdf2ImageConversionAgent` renders all pages as 300 DPI `BufferedImage` objects.** A 100-page PDF at 300 DPI ≈ 100 × ~50 MB = 5 GB of heap. | `Pdf2ImageConversionAgent` | OOM for large PDFs. The `ImageSupplier` is lazy, but the `PDDocument` and `PDFRenderer` hold the entire PDF in memory. |
 
-### Medium
+### Medium (Design / Maintainability)
 
-| # | Risk | Location | Impact |
-|---|---|---|---|
-| M1 | **Mixed logging frameworks.** `@Log` (JUL), `@Slf4j` (SLF4J), and `PxLogService` (custom) are used across the codebase. | Multiple classes | Inconsistent log output; difficult to configure levels; no unified log format. |
-| M2 | **German/English comment mix.** Javadoc and inline comments alternate between German and English. | `JavaFQNamesMapper`, `JavaCodeChunker`, `TypeScriptCodeChunker`, `DocConversionRouter`, etc. | Reduced readability for non-German-speaking contributors. |
-| M3 | **`JavaCodeChunker` is a god class (~350 lines).** It handles imports, methods, constructors, enum constants, class frames, meta chunks, and graph metadata stamping. The method/constructor chunk-creation logic is duplicated. | `JavaCodeChunker` | Hard to test in isolation; high cognitive load; changes risk unintended side effects. |
-| M4 | **`MarkdownChunker` has complex implicit state.** The `chunkMarkdownText` method manages paragraph buffers, section counters, TOC detection, and table-header injection in a single loop. The `isEndOfParagraph` logic depends on a sliding window and is non-obvious. | `MarkdownChunker` | Fragile to markdown format variations; hard to debug. |
-| M5 | **Dead code.** `PdfChapterChunker` is entirely commented out. `JavaCodeChunker.createMetaChunk` returns `List.of()`. `TypeScriptCodeChunker.readLines` is unused. `javax.print.Doc` is imported but unused in two files. | Multiple | Confusion; increased codebase size; IDE warnings. |
-| M6 | **`Doc2HtmlConversionAgent` writes a `.html` file to disk** as a side effect of conversion, using a `PrintWriter` that is not in a try-with-resources. | `Doc2HtmlConversionAgent` | File handle leak on exception; unexpected file creation in the source tree. |
-| M7 | **`TextChunker` uses Groovy scripting** with `javax.script`. The script is discovered by file-name convention (`.txt` → `.groovy`). This is a security risk (arbitrary code execution) and a maintenance burden. | `TextChunker` | Security; undocumented behavior; hard to test. |
-| M8 | **`Pdf2ImageConversionAgent` inner classes are non-static.** `Pdf2ImageContext` and `ImageSupplier` are non-static inner classes, implicitly holding a reference to the outer `Pdf2ImageConversionAgent` bean. | `Pdf2ImageConversionAgent` | Prevents GC of the agent bean while images are alive; potential memory retention. |
+| # | Issue | Location | Impact |
+|---|-------|----------|--------|
+| M1 | **`JavaCodeChunker` is a 450+ line class with 6+ responsibilities** (imports, methods, constructors, enum constants, class frames, meta, raw fallback, graph metadata). | `JavaCodeChunker` | Difficult to test, modify, or extend. Violates SRP. |
+| M2 | **`MarkdownChunker` compiles a `Pattern` on every call to `preprocessLine()`.** | `MarkdownChunker` | Unnecessary regex compilation per line. Should be a `static final Pattern`. |
+| M3 | **`JavaCodeChunker` uses `@Value` on fields** (`chunkSize`, `overlap`) rather than constructor injection. | `JavaCodeChunker` | Less testable (requires Spring context or reflection to set). Inconsistent with the `@RequiredArgsConstructor` pattern used elsewhere. |
+| M4 | **`@Lazy` injection in `JavaCodeChunker`** to break a circular dependency. | `JavaCodeChunker` | Code smell indicating the dependency graph needs restructuring. The cycle is `LanguagePackRegistry → JavaChunkerPack → JavaCodeChunker → CodeGraphCoordinator → LanguagePackRegistry`. |
+| M5 | **`Doc2HtmlConversionAgent` writes HTML to the filesystem** as a side effect of `convert()`. | `Doc2HtmlConversionAgent` | Hidden I/O side effect. Creates files that need cleanup. Violates the principle that `convert()` should only transform in-memory data. |
+| M6 | **`TextChunker` evaluates Groovy scripts from the filesystem.** | `TextChunker` | Arbitrary code execution risk. A malicious `.groovy` file next to a `.txt` file can execute arbitrary code. |
+| M7 | **`Pdf2ImageConversionAgent` defines non-static inner classes** (`Pdf2ImageContext`, `ImageSupplier`) that implicitly capture the outer `this`. | `Pdf2ImageConversionAgent` | Prevents GC of the outer agent while the inner objects are alive. Also imports unused `javax.print.Doc`. |
+| M8 | **`DocArtifakt` uses raw types and unchecked casts** in several places (`DocContentCollector`, `DocConversionRouter`). | Multiple | Type-erasure issues. The generic `<T, C>` is not consistently enforced, leading to `@SuppressWarnings("unchecked")`-style casts. |
+| M9 | **`PdfChapterChunker` is entirely commented out** but remains in the source tree. | `PdfChapterChunker` | Dead code. Confuses readers. Should be deleted or moved to a `deprecated/` package. |
+| M10 | **`createMetaChunk()` in `JavaCodeChunker` returns `List.of()`** — a no-op method that is called but produces nothing. | `JavaCodeChunker` | Dead code / incomplete feature. Misleading. |
+| M11 | **`TextDocChunkContext` has a typo**: `scriptSate` → should be `scriptState`. | `TextDocChunkContext` | Minor but erodes code quality signal. |
+| M12 | **`CostEstimation` is an interface with `int` constants.** | `CostEstimation` | Should be a `final class` or `enum`. An interface with constants is a legacy Java pattern. |
+| M13 | **Mixed logging frameworks**: `java.util.logging` (`@Log`), `slf4j` (`@Slf4j`), and custom `PxLogService`. | Multiple | Inconsistent log levels, formatting, and configuration. Hard to manage in production. |
+| M14 | **`ConversionRoutesConfig` has `@Data`** (generates `equals`/`hashCode`/`toString`) on a Spring-managed bean with a `SpringContextSupplier` dependency. | `ConversionRoutesConfig` | Unnecessary generated methods. The `@ConfigurationProperties` annotation is present but the class is also `@Component`—redundant. |
+| M15 | **`Image2MDConversionAgent` sets error messages as chunk data.** | `Image2MDConversionAgent` | Error text is indexed as if it were document content. Downstream search will return error messages. |
 
----
+### Low (Style / Convention)
+
+| # | Issue | Location |
+|---|-------|----------|
+| L1 | `Pdf2ImageConversionAgent` imports `javax.print.Doc` (unused, wrong package). | `Pdf2ImageConversionAgent` |
+| L2 | `DocArtifakt` has a private no-arg constructor (for Jackson) but `@Data` + `@Accessors(chain=true)` generates a public all-args constructor. The two constructors have different visibility semantics. | `DocArtifakt` |
+| L3 | `JavaDependenciesChunker.matches()` returns `false` unconditionally, yet it implements `PxChunker`. It is only invoked via `listPostWalkChunker()`. The `matches()` contract is misleading. | `JavaDependenciesChunker` |
+| L4 | `DocArtifaktType.fromFile()` does a linear scan of all enum values × all names for every file. | `DocArtifaktType` |
+| L5 | `MarkdownChunker` uses `headers.getLast()` (Java 21+) in `createSectionChunk` but `headers.get(headers.size()-1)` would be more compatible. | `MarkdownChunker` |
 
 ## 6. Actionable Recommendations
 
-### Priority 1 – Fix Correctness & Safety (Immediate)
+### Priority 1 — Fix Correctness Bugs (Immediate)
 
-1. **Synchronize lazy initialization in `ChunkerFactory` and `AnnotationBasedChunkerBrokerImpl`.**
-   Replace `if (list == null) { init(); }` with `AtomicReference` + `computeIfAbsent`, or initialize eagerly in the constructor. Since `ChunkProcess.handlePath` calls `createChunker` from a `.parallel()` stream, this is a live race condition.
-   ```java
-   // Example fix for ChunkerFactory:
-   private final AtomicReference<List<ChunkerBroker>> brokerListRef = new AtomicReference<>();
-   public Stream<PxChunker> createChunker(File f) {
-       List<ChunkerBroker> list = brokerListRef.get();
-       if (list == null) {
-           list = brokerListRef.updateAndGet(current -> current != null ? current : initBrokerList());
-       }
-       // ...
-   }
-   ```
+1. **Fix `RtfToHtmlAgent`:** Add `input.addChild(htmlArt)` at the end of `convert()`. Add a unit test that verifies the child is present after conversion.
 
-2. **Make `DependencyRegistry` and `DependencyRegistryManager` thread-safe.**
-   Replace `HashMap`/`HashSet` with `ConcurrentHashMap`/`ConcurrentHashMap.newKeySet()`. Remove the `synchronized` keyword from `addDependency` (the concurrent collections handle it). In `DependencyRegistryManager`, use `ConcurrentHashMap` for `dependencyRegistryMap` and `computeIfAbsent` for registration.
+2. **Fix `VetoContext` for parallel streams:** Replace the `ThreadLocal` with an `InheritableThreadLocal` or, better, pass the `ProjectDefinition` explicitly as a parameter through the veto chain. The `VetoRegistry.shouldVeto(path, pd)` method already accepts the definition—propagate it through to `VetoMethodWrapper.check()` as a parameter rather than relying on a ThreadLocal. This eliminates the ThreadLocal entirely.
 
-3. **Buffer or serialize JSONL writes in `ChunkProcess.handlePath`.**
-   Either (a) collect all JSONL strings into a `List<String>` and write them sequentially after the parallel stream completes, or (b) use a `BlockingQueue` + single-writer thread, or (c) use a `synchronized` wrapper around `out.println`. The current `.parallel().map(toJSONL).forEach(out::println)` is not safe.
+3. **Synchronize or make `CodeGraphCoordinator` and `JavaCodeGraphBuilder` thread-safe:** Either (a) add `synchronized` to `beginRun()`/`process()`/`build()` and document that the coordinator is single-threaded per run, or (b) introduce a `GraphRunContext` object that is created per run and passed to the builder, eliminating mutable singleton state. Option (b) is preferred.
 
-4. **Fix `Pdf2ImageConversionAgent` resource management.**
-   - Make `Pdf2ImageContext` and `ImageSupplier` **static** inner classes (or top-level records) to break the implicit outer reference.
-   - Wrap the `PDDocument` in a try-with-resources or ensure `close()` is called in a `finally` block, not just in `postConversionAction`.
-   - Consider rendering pages lazily (on-demand) rather than creating all `BufferedImage` objects upfront.
+4. **Fix `DependencyRegistry` thread safety:** Replace `synchronized` on `addDependency` with `ConcurrentHashMap` + `ConcurrentHashMap.newKeySet()` for the inner sets. This eliminates the race on reads.
 
-5. **Fix `Doc2HtmlConversionAgent` file handle leak.**
-   Wrap the `PrintWriter` in a try-with-resources block.
+5. **Fix lazy initialization race in `AnnotationBasedChunkerBrokerImpl` and `ChunkerFactory`:** Use `volatile` + double-checked locking, or better, initialize in the constructor (eager initialization). The classpath scan is a one-time cost; doing it in the constructor is acceptable.
 
-### Priority 2 – Improve Robustness & Performance (Short-term)
+### Priority 2 — Performance Improvements (Short-term)
 
-6. **Eliminate redundant AST parsing in `JavaCodeChunker`.**
-   Cache the `CompilationUnit` from `JavaCodeGraphBuilder.process` (e.g., in a `ConcurrentHashMap<Path, CompilationUnit>` keyed by file path, cleared in `beginRun`). `JavaCodeChunker.chunk` should check the cache before re-parsing. This halves the parse cost for Java files.
+6. **Parallelize `JavaFQNamesMapper.fillFQNamesMap()`:** Use `Files.walk(...).parallel()` or a `ForkJoinPool` to parse Java files concurrently. The `ConcurrentHashMap` + `synchronizedSet` pattern is already in place; the walk just needs to be parallel.
 
-7. **Replace regex-based parsing in `TypeScriptCodeChunker` with a proper parser.**
-   Integrate a TypeScript AST parser (e.g., `typescript-java` via JNA, or a tree-sitter binding, or the `@typescript-eslint` parser via a Node.js sidecar). At minimum, replace the `METHOD_PATTERN` regex with a brace-matching parser that handles multi-line signatures, template literals, and decorators. The current regex will silently misparse any non-trivial TypeScript file.
+7. **Cache `weightedGraphNodes()` in `ChunkProcess`:** Call `codeGraphCoordinator.weightedGraph().map(CodeGraph::nodeById).orElse(Map.of())` once in `executeForProject()` and pass the resulting `Map<String, GraphNode>` to `handlePath()` as a parameter. Eliminate the per-file `nodeById()` rebuild.
 
-8. **Replace regex-based parsing in `VisualBasicCodeChunker` (in the `lp-visualbasic` plugin) with a proper parser.**
-   Similarly, use a VB.NET parser (e.g., `Microsoft.CodeAnalysis.VisualBasic` via a sidecar, or a tree-sitter grammar). The current regex approach cannot handle multi-line `Sub`/`Function` declarations, `With` blocks, or `#If` directives.
+8. **Cache the conversion graph in `DocConversionRouter`:** Build the `SimpleDirectedWeightedGraph` once in the constructor (or on first use with a `volatile` guard) and update edge weights in place. Do not rebuild the graph on every `findBestPath()` call.
 
-9. **Make `DocArtifaktType` extensible.**
-   Replace the enum with a `@ConfigurationProperties`-driven registry or a `DocArtifaktType` interface with a `DocArtifaktTypeRegistry` Spring bean. This allows new formats to be added via configuration or a plugin JAR without modifying the enum.
+9. **Stream large files instead of reading into `String`:** For `FullTextChunker` and `DefaultLineBreakTextChunker`, use `BufferedReader` with a line-by-line or block-by-block reading strategy. The `ContentSplitter` already supports line-based splitting; adapt the chunkers to feed it incrementally.
 
-10. **Replace `CostEstimation` interface with an enum or `@ConfigurationProperties` class.**
-    ```java
-    public enum CostEstimation {
-        ATOMIC(1), SIMPLE(5), IMAGE_OF_PAGE(20), AI_OCR(100), AI_IMG_RECOGNITION(1000), IMPOSSIBLE(Integer.MAX_VALUE);
-        private final int value;
-        // ...
-    }
-    ```
+10. **Make `MarkdownChunker`'s regex a `static final Pattern`:** Move the `sectionRegex` compilation to a class-level constant. This eliminates per-line regex compilation.
 
-11. **Fix `VetoContext` for parallel streams.**
-    Instead of a `ThreadLocal`, pass the `ProjectDefinition` explicitly through the veto method signature (i.e., change `@ChunkVeto` methods to accept `(Path, ProjectDefinition)`). Alternatively, use `InheritableThreadLocal` and ensure the parallel stream's fork-join pool inherits it. The current approach is fragile.
+### Priority 3 — Architectural Refactoring (Medium-term)
 
-12. **Cache PDF page counts in `DocConversionRouter`.**
-    In `Pdf2ImageConversionAgent.estimateQuantity`, cache the page count in the `DocArtifakt.estimationMetadata` map after the first call. In `DocConversionRouter.estimateConversionCosts`, check the cache before re-opening the PDF.
+11. **Break the `JavaCodeChunker` ↔ `CodeGraphCoordinator` circular dependency:** Extract the graph metadata stamping (`applyGraphMetadata`) into a separate `GraphMetadataEnricher` component that `ChunkProcess` applies after chunking. This removes the `@Lazy` injection and the cycle. The `JavaCodeChunker` no longer needs a reference to the coordinator.
 
-### Priority 3 – Improve Maintainability (Medium-term)
+12. **Decompose `JavaCodeChunker` into focused sub-chunkers:** Extract `ImportChunker`, `MethodChunker`, `ConstructorChunker`, `EnumConstantChunker`, `ClassFrameChunker`, and `RawFallbackChunker` as separate classes, each implementing a `JavaCodeSectionChunker` interface. `JavaCodeChunker` becomes a thin orchestrator that delegates to each. This makes each section independently testable and modifiable.
 
-13. **Standardize logging on SLF4J.**
-    Replace all `@Log` (JUL) annotations with `@Slf4j` (SLF4J). Replace `PxLogService` calls with SLF4J calls (or make `PxLogService` a thin SLF4J wrapper). This enables a single logging backend (Logback, Log4j2) and consistent log levels.
+13. **Decompose `MarkdownChunker`:** Extract the line preprocessing (table detection, section number → header conversion) into a `MarkdownLinePreprocessor`. Extract the section/paragraph accumulation logic into a `MarkdownSectionAccumulator`. The main class becomes a thin pipeline orchestrator.
 
-14. **Unify comment language to English.**
-    Translate all German comments and Javadoc to English. This is a one-time effort that significantly improves the codebase's accessibility.
+14. **Introduce a `GraphRunContext` to eliminate mutable singleton state:** Create an immutable-per-run context object that holds the `buildersByLanguage` map, the accumulated `CodeGraph`, and the `nodeToChunkId` map. `CodeGraphCoordinator.beginRun()` returns a `GraphRunContext`. `ChunkProcess` holds the context for the duration of the run. This makes the coordinator stateless and thread-safe.
 
-15. **Decompose `JavaCodeChunker`.**
-    Extract the method/constructor chunk-creation logic into a `JavaMethodChunker` helper class. Extract the class-frame logic into a `JavaClassFrameChunker`. Extract the enum-constant logic into a `JavaEnumConstantChunker`. `JavaCodeChunker` becomes a thin orchestrator that delegates to these helpers. This also eliminates the method/constructor duplication.
+15. **Unify the logging framework:** Standardize on `slf4j` (or `java.util.logging` if the platform mandates it). Replace `@Log` (JUL) with `@Slf4j` (slf4j) or vice versa. The custom `PxLogService` should be a thin wrapper over the chosen framework, not a parallel logging system.
 
-16. **Decompose `MarkdownChunker`.**
-    Extract the line-scanning state machine into a `MarkdownSectionParser` class. Extract the table-header injection into a `MarkdownTablePreprocessor`. Extract the section-numbering logic into a `MarkdownSectionNumberer`. The `MarkdownChunker` becomes a thin orchestrator.
+16. **Remove dead code:** Delete `PdfChapterChunker` (entirely commented out). Remove or implement `createMetaChunk()` in `JavaCodeChunker`. Remove the unused `javax.print.Doc` import from `Pdf2ImageConversionAgent`.
 
-17. **Remove dead code.**
-    - Delete `PdfChapterChunker` (entirely commented out) or restore it with a clear `@ConditionalOnProperty` gate.
-    - Remove the `createMetaChunk` stub from `JavaCodeChunker` or implement it.
-    - Remove the unused `readLines` method from `TypeScriptCodeChunker`.
-    - Remove the unused `javax.print.Doc` imports.
+### Priority 4 — Security & Robustness (Medium-term)
 
-18. **Add unit tests.**
-    No test files are present in the provided codebase. At minimum, add tests for:
-    - `DefaultLineBreakTextChunker.splitByLine` (boundary cases: empty file, single line > PART_SIZE, binary file).
-    - `JavaCodeGraphBuilder` (simple class with methods, inheritance, nested classes).
-    - `DocConversionRouter` (path finding with and without predefined routes).
-    - `DirectoryVetos.scan` (the monotonic source-tree flag logic).
-    - `ChunkerFactory.createChunker` (specific vs. fallback priority).
-    - `VetoRegistry` (veto discovery and evaluation).
+17. **Address the Groovy script execution in `TextChunker`:** Either (a) remove the Groovy scripting feature entirely, (b) sandbox the script engine (restrict class loading, disable `Runtime.exec`, etc.), or (c) require an explicit configuration flag to enable scripting and document the security risk. At minimum, validate that the `.groovy` file is in a trusted directory.
 
-### Priority 4 – Architectural Evolution (Long-term)
+18. **Fix `Doc2HtmlConversionAgent` filesystem side effect:** Remove the `PrintWriter` that writes HTML to disk. The conversion should only produce in-memory data. If a file output is needed, it should be a separate, explicit step in the pipeline.
 
-19. **Introduce a `CodeParser` abstraction.**
-    Currently, Java uses `JavaParser` (AST), TypeScript uses regex, and VisualBasic (in the `lp-visualbasic` plugin) uses regex. Define a `CodeParser` interface with `parse(File) → CodeModel` and `CodeModel` as a language-agnostic AST representation. This would allow the TypeScript and VisualBasic chunkers to use proper parsers and would make the chunking logic language-agnostic (operating on `CodeModel` nodes rather than raw lines).
+19. **Handle `Image2MDConversionAgent` errors properly:** Instead of setting the error message as chunk data, return `Stream.empty()` or a chunk with a `pxchunk_type=ERROR` metadata flag that downstream consumers can filter out.
 
-20. **Replace the `DocArtifakt` tree with a proper DAG or pipeline.**
-    The current `DocArtifakt` tree with `addChild`/`replace`/`postConversionAction` is a mutable tree that is walked recursively by `DocContentCollector`. For complex conversion chains (PDF → Image → MD, with multiple images per PDF), the tree can become deep and wide. Consider a pipeline-based approach (e.g., a `ConversionPipeline` with stages) or a reactive stream (Project Reactor) for the conversion chain.
+20. **Add a `Pdf2ImageConversionAgent` resource-leak guard:** Wrap the `Pdf2ImageContext` in a `try-with-resources` at the call site, or ensure the `postConversionAction` is always invoked (add a `finally` block in `DocContentCollector.collectContent()`).
 
-21. **Externalize the `FullTextChunker` exclusion.**
-    Replace the `instanceof FullTextChunker` check in `ChunkerFactory.createChunker` with a `boolean isCatchAll()` method on the `PxChunker` interface (default `false`). This makes the fallback logic data-driven rather than type-driven.
+### Priority 5 — Long-term / Strategic
 
-22. **Consider a reactive or async pipeline for the document conversion.**
-    The current `DocConversionRouter.doConversion` is fully synchronous and recursive. For large documents (100+ page PDFs), this blocks the calling thread for the entire conversion. A reactive or async pipeline (using `CompletableFuture` or Project Reactor) would allow overlapping I/O and CPU work, and would make the `Pdf2ImageConversionAgent`'s lazy image rendering more natural.
+21. **Introduce a `ChunkerPipeline` abstraction:** The current `ChunkProcess` is a monolithic orchestrator that handles vetos, chunking, ID rebasing, graph enrichment, JSONL writing, graph artifact writing, and AST-neighbour sidecar writing. Extract these into a pipeline of `ChunkPostProcessor` steps (each a Spring bean) that `ChunkProcess` composes. This makes the pipeline configurable and testable per-step.
 
-23. **Add a `ChunkerMetrics` / observability layer.**
-    Instrument the pipeline with Micrometer metrics: files processed, chunks produced per file, parse failures, conversion times, graph node/edge counts. This would make it possible to monitor pipeline health and identify performance regressions in production.
+22. **Add a `LanguagePack` SPI for the document conversion subsystem:** The `DocConversionAgent` + `DocConversionRouter` pattern is a second plugin system parallel to `LanguagePack`. Consider unifying them under a common `ConversionPack` or `FormatPack` interface so that new document formats are added with the same one-interface pattern as new code languages.
+
+23. **Introduce streaming / back-pressure for the code graph:** For very large projects, the in-memory `CodeGraph` (all nodes + all edges) is a scalability ceiling. Consider an incremental graph builder that emits nodes/edges to a streaming sink (e.g., a `GraphSink` interface) rather than accumulating in `ArrayList`s. The `CodeGraphCoordinator` merge step would then operate on the sink's output.
+
+24. **Add integration tests for the full pipeline:** The codebase has no visible test classes. The most critical paths (full reindex of a multi-language project, document conversion chain, parallel file processing with vetos) should have end-to-end integration tests that verify chunk count, ID uniqueness, graph completeness, and output file format.
+
+25. **Document the `LanguagePack` extension guide:** Create a `doc/AddingALanguage.md` that walks through implementing a new `LanguagePack` (chunker + graph builder + FQN mapper), registering it as a Spring bean, and (optionally) contributing a `ChunkerBroker` via `ServiceLoader`. The current documentation is in Javadoc; a standalone guide would lower the barrier for external contributors.
 
 _This document was generated with .dp and gemini-3-flash-preview_
 

@@ -1,246 +1,354 @@
 ## What is Doc|Pipe and what problem does it solve?
 
-Doc|Pipe is a pipeline-driven documentation generation system. It scans a project's directory tree for `.dp` configuration folders, resolves Handlebars prompt templates against the actual project structure, sends the resulting prompts to LLMs, and writes the generated content to output files.
+Doc|Pipe is a pipeline-driven documentation generation system. It automates the production of technical documentation (architecture assessments, API references, data-model descriptions, READMEs) by combining **project-structure awareness** with **LLM-based content synthesis**.
 
-The primary problem it addresses: **legacy and complex codebases lack up-to-date documentation**. Manually writing or maintaining architecture assessments, data-model descriptions, per-class documentation, and READMEs is expensive and drifts out of sync. Doc|Pipe automates this by:
+The core problem it addresses: in legacy or organically grown codebases, documentation is either absent, stale, or requires hours of manual effort to produce. Doc|Pipe eliminates that cost by:
 
-- **Discovering** documentation jobs from `.dp/documents.json` files anywhere in the project tree.
-- **Resolving** prompt templates context-sensitively (injecting real source code, file listings, or script-computed data).
-- **Caching** via SHA-256 prompt hashes so unchanged prompts never trigger a redundant LLM call.
-- **Executing** tasks in a configurable thread pool for parallel generation.
+1. **Discovering** documentation jobs from a declarative `.dp/` directory in the project tree.
+2. **Resolving** Handlebars prompt templates with actual project data (source files, directory listings, file contents).
+3. **Generating** content via a configurable LLM (selected by *stereotype*).
+4. **Caching** results via SHA-256 prompt hashing so unchanged inputs never trigger a redundant LLM call.
+5. **Writing** output files in parallel through a fixed thread pool.
 
-A minimal project integration looks like this:
+### Project layout
+
+A Doc|Pipe-enabled project contains a `.dp/` directory:
 
 ```
 my-project/
 ├── .dp/
-│   ├── documents.json
-│   ├── content-hashes.properties   (generated at runtime)
+│   ├── documents.json          ← job definition (array of DPContentCreation)
+│   ├── content-hashes.properties  ← SHA-256 cache (auto-managed)
 │   └── prompts/
-│       └── architecture.prompt.txt
+│       ├── architecture.prompt.txt
+│       └── src-doc.prompt.txt
 ├── src/
 │   └── main/java/...
-└── docs/                           (generated output)
+└── ...
 ```
 
-The `documents.json` file declares what to generate:
+The `documents.json` file is a JSON array of `DPContentCreation` objects:
 
 ```json
 [
   {
-    "stereotype": "architect",
-    "prompt": "prompts/architecture.prompt.txt",
-    "outputFile": "docs/architecture.md",
+    "forEach": "**/*.java",
+    "outputFile": ".md",
+    "outputDir": "docs/api",
+    "stereotype": "doc-writer",
+    "prompt": "prompts/src-doc.prompt.txt",
     "filterList": "noSurroundingCodeBlock"
   },
   {
-    "forEach": "src/main/java/**/*.java",
-    "stereotype": "doc-writer",
-    "prompt": "prompts/class-doc.prompt.txt",
-    "outputDir": "docs/api",
-    "outputFile": ".md"
+    "outputFile": "ARCHITECTURE.md",
+    "stereotype": "arch-assessor",
+    "prompt": "prompts/architecture.prompt.txt"
   }
 ]
 ```
 
-The `forEach` glob expands a single entry into one task per matched file, injecting a `currentFile` argument into the template context.
+The `forEach` field accepts a glob pattern. At job-creation time, `JobCreationService` walks the project root, matches every file against the pattern, and **clones** the `DPContentCreation` entry once per match—injecting the matched path into `args["currentFile"]`. This is how a single template entry produces one document per source file.
+
+### Execution flow
+
+```
+DocPipeCliApp.main()
+  → DocPipeArgsParser.parseArgs()
+  → DocPipeRunner.run()
+      → JobCreationService.readJobs()       // discover .dp/ dirs
+      → for each DPContentCreation:
+          ContentCreationService.createContent(task)
+            → PromptResolvingService.resolve()   // Handlebars + resolvers
+            → ContentUpdateRequiredController    // hash check
+            → LLMService.chat()                  // model call
+            → ContentFilter chain                // post-processing
+            → OutputSink (FileOutputSink)        // write file
+```
+
+Tasks are submitted to a `FixedThreadPool` (size configurable via `prjxp.docpipe.maxthreads`, default 5).
 
 ---
 
 ## How does the template resolution mechanism work?
 
-The `PromptResolvingService` uses the **Handlebars** templating engine. The resolution pipeline for a single `ContentCreationTask` is:
+Prompt resolution is handled by `PromptResolvingService`. It uses the **Handlebars** templating engine and treats every registered `TemplateResolver` bean as a Handlebars helper. The resolution pipeline is:
 
-1. **Read** the raw template file from `.dp/<prompt>` (e.g., `.dp/prompts/architecture.prompt.txt`).
-2. **Register** every `TemplateResolver` bean as a Handlebars helper (by its `getID()` and any `getAliases()`).
-3. **Compile** the template inline and **apply** it with the task's `args` map as the data context.
-4. **Return** the fully resolved prompt string.
+1. **Read** the raw template file from `.dp/<prompt-filename>`.
+2. **Register** all `TemplateResolver` implementations as named helpers (by `getID()` and any `getAliases()`).
+3. **Compile** the template inline (`handlebars.compileInline(...)`).
+4. **Apply** the template with the task's `args` map as the Handlebars context.
+5. **Return** the fully resolved prompt string.
 
-The `baseDir` passed to each resolver is the `.dp` configuration directory. Resolvers use it as the root for relative path resolution.
+### Template syntax example
 
-### Example: a prompt template
+A prompt template file (`.dp/prompts/src-doc.prompt.txt`):
 
 ```handlebars
-{{! .dp/prompts/architecture.prompt.txt }}
-You are a senior software architect. Analyze the following codebase and produce
-a concise architecture assessment covering: modules, key abstractions, data flow,
-and external dependencies.
+You are a technical documentation writer.
 
-Here is the complete source code:
+Here is the source file {{currentFile}}:
 
-{{src-dump "src/main/java" ending="java" scanSubs=true}}
+{{#src-dump "../src" ending="java" scanSubs=false}}
+{{/src-dump}}
 
-{{#if currentFile}}
-Focus specifically on: {{currentFile}}
-{{/if}}
-
-Output in Markdown. Do not wrap the result in a code fence.
+Write a concise API reference for the class above.
+Include: purpose, public methods, parameters, return types, and exceptions.
+Format the output as Markdown.
 ```
 
-When resolved, `{{src-dump ...}}` is replaced with the actual concatenated source of every `.java` file under `src/main/java`, each wrapped in a fenced code block. The `{{currentFile}}` helper (populated by the `forEach` expansion) injects the relative path of the file being documented.
+When the `forEach` glob matches `src/main/java/com/acme/OrderService.java`, the `currentFile` context entry is set to `src/main/java/com/acme/OrderService.java`, and the `src-dump` helper injects the actual file content. The final prompt sent to the LLM is a single, fully-resolved string.
 
-### Available built-in resolvers
+### Built-in resolvers
 
 | Helper ID | Aliases | Purpose |
 |-----------|---------|---------|
-| `src-dump` | `java-src-dump` | Dumps full source of matching files into fenced blocks |
-| `src-skeleton` | — | Dumps source with method bodies stripped (signature-only) |
-| `URL` | — | Reads and inlines the content of a file via a `file:` URL |
-| `groovy` | — | Executes an inline Groovy script; bindings: `dir`, `options`, `applicationContext`, `dpContext`, `currentFile` |
-| `gr` | — | Delegates block content to `GRPromptEnrichment` (golden-retriever) |
-| `mcp-project` | `mcpProject` | Injects MCP tool descriptions and active project name |
-| `currentFile` | — | Reads the file identified by the `currentFile` context entry |
+| `src-dump` | `java-src-dump` | Dumps raw source files (filtered by extension) into fenced code blocks |
+| `src-skeleton` | — | Dumps *skeletonized* source (implementation lines stripped) via `SourceSkeletonizer` |
+| `currentFile` | — | Reads the file identified by `args["currentFile"]` |
+| `groovy` | — | Executes an inline Groovy script with bindings (`dir`, `options`, `applicationContext`, `dpContext`, `currentFile`) |
+| `URL` | — | Reads a file referenced by a `file:` URL relative to the `.dp/` directory |
+| `gr` | — | Delegates to `GRPromptEnrichment` for project-specific enrichment |
+| `mcp-project` | `mcpProject` | Injects MCP tool descriptions and the active project name |
 
-### Hash-based update gating
-
-Before any LLM call, `ContentUpdateRequiredController` computes a SHA-256 hash of the resolved prompt and compares it against the value stored in `.dp/content-hashes.properties` (keyed by output file path). If the hash matches, the task is **skipped entirely**—no LLM call, no file write. This makes repeated runs idempotent and cheap.
+### Resolution code path
 
 ```java
-// Simplified logic inside ContentUpdateRequiredController
-String currentHash = sha256(resolvedPrompt);
-String storedHash  = readFromProperties(outputFile);
-if (storedHash == null || !storedHash.equals(currentHash)) {
-    updater.run();          // LLM call + file write
-    writeEntry(outputFile, currentHash);
+// PromptResolvingService.java (simplified)
+public String resolve(DPContentCreation dpcc, String promptTemplate, File cfgDir)
+        throws IOException {
+    Handlebars handlebars = new Handlebars();
+    handlebars.setStringParams(true);
+
+    for (var tr : templateResolvers) {
+        TRHelper trh = new TRHelper(cfgDir, tr);
+        handlebars.registerHelper(tr.getID(), trh);
+        for (String alias : tr.getAliases()) {
+            handlebars.registerHelper(alias, trh);
+        }
+    }
+
+    var template = handlebars.compileInline(promptTemplate);
+    return template.apply(dpcc.getArgs());
 }
 ```
+
+The `TRHelper` adapter wraps each `TemplateResolver.resolve(baseDir, context, options)` call and returns a `Handlebars.SafeString` (preventing HTML-escaping of the injected content). If a resolver throws, the exception is wrapped in a `TemplateException`.
+
+### Optional: storing the resolved prompt
+
+If `DPContentCreation.storePrompt` is set, the fully-resolved prompt is written to that path before the LLM call. This is useful for debugging or auditing what the model actually received.
 
 ---
 
 ## How can developers extend Doc|Pipe?
 
-The primary extension point is the **`TemplateResolver`** interface. Implement it, annotate the class with `@Component`, and Spring will inject it into `PromptResolvingService`, which registers it as a Handlebars helper automatically.
+Doc|Pipe is designed for open extension at two seams: **prompt-time** (via `TemplateResolver`) and **output-time** (via `ContentFilter`). Both are Spring-managed interfaces—implement the interface, annotate with `@Component`, and the framework auto-discovers your bean.
 
-### The interface
-
-```java
-public interface TemplateResolver {
-
-    /** Unique helper name used in Handlebars templates, e.g. "src-dump". */
-    String getID();
-
-    /** Optional alternative names, e.g. List.of("java-src-dump"). */
-    default List<String> getAliases() {
-        return List.of();
-    }
-
-    /**
-     * Resolves a value for injection into the template.
-     *
-     * @param baseDir   the .dp configuration directory (use as path root)
-     * @param context   the Handlebars data context (the DPContentCreation.args map)
-     * @param options   Handlebars Options: positional params via options.param(i),
-     *                  named params via options.hash("key", default),
-     *                  block content via options.fn.text()
-     * @return the string to splice into the template
-     */
-    String resolve(File baseDir, Object context, Options options) throws Exception;
-}
-```
-
-### Example: a custom resolver that lists directory entries
+### Extending prompt resolution: `TemplateResolver`
 
 ```java
+package com.acme.docpipe;
+
+import com.github.jknack.handlebars.Options;
+import de.spraener.prjxp.docpipe.prompt.TemplateResolver;
+import org.springframework.stereotype.Component;
+
+import java.io.File;
+import java.util.List;
+
 @Component
-public class DirListingResolver implements TemplateResolver {
+public class DependencyGraphResolver implements TemplateResolver {
 
     @Override
     public String getID() {
-        return "dir-listing";
+        return "dep-graph";
     }
 
     @Override
-    public String resolve(File baseDir, Object context, Options options) throws Exception {
-        String relPath = options.param(0).toString();
-        Path target = baseDir.toPath().getParent().resolve(relPath);
+    public List<String> getAliases() {
+        return List.of("dependencies");
+    }
 
-        StringBuilder sb = new StringBuilder();
-        try (Stream<Path> walk = Files.walk(target)) {
-            walk.filter(Files::isRegularFile)
-                .forEach(p -> sb.append(target.relativize(p)).append('\n'));
-        }
-        return sb.toString();
+    @Override
+    public String resolve(File baseDir, Object context, Options options)
+            throws Exception {
+        // baseDir is the .dp/ directory; its parent is the project root
+        File projectRoot = baseDir.getParentFile();
+        String path = options.param(0).toString(); // e.g. "pom.xml"
+
+        // ... read the build file, parse dependencies, return a formatted string
+        return "Dependencies for " + path + ":\n- org.springframework:spring-core:6.1.0\n- ...";
     }
 }
 ```
 
-Usage in a template:
+Usage in a Handlebars template:
 
 ```handlebars
-Project file inventory:
-{{dir-listing "src"}}
+{{dep-graph "pom.xml"}}
 ```
 
-### Other extension points
+Or via the alias:
 
-| Interface / Class | Purpose |
-|---|---|
-| `SourceSkeletonizer` | Pluggable logic to reduce source to signatures (used by `src-skeleton`). Implement `supports(File, String ending)` and `skeletonize(File)`. |
-| `ContentFilter` | Post-processing of LLM output. Implement `name()` and `filter(String)`. Reference by name in `filterList` (comma-separated). |
-| `OutputSink` | Abstraction over file writing. Swap for in-memory or network sinks in tests or custom deployments. |
-| `DPGroovyTool` | Utility object available inside `{{#groovy}}` blocks: `grep(rootDir, regex, consumer)` and `printFile(file)`. |
+```handlebars
+{{dependencies "build.gradle"}}
+```
 
-### Registering a new stereotype
+The `resolve` method receives:
 
-The `stereotype` field in `documents.json` maps to an LLM model via `KIChatProvider.getByStereotype(...)`. To use a new model, add a `PrjXPChatModelReference` entry to the project's `PrjXPConfig` (typically in `application.yml` or the `.env` file). No code change is required—only configuration.
+- **`baseDir`** – the `.dp/` configuration directory (its parent is the project root).
+- **`context`** – the Handlebars context object (typically the `DPContentCreation.args` map, which includes `currentFile` when `forEach` is active).
+- **`options`** – Handlebars `Options` for accessing positional params (`options.param(0)`) and named hash params (`options.hash("key", default)`).
+
+### Extending output post-processing: `ContentFilter`
+
+```java
+package com.acme.docpipe;
+
+import de.spraener.prjxp.docpipe.content.ContentFilter;
+import org.springframework.stereotype.Component;
+
+@Component
+public class StripLicenseHeader implements ContentFilter {
+
+    @Override
+    public String name() {
+        return "stripLicenseHeader";
+    }
+
+    @Override
+    public String filter(String content) {
+        // Remove a leading "/* ... */" block if present
+        if (content.startsWith("/*")) {
+            int end = content.indexOf("*/");
+            if (end > 0) {
+                return content.substring(end + 2).stripLeading();
+            }
+        }
+        return content;
+    }
+}
+```
+
+Reference it in `documents.json`:
+
+```json
+{
+  "outputFile": "README.md",
+  "stereotype": "doc-writer",
+  "prompt": "prompts/readme.prompt.txt",
+  "filterList": "noSurroundingCodeBlock,stripLicenseHeader"
+}
+```
+
+Filters are applied in the order listed (comma-separated). Unknown filter names are silently skipped.
+
+### The full pipeline per task
+
+```
+PromptResolvingService.resolve(task)
+    → ContentUpdateRequiredController.onUpdateRequired(prompt, task, updater)
+        → [hash matches? skip]
+        → LLMService.chat(task, prompt)
+        → ContentFilter chain (if filterList set)
+        → append ps (post-script suffix, if set)
+        → OutputSink.println(content)
+        → write hash to content-hashes.properties
+```
 
 ---
 
 ## What are the key benefits for team onboarding and system assessments?
 
-Doc|Pipe turns a project's **actual file structure and source code** into generated documentation artifacts in a single run. Concretely:
-
 ### Zero-time architecture assessments
 
-A single entry in `documents.json` with a `src-dump` or `src-skeleton` helper produces a complete, code-grounded architecture document. Because the prompt is built from the real source tree, the output reflects the code as it exists *now*—not a stale wiki page.
+A single `DPContentCreation` entry with a `src-dump` or `src-skeleton` helper can produce a full architecture document from the actual codebase:
 
 ```json
 {
-  "stereotype": "architect",
-  "prompt": "prompts/arch-assessment.prompt.txt",
-  "outputFile": "docs/architecture-assessment.md",
-  "filterList": "noSurroundingCodeBlock"
+  "outputFile": "docs/ARCHITECTURE.md",
+  "stereotype": "arch-assessor",
+  "prompt": "prompts/architecture.prompt.txt"
 }
 ```
 
-### Per-file documentation at scale
+```handlebars
+<!-- .dp/prompts/architecture.prompt.txt -->
+Analyze the following codebase and produce an architecture assessment.
 
-The `forEach` glob mechanism eliminates the need to enumerate files manually. Adding a new class to the source tree automatically generates (or regenerates) its documentation on the next run:
+{{src-dump "../src/main/java" ending="java"}}
+
+Cover:
+1. Module/package structure and responsibilities
+2. Key design patterns in use
+3. External dependencies and their roles
+4. Data flow between layers
+5. Technical debt observations
+
+Format as a structured Markdown document.
+```
+
+The `src-dump` helper walks the directory tree, reads every `.java` file, and injects them as fenced code blocks. The LLM receives the *actual* source—not a description—and produces a grounded assessment. No manual summarization required.
+
+### Per-file API documentation at scale
+
+The `forEach` glob eliminates the need to enumerate files:
 
 ```json
 {
   "forEach": "src/main/java/**/*.java",
-  "stereotype": "doc-writer",
-  "prompt": "prompts/class-doc.prompt.txt",
-  "outputDir": "docs/api",
   "outputFile": ".md",
-  "storePrompt": ".prompt.txt"
+  "outputDir": "docs/api",
+  "stereotype": "doc-writer",
+  "prompt": "prompts/src-doc.prompt.txt",
+  "filterList": "noSurroundingCodeBlock"
 }
 ```
 
-The `storePrompt` field writes the fully resolved prompt alongside the output, giving reviewers full transparency into what context the LLM received.
+For a project with 200 Java files, this single entry expands into 200 `ContentCreationTask` instances at job-creation time. Each task's `currentFile` arg is set to the relative path, and the `currentFile` resolver in the template reads the actual source. Output files are written as `docs/api/<BaseName>.md`.
 
-### Idempotent, incremental runs
+### Incremental regeneration (no wasted LLM calls)
 
-The SHA-256 hash cache means that a second run with no code or template changes performs **zero LLM calls**. Only files whose resolved prompt has changed trigger regeneration. This makes Doc|Pipe safe to wire into CI/CD pipelines or pre-commit hooks without incurring token costs for unchanged content.
+`ContentUpdateRequiredController` computes a SHA-256 hash of the *resolved prompt* before each LLM call. The hash is stored in `.dp/content-hashes.properties` keyed by output file path:
 
-### Parallel execution
+```properties
+# Generated by DocPipe - Do not modify manually
+docs/api/OrderService.md=a3f2b8c1...
+docs/api/PaymentGateway.md=7e91d4f0...
+docs/ARCHITECTURE.md=c04e2a1b...
+```
 
-`DocPipeRunner` submits all tasks to a fixed thread pool (configurable via `prjxp.docpipe.maxthreads`, default 5). For a project with 200 source files, the wall-clock time is bounded by the slowest LLM response, not the sum of all responses.
+On subsequent runs, if the prompt hash is unchanged (same template, same source files, same args), the LLM call is **skipped entirely**. Only files whose source or template changed trigger regeneration. This makes CI integration cheap: you can run Doc|Pipe on every commit and pay LLM costs only for files that actually changed.
 
-### In-process integration (hub mode)
+### Onboarding a new engineer
 
-When running inside the PrjXP hub (`prjxp.hub.enabled=true`), `DocPipeRunner.runForProject(ProjectDefinition)` executes the pipeline in-process, records outputs and failures in a `DocPipeRunResult`, and writes a JSON manifest (`.prjxp-data/docpipe/manifest.json`) that the hub consumes to embed generated documents. Failures throw `DocPipeRunException` rather than calling `System.exit`, making the pipeline composable within a larger application.
-
-### Onboarding checklist for a new team member
+A new team member can:
 
 1. Clone the repository.
-2. Ensure a `.dp/documents.json` exists (or create one).
-3. Run `java -jar docpipe.jar --project <name>`.
-4. Open `docs/`—architecture, data-model, and per-class docs are generated from the current source.
-5. Re-run after code changes; only affected documents are regenerated.
+2. Run `docpipe -p my-project` (or let the hub trigger it in-process).
+3. Browse the generated `docs/` directory for up-to-date architecture, API references, and data-model descriptions—grounded in the *current* source, not a stale wiki page.
 
-No manual writing, no stale content, no coordination overhead.
+The `DocPipeManifestWriter` writes a `.prjxp-data/docpipe/manifest.json` listing all generated file paths, which the PrjXP hub consumes to surface the documents in its UI.
+
+### In-process hub integration
+
+For IDE-embedded or web-based usage, `DocPipeRunner.runForProject(ProjectDefinition)` executes the same pipeline in-process:
+
+- No `System.exit`—failures throw `DocPipeRunException`.
+- A `DocPipeRunResult` collects outputs and failures in thread-safe lists.
+- The manifest is written in a `finally` block, so even a partial failure (e.g., one LLM timeout) still exposes the documents that *were* generated.
+
+```java
+// Hub-side invocation
+try {
+    docPipeRunner.runForProject(projectDef);
+} catch (DocPipeRunException e) {
+    // Partial results are still available via the manifest
+    log.warn("DocPipe run had failures: {}", e.getMessage());
+}
+```
+
+This allows the hub to embed generated documentation directly into its document viewer without a separate CLI step.
 
 _This document was generated with .dp and gemini-3-flash-preview_
 
