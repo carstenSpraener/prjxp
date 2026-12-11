@@ -306,6 +306,14 @@ public class HubProjectRegistry implements ProjectRegistry {
             oldDef.setMavenDependency(freshDef.getMavenDependency());
             oldDef.setGitUrl(freshDef.getGitUrl());
             oldDef.setGitToken(freshDef.getGitToken());
+            // Embedding profile (project-specific model / prompt)
+            oldDef.setEmbeddingModel(freshDef.getEmbeddingModel());
+            oldDef.setEmbeddingType(freshDef.getEmbeddingType());
+            oldDef.setEmbeddingApiBaseURL(freshDef.getEmbeddingApiBaseURL());
+            oldDef.setEmbeddingApiKey(freshDef.getEmbeddingApiKey());
+            oldDef.setEmbeddingDimension(freshDef.getEmbeddingDimension());
+            oldDef.setEmbeddingTimeout(freshDef.getEmbeddingTimeout());
+            oldDef.setEmbeddingQueryPrompt(freshDef.getEmbeddingQueryPrompt());
         }
     }
 

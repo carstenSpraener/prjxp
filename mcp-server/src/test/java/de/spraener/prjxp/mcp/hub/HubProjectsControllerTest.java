@@ -746,4 +746,55 @@ class HubProjectsControllerTest {
         assertThat(Files.readString(projectDir("alpha").resolve("prjxp.yaml"))).contains("embedDependencies: true");
         verify(orchestrator, never()).enqueue(anyString());   // embedDependencies change never triggers auto-reindex
     }
+
+    // ------------------------------------------------------------------ embedding profile
+
+    private static de.spraener.prjxp.mcp.ProjectUpdateRequest embeddingUpdate(
+            String model, String type, String url, String key, Integer dimension, Integer timeout, String prompt) {
+        return new de.spraener.prjxp.mcp.ProjectUpdateRequest(null, null, null, null, null, null,
+                model, type, url, key, dimension, timeout, prompt);
+    }
+
+    @Test
+    void updateProjectPersistsTheEmbeddingProfileWithoutAutoReindex() throws Exception {
+        registry.registerProject("alpha", projectDir("alpha"));
+
+        var result = controller.updateProject("alpha", embeddingUpdate(
+                "text-embedding-bge-m3", "OPEN_AI", "http://host:1234/v1", "${ALPHA_KEY}", 1024, 180, ""));
+
+        var def = registry.definitionOf("alpha");
+        assertThat(def.getEmbeddingModel()).isEqualTo("text-embedding-bge-m3");
+        assertThat(def.getEmbeddingApiKey()).isEqualTo("${ALPHA_KEY}");
+        assertThat(def.getEmbeddingDimension()).isEqualTo(1024);
+        assertThat(def.getEmbeddingQueryPrompt()).isEmpty();
+        assertThat(result.status()).isEqualTo("IMPORTING");
+        String yaml = Files.readString(projectDir("alpha").resolve("prjxp.yaml"));
+        assertThat(yaml).contains("embeddingModel: text-embedding-bge-m3");
+        assertThat(yaml).contains("embeddingQueryPrompt: \"\"");
+        verify(orchestrator, never()).enqueue(anyString());
+    }
+
+    @Test
+    void updateProjectWithBlankModelDropsTheOverride() throws Exception {
+        Path dir = projectDir("alpha");
+        Files.writeString(dir.resolve("prjxp.yaml"), "name: alpha\nembeddingModel: some-model\n");
+        registry.registerProject("alpha", dir);
+
+        controller.updateProject("alpha", embeddingUpdate("", null, null, null, null, null, null));
+
+        assertThat(registry.definitionOf("alpha").getEmbeddingModel()).isNull();
+        assertThat(Files.readString(dir.resolve("prjxp.yaml"))).doesNotContain("embeddingModel");
+    }
+
+    @Test
+    void updateProjectWithoutEmbeddingFieldsKeepsTheProfile() throws Exception {
+        Path dir = projectDir("alpha");
+        Files.writeString(dir.resolve("prjxp.yaml"), "name: alpha\nembeddingModel: some-model\n");
+        registry.registerProject("alpha", dir);
+
+        controller.updateProject("alpha", new de.spraener.prjxp.mcp.ProjectUpdateRequest(
+                null, "go", null, null, null, null));
+
+        assertThat(registry.definitionOf("alpha").getEmbeddingModel()).isEqualTo("some-model");
+    }
 }

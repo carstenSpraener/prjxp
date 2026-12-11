@@ -338,6 +338,13 @@ public class HubProjectsController {
                 if (request.chunoWhiteList() != null) def.setChunoWhiteList(request.chunoWhiteList());
                 if (request.tibedBatchSize() != null) def.setTibedBatchSize(request.tibedBatchSize());
                 if (request.fulltext() != null) def.setFulltext(request.fulltext());
+                if (request.embeddingModel() != null) def.setEmbeddingModel(request.embeddingModel());
+                if (request.embeddingType() != null) def.setEmbeddingType(request.embeddingType());
+                if (request.embeddingApiBaseURL() != null) def.setEmbeddingApiBaseURL(request.embeddingApiBaseURL());
+                if (request.embeddingApiKey() != null) def.setEmbeddingApiKey(request.embeddingApiKey());
+                if (request.embeddingDimension() != null) def.setEmbeddingDimension(request.embeddingDimension());
+                if (request.embeddingTimeout() != null) def.setEmbeddingTimeout(request.embeddingTimeout());
+                if (request.embeddingQueryPrompt() != null) def.setEmbeddingQueryPrompt(request.embeddingQueryPrompt());
             }
         }
 
@@ -372,6 +379,28 @@ public class HubProjectsController {
         // embedDependencies takes effect on the next reindex — deliberately NO orchestrator.enqueue here
         if (updates.embedDependencies() != null) def.setEmbedDependencies(updates.embedDependencies());
 
+        // Embedding profile: null = leave unchanged, "" for embeddingModel = drop the override
+        // (inherit again). The query prompt is intentionally NOT blank-normalized: "" is a
+        // meaningful value (models like bge-m3 must receive no prefix).
+        boolean embeddingModelChanged = false;
+        if (updates.embeddingModel() != null) {
+            String model = updates.embeddingModel().isBlank() ? null : updates.embeddingModel();
+            embeddingModelChanged = !java.util.Objects.equals(model, def.getEmbeddingModel());
+            def.setEmbeddingModel(model);
+        }
+        if (updates.embeddingType() != null) {
+            def.setEmbeddingType(updates.embeddingType().isBlank() ? null : updates.embeddingType());
+        }
+        if (updates.embeddingApiBaseURL() != null) {
+            def.setEmbeddingApiBaseURL(updates.embeddingApiBaseURL().isBlank() ? null : updates.embeddingApiBaseURL());
+        }
+        if (updates.embeddingApiKey() != null) {
+            def.setEmbeddingApiKey(updates.embeddingApiKey().isBlank() ? null : updates.embeddingApiKey());
+        }
+        if (updates.embeddingDimension() != null) def.setEmbeddingDimension(updates.embeddingDimension());
+        if (updates.embeddingTimeout() != null) def.setEmbeddingTimeout(updates.embeddingTimeout());
+        if (updates.embeddingQueryPrompt() != null) def.setEmbeddingQueryPrompt(updates.embeddingQueryPrompt());
+
         // Persist changes to YAML file
         configParser.save(entry.getRootDir(), def);
 
@@ -381,6 +410,11 @@ public class HubProjectsController {
         // Re-index if rootDir changed
         if (updates.rootDir() != null && !updates.rootDir().equals(oldRootDir)) {
             orchestrator.enqueue(name);
+        }
+        if (embeddingModelChanged) {
+            // Deliberate: no automatic reindex. The mismatch guard reports the project as
+            // not searchable until the operator starts the reindex (same policy as fulltext).
+            log.info("Embedding model of project '{}' changed — a full reindex is required", name);
         }
 
         return new ProjectInfo(
