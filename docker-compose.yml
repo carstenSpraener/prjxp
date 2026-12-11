@@ -83,6 +83,12 @@ services:
       EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-http://host.docker.internal:1234/v1}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-mxbai-embed-large-v1}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-dummy}
+      # Vector-search threshold ladder (absolute cosine). The right start/floor
+      # depends on the embedding model's score scale (bge-m3 ~0.5-0.7, mxbai
+      # ~0.85+). Defaults here are the mxbai-calibrated ones; override in .env
+      # for a lower-scoring model (e.g. bge-m3: 0.70 / 0.55).
+      PRJXP_MCP_VECTOR_START_SCORE: ${PRJXP_MCP_VECTOR_START_SCORE:-0.95}
+      PRJXP_MCP_VECTOR_MIN_SCORE: ${PRJXP_MCP_VECTOR_MIN_SCORE:-0.80}
       # CORS origins for the REST API (comma-separated, NO spaces). Browsers send an
       # Origin header on POST/PUT/DELETE — non-matching origins are rejected with 403.
       # Add your public hostname when deploying behind a reverse proxy, e.g.
