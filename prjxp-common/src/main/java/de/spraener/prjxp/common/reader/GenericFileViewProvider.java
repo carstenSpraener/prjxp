@@ -47,10 +47,22 @@ public class GenericFileViewProvider implements FileViewProvider {
             }
         }
 
-        // 4. Join emitted contents with "\n"; return the result ("" if nothing emitted)
-        return emitted.stream()
-                .map(PxChunk::getContent)
-                .collect(Collectors.joining("\n"));
+        // 4. Join without inventing line breaks. A chunker whose parts concatenate losslessly
+        //    (the invariant ReaderSupport.combineUnits relies on) already carries the separator;
+        //    adding one per unit put an extra blank line at every unit boundary - a 95-unit
+        //    chapter came back with 94 lines too many. Chunkers that do not carry the newline
+        //    still get exactly one.
+        StringBuilder out = new StringBuilder();
+        for (PxChunk unit : emitted) {
+            String content = unit.getContent();
+            if (out.length() > 0
+                    && out.charAt(out.length() - 1) != '\n'
+                    && !content.startsWith("\n")) {
+                out.append('\n');
+            }
+            out.append(content);
+        }
+        return out.toString();
     }
 
     private record Range(int from, int to) {
