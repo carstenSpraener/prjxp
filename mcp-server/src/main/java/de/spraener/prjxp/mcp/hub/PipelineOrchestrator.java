@@ -453,9 +453,10 @@ public class PipelineOrchestrator implements ImportHandler {
                     ? runEnrichment(name, enrichmentModelOf(def))
                     : null;
 
-            // The index is now built with the project's model: record it (clears a drift warning
-            // after a reindex, and lets the next drift be detected).
-            if (run.isLiveUpdate() || run.retriggersScheduled() == 0) {
+            // Only a FULL (re)build may claim the whole index was produced with the project's
+            // model. A live update re-embeds just the changed files — stamping the meta there
+            // would falsely vouch for the thousands of untouched vectors still in the index.
+            if (!run.isLiveUpdate() && run.retriggersScheduled() == 0) {
                 registry.recordIndexMeta(name);
             }
 
