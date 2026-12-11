@@ -9,6 +9,7 @@ import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -86,10 +87,6 @@ public class MathematicsChunker implements PxChunker {
             "exercise", "exercise",
             "remark", "remark");
     private static final Set<String> PROOF_ENVS = Set.of("proof");
-    /** Any statement environment, used to count what a part left open. */
-    private static final Pattern STATEMENT_ENV = Pattern.compile(
-            "\\\\(begin|end)\\{(thm|theorem|defn|definition|lemma|prop|proposition|cor|corollary"
-                    + "|proof|example|exercise|remark)}");
     /** {@code \label{thm:arch}} — the only stable identifier, numbering is generated at compile time. */
     private static final Pattern LABEL = Pattern.compile("\\\\label\\{([^}]+)}");
     private static final Pattern MARKER = Pattern.compile(
@@ -304,56 +301,67 @@ public class MathematicsChunker implements PxChunker {
     /**
      * Sets {@code kind}/{@code theorem_id} per part.
      *
-     * <p>A long statement is split by the hard size cap, so most parts of a real textbook are
-     * <em>continuations</em> that carry no marker of their own. They are recognised
-     * structurally: a part whose preceding text left a statement environment open (or that
-     * directly follows a marked statement) belongs to that statement and inherits its kind
-     * and id. Without this, half of a 2 000-chunk corpus degrades to {@code kind=text} and a
-     * "show me the theorem" filter returns fragmentary prose.
+     * <p>Membership is decided by <b>structure, not neighbourhood</b>: a part belongs to the
+     * innermost statement environment that is still open when it starts. Environments are
+     * tracked per line, because a statement may begin in the middle of a part (the preceding
+     * {@code \end{myfigureht}} is the first line, {@code \begin{example}} follows) - and that
+     * statement still owns everything up to its {@code \end{...}}.
      *
-     * <p>Inheritance deliberately does not chain: only a part that starts a statement can
-     * hand its identity on, so a long commentary after {@code \end{proof}} does not end up
-     * labelled as the theorem.
+     * <p>Membership is <b>linear</b>: a part belongs to the last statement that opened before
+     * it, and a new statement starts a new unit. No stack, no environment matching - a proof
+     * therefore stays with its theorem, commentary stays with the statement it comments on,
+     * and a chapter's leading text belongs to nothing.
+     *
+     * <p>Invariant: <b>chunk ids partition the file.</b> Two disjoint regions never share an
+     * id, and one statement's parts all share one. The reader
+     * ({@code ReaderSupport.combineUnits}) groups by id to rebuild the file, so an id covering
+     * two regions silently reorders and drops text. A statement without a {@code \label}
+     * therefore gets a synthetic {@code <kind>@<line>} - it must not borrow the label of the
+     * statement before it, which is how six chunks from two sections once shared one id.
+     *
+     * <p>A label only identifies a unit where a statement actually <em>opens</em>. A label in a
+     * figure caption ({@code \caption{...\label{figratseq}}}) names the figure, not a theorem.
      */
     private static void annotate(List<PxChunk> parts) {
-        String lastTheoremId = null;
-        String previousKind = "text";
-        boolean previousMarked = false;
-        int openEnvs = 0;
+        Map<String, String> kindById = new HashMap<>();
+        String currentId = null;
 
         for (PxChunk part : parts) {
-            String content = part.getContent();
-            String firstLine = firstNonBlankLine(content);
+            String firstLine = firstNonBlankLine(part.getContent());
             String ownKind = kindOf(firstLine);
             boolean marked = !"text".equals(ownKind);
-            // Still inside a statement that the size cap cut open.
-            boolean continues = openEnvs > 0 || (previousMarked && !"text".equals(previousKind));
 
-            String kind = marked ? ownKind : (continues ? previousKind : "text");
-            String theoremId = idOf(firstLine);
-            if (theoremId == null && (continues || marked)) {
-                theoremId = lastTheoremId;
+            if (startsStatement(firstLine)) {
+                String id = idOf(firstLine);
+                currentId = id != null ? id : ownKind + "@" + part.getFromLine();
+                kindById.putIfAbsent(currentId, ownKind);
             }
+
+            String kind = marked ? ownKind
+                    : (currentId == null ? "text" : kindById.getOrDefault(currentId, "text"));
+            String theoremId = currentId;
             if (theoremId != null) {
-                lastTheoremId = theoremId;
                 part.getMetadata().put(THEOREM_ID, theoremId);
+                kindById.putIfAbsent(theoremId, kind);
             }
             part.getMetadata().put(KIND, kind);
-
-            openEnvs = Math.max(0, openEnvs + statementEnvDelta(content));
-            previousKind = kind;
-            previousMarked = marked;
         }
     }
 
-    /** Net number of statement environments opened by this text (negative when it closes them). */
-    static int statementEnvDelta(String content) {
-        int delta = 0;
-        Matcher matcher = STATEMENT_ENV.matcher(content);
-        while (matcher.find()) {
-            delta += "begin".equals(matcher.group(1)) ? 1 : -1;
+    /**
+     * Whether this line opens a <em>statement</em> (theorem, definition, example, prose marker) —
+     * as opposed to a proof, which belongs to the statement before it and must not acquire an
+     * identity of its own.
+     */
+    private static boolean startsStatement(String line) {
+        if (line == null) {
+            return false;
         }
-        return delta;
+        String env = envName(line);
+        if (env != null) {
+            return MAJOR_ENVS.containsKey(env) || SOFT_ENVS.containsKey(env);
+        }
+        return MARKER.matcher(line).find();
     }
 
     /** The statement kind: env name mapped, prose marker lower-cased, else {@code text}. */

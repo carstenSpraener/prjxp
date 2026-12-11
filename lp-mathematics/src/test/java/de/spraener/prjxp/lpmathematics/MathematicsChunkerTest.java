@@ -1,6 +1,7 @@
 package de.spraener.prjxp.lpmathematics;
 
 import de.spraener.prjxp.common.model.PxChunk;
+import de.spraener.prjxp.common.reader.ReaderSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -10,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -145,11 +148,78 @@ class MathematicsChunkerTest {
                 .containsEntry(MathematicsChunker.THEOREM_ID, "4.1");
     }
 
+    /**
+     * The reader rebuilds a file with {@code ReaderSupport.combineUnits}, which groups chunks by
+     * id. Joining by part order checks a different function and cannot see two disjoint regions
+     * sharing one id - exactly the defect that made {@code readFile} serve a chapter with 218
+     * lines too few.
+     *
+     * <p>Invariant: <b>chunk ids partition the file.</b> Units cover it without overlap and
+     * without gaps, in line order.
+     */
+    private static void assertIdsPartitionTheFile(String name, File file, List<PxChunk> chunks)
+            throws IOException {
+        List<PxChunk> units = ReaderSupport.combineUnits(chunks);
+
+        String viaReader = units.stream()
+                .map(PxChunk::getContent)
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining());
+        assertThat(viaReader).as("%s: the reader must rebuild the file byte-identically", name)
+                .isEqualTo(content(file));
+
+        int coveredTo = 0;
+        for (PxChunk unit : units) {
+            int from = Integer.parseInt(unit.getFromLine());
+            int to = Integer.parseInt(unit.getToLine());
+            assertThat(from)
+                    .as("%s: id '%s' must not overlap or skip text", name, unit.getId())
+                    .isEqualTo(coveredTo + 1);
+            coveredTo = to;
+        }
+        assertThat(coveredTo).as("%s: the units cover the whole file", name)
+                .isEqualTo(Integer.parseInt(chunks.get(chunks.size() - 1).getToLine()));
+    }
+
+    /**
+     * With a small chunk size the commentary between the two unlabelled propositions becomes
+     * parts of its own, so the two propositions are no longer adjacent. A chunker that hands the
+     * identity over across a statement boundary then produces an id covering both propositions
+     * with a foreign region in between, and the reader reorders the text.
+     */
+    @Test
+    void idsPartitionTheFileEvenWithUnlabeledStatementsAndInterleavedText() throws IOException {
+        File file = fixture("unlabeled.tex");
+        List<PxChunk> chunks = new MathematicsChunker(600, 200).chunk(file).toList();
+
+        assertIdsPartitionTheFile("unlabeled.tex", file, chunks);
+    }
+
+    /**
+     * A statement without a {@code \label} still needs its own address. Before, it inherited the
+     * id of the last <em>labelled</em> statement - on the real textbook six chunks spanning two
+     * different sections all carried {@code #exercise:smoothingout}, and the reader (which groups
+     * by id) spliced them into one unit and lost 218 lines of the chapter.
+     */
+    @Test
+    void anUnlabeledStatementGetsItsOwnId() {
+        List<PxChunk> chunks = chunk(fixture("unlabeled.tex"));
+
+        List<String> ids = chunks.stream()
+                .filter(c -> "proposition".equals(c.getMetadata().get(MathematicsChunker.KIND)))
+                .map(PxChunk::getId)
+                .distinct()
+                .toList();
+
+        assertThat(ids).hasSize(2);
+        assertThat(ids).allSatisfy(id -> assertThat(id).contains("#proposition@"));
+    }
+
     // ---- invariants ----
 
     @Test
     void keepsPartsLosslessAndContiguous() throws IOException {
-        for (String name : List.of("analysis.tex", "plain.md", "displaymath.tex")) {
+        for (String name : List.of("analysis.tex", "plain.md", "displaymath.tex", "unlabeled.tex")) {
             File file = fixture(name);
             String original = content(file);
 
@@ -166,6 +236,8 @@ class MathematicsChunkerTest {
                 assertThat(to).isGreaterThanOrEqualTo(from);
                 expectedNextLine = to + 1;
             }
+
+            assertIdsPartitionTheFile(name, file, chunks);
         }
     }
 

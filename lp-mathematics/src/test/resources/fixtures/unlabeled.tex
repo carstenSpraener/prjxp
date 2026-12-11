@@ -1,0 +1,48 @@
+\section{Statements without labels}
+
+\begin{lemma} \label{lem:first}
+Every positive real has a positive square root.
+\end{lemma}
+
+\begin{prop}
+Let $x > 0$. Then $\nicefrac{1}{x} > 0$.
+\end{prop}
+
+\begin{proof}
+Immediate from the order axioms.
+\end{proof}
+
+This paragraph is running commentary and nothing else. It is deliberately long enough to
+become a part of its own, because a text part only breaks at a paragraph boundary once it
+has reached the minimum size, and the buffer has to be large enough by then. A real
+textbook has exactly this shape: a labelled statement, then unlabelled ones, with
+commentary in between that turns into a part of its own. Without such an interleaving
+part, all the chunks of one id would stay contiguous and a wrong id would be invisible:
+the reader would simply concatenate them in file order and produce the right text. It is
+the interleaving that makes a shared id destructive, because the unit is then placed by
+its first line and the interleaved text is appended after it.
+
+The next paragraph does the same, so that a second pure text part exists between the two
+propositions. Only when a text part follows a text part does the chunker stop inheriting
+the identity of the statement above; a part that directly follows a statement always
+continues it. So the corpus needs at least two consecutive commentary parts before the
+next statement, and this paragraph is the first of them. Nothing in it refers to a
+theorem, a definition or a proof, and it carries no mathematics whatsoever - it exists
+only to occupy a part of the file between two statements.
+
+A last paragraph closes the commentary and is followed by the second proposition. It is
+the second pure text part, which is what makes the interleaving observable: the first
+proposition opens an identity, the text parts follow it, and the second proposition
+closes the same identity again, with the text parts sitting in between. A chunker that
+hands the identity over across a statement boundary therefore produces two disjoint
+regions with one id and a third region in the middle, which is the exact defect that the
+real textbook showed: six chunks from two different sections all carrying the id of a
+single exercise that appears eighty lines earlier.
+
+\begin{prop}
+Let $x > 0$. Then there is a $y > 0$ with $y^2 = x$.
+\end{prop}
+
+\begin{proof}
+The set $\{ z > 0 : z^2 < x \}$ is nonempty and bounded, so it has a supremum.
+\end{proof}

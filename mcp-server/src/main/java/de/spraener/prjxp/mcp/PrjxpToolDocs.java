@@ -24,11 +24,12 @@ public final class PrjxpToolDocs {
             """;
 
     public static final String GREP = """
-            Find a known text and get the files that contain it (grep -l), ranked by hit count.
-            mode=substring (default) | exact (whole word) | regex. Use it for identifiers, error
-            strings and call sites; use vectorSearch when you only know the concept.
-            contentLevel=lines adds file:line and the matching line. Tests default on; limit
-            defaults to 20 files.
+            Find a known text and get file:line plus the matching line (grep -n), ranked by hit
+            count. A unit-addressed hit also shows its [#unit], which with the file is the
+            chunk id for readChunks. mode=substring (default) | exact (whole word) | regex. Use
+            it for identifiers, error strings and call sites; use vectorSearch when you only
+            know the concept. contentLevel=names returns the file list only. Tests default on;
+            limit defaults to 20 hits.
             """;
 
     public static final String READ_FILE = """

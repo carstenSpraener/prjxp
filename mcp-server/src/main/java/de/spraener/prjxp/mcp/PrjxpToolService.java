@@ -383,15 +383,29 @@ public class PrjxpToolService {
      * FULL, so a typo cannot escalate to the most expensive mode. {@code lines} (also {@code full})
      * asks for the anchored {@code file:line} hits.
      */
+    /**
+     * {@code grep -n} is the model, not {@code grep -l}: a caller who searches for a known text
+     * almost always needs the location next, and a bare file list forces a second, expensive
+     * pass over the file. The file list stays available as {@code contentLevel=names}.
+     */
     public static ContentLevel resolveGrepLevel(String contentLevel) {
         if (contentLevel == null || contentLevel.isBlank()) {
-            return ContentLevel.NAMES;
+            return ContentLevel.FULL;
         }
         String value = contentLevel.trim().toLowerCase(Locale.ROOT);
         if (value.startsWith("line") || value.equals("full") || value.equals("snippet")) {
             return ContentLevel.FULL;
         }
         return ContentLevel.NAMES;
+    }
+
+    /** The part after the last {@code #} of a unit-addressed chunk id, or null. */
+    private static String unitSuffix(String chunkId) {
+        if (chunkId == null) {
+            return null;
+        }
+        int hash = chunkId.lastIndexOf('#');
+        return hash < 0 || hash == chunkId.length() - 1 ? null : chunkId.substring(hash + 1);
     }
 
     private String renderMatches(String query, GrepMode mode, GrepResult result) {
@@ -412,6 +426,13 @@ public class PrjxpToolService {
             }
             if (hit.snippet() != null && !hit.snippet().isBlank()) {
                 sb.append(": ").append(hit.snippet());
+            }
+            // The id turns a location into an address: <file>#<unit> names the statement/method
+            // the line belongs to, so readChunks follows without a second guess. Code ids carry
+            // no '#', so only unit-addressed (prose) hits show the suffix.
+            String unit = unitSuffix(hit.chunkId());
+            if (unit != null) {
+                sb.append("   [#").append(unit).append(']');
             }
             sb.append('\n');
         }

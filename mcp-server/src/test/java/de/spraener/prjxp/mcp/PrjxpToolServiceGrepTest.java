@@ -26,8 +26,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * The grep surface follows "search returns references, read returns content": the default answer is
- * the grepped file list (grep -l), the matching line is opt-in.
+ * The grep surface follows {@code grep -n}, not {@code grep -l}: a caller who knows a text needs
+ * its location, so {@code file:line} is the default. The bare file list stays available as
+ * {@code contentLevel=names}.
  */
 @ExtendWith(MockitoExtension.class)
 class PrjxpToolServiceGrepTest {
@@ -62,19 +63,50 @@ class PrjxpToolServiceGrepTest {
         lenient().when(sourceTypeFilter.mimeFilters(any())).thenReturn(java.util.Map.of());
     }
 
+    /**
+     * grep -n is the model. Returning only file names forced a second, expensive pass over the
+     * file: finding one theorem in a 4 800-line chapter took 40 ranged reads.
+     */
     @Test
-    void grepDefaultsToTheFileListWithoutLines() {
+    void grepDefaultsToFileLineAndTheMatchingLine() {
+        SearchHit hit = new SearchHit("a/A.java", 0.0, "a/A.java", 10, 10, "public void run()", "grep", Map.of());
+        when(grepSearchService.searchMatches(eq("run"), eq("p"), isNull(), anyInt(), anyBoolean(), eq(GrepMode.SUBSTRING)))
+                .thenReturn(new GrepResult(List.of(hit), 1, null));
+
+        String out = service.grep("run", "p", null, null, 20, true, null);
+
+        assertThat(out).isEqualTo("1 hit(s) for \"run\" (mode=substring):\na/A.java:10: public void run()\n");
+        // grep is counted by GrepSearchService, not here — no double counting
+        verifyNoInteractions(queryStats);
+    }
+
+    /**
+     * A unit-addressed hit carries the statement in its id ({@code <file>#<label>}). Printing the
+     * suffix turns the location into an address: file + '#' + unit is the readChunks id.
+     */
+    @Test
+    void grepShowsTheUnitOfAUnitAddressedHit() {
+        SearchHit hit = new SearchHit("ch-der.tex#thm:mvt", 0.0, "ch-der.tex", 3485, 3485,
+                "\\begin{thm}[Mean value theorem]", "grep", Map.of());
+        when(grepSearchService.searchMatches(eq("mean value"), eq("p"), isNull(), anyInt(), anyBoolean(),
+                eq(GrepMode.SUBSTRING))).thenReturn(new GrepResult(List.of(hit), 1, null));
+
+        String out = service.grep("mean value", "p", null, null, 20, true, null);
+
+        assertThat(out).contains("ch-der.tex:3485: \\begin{thm}[Mean value theorem]   [#thm:mvt]");
+    }
+
+    @Test
+    void grepWithNamesReturnsTheFileListWithoutLines() {
         when(grepSearchService.searchFiles(eq("run"), eq("p"), isNull(), anyInt(), anyBoolean(), eq(GrepMode.SUBSTRING)))
                 .thenReturn(new GrepResult(List.of(fileHit("a/A.java"), fileHit("b/B.java")), 2, null));
 
-        String out = service.grep("run", "p", null, null, 20, true, null);
+        String out = service.grep("run", "p", null, null, 20, true, "names");
 
         assertThat(out).contains("a/A.java");
         assertThat(out).contains("b/B.java");
         assertThat(out).doesNotContain(":12");
         verify(grepSearchService).searchFiles(eq("run"), eq("p"), isNull(), eq(20), eq(true), eq(GrepMode.SUBSTRING));
-        // grep is counted by GrepSearchService, not here — no double counting
-        verifyNoInteractions(queryStats);
     }
 
     @Test
@@ -82,7 +114,7 @@ class PrjxpToolServiceGrepTest {
         when(grepSearchService.searchFiles(anyString(), anyString(), isNull(), anyInt(), anyBoolean(),
                 eq(GrepMode.SUBSTRING))).thenReturn(new GrepResult(List.of(), 0, null));
 
-        String out = service.grep("zzz", "p", null, null, 20, true, null);
+        String out = service.grep("zzz", "p", null, null, 20, true, "names");
 
         assertThat(out).contains("No matches for \"zzz\"");
     }
