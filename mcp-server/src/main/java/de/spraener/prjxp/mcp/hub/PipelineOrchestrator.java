@@ -453,6 +453,12 @@ public class PipelineOrchestrator implements ImportHandler {
                     ? runEnrichment(name, enrichmentModelOf(def))
                     : null;
 
+            // The index is now built with the project's model: record it (clears a drift warning
+            // after a reindex, and lets the next drift be detected).
+            if (run.isLiveUpdate() || run.retriggersScheduled() == 0) {
+                registry.recordIndexMeta(name);
+            }
+
             if (run.isLiveUpdate()) {
                 registry.setStatus(name, ProjectStatus.READY, enrichmentWarning);   // stays searchable; no reindex status churn
                 registry.entry(name).ifPresent(e -> e.setRescanRequested(true));   // scheduler rescans <= 30 s (Phase 04)

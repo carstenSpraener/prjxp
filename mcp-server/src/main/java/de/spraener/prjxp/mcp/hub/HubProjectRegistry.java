@@ -184,6 +184,22 @@ public class HubProjectRegistry implements ProjectRegistry {
         }
     }
 
+    /**
+     * Records the model/dimension the project's index was just built with (after a successful
+     * full reindex, live update or embedding import) and re-evaluates the drift guard.
+     */
+    public void recordIndexMeta(String name) {
+        ProjectEntry entry = projects.get(name);
+        IndexMetaStore metaStore = indexMetaStore();
+        if (entry == null || entry.getProfile() == null || metaStore == null) {
+            return;
+        }
+        metaStore.write(name, new IndexEmbeddingMeta(entry.getProfile().modelName(),
+                entry.getProfile().dimension(), (int) luceneStore.countByProject(name),
+                java.time.Instant.now().toString()));
+        recheckEmbeddingMismatch(entry);
+    }
+
     /** The meta store for the configured index path, or null when no index path is configured. */
     private IndexMetaStore indexMetaStore() {
         if (cfg.getEmbeddingStoreLucene() == null) {

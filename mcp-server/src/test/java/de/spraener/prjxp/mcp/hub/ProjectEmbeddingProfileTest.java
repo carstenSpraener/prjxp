@@ -158,6 +158,21 @@ class ProjectEmbeddingProfileTest {
     }
 
     @Test
+    void recordingTheIndexMetaClearsADriftAndWritesTheProjectModel() throws Exception {
+        registry.registerProject("rec", projectDir("rec", "embeddingModel: project-model\n"));
+        IndexMetaStore metaStore = new IndexMetaStore(Path.of(cfg.getEmbeddingStoreLucene().getIndexPath()));
+        metaStore.write("rec", new IndexEmbeddingMeta("other-model", DIMENSION, 1, "t"));
+        registry.refreshStats("rec");
+        assertThat(registry.entry("rec").orElseThrow().isEmbeddingMismatch()).isTrue();
+
+        registry.recordIndexMeta("rec");
+
+        assertThat(metaStore.read("rec")).map(IndexEmbeddingMeta::model).contains("project-model");
+        assertThat(registry.entry("rec").orElseThrow().isEmbeddingMismatch()).isFalse();
+        assertThat(registry.isSearchable("rec")).isFalse();   // READY is still set by the pipeline
+    }
+
+    @Test
     void aMissingMetaIsOnlyAWarning() throws Exception {
         registry.registerProject("legacy", projectDir("legacy", ""));
 

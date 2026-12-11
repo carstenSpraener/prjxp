@@ -275,6 +275,7 @@ public class HubProjectsController {
         }
 
         log.info("Imported {} pre-embedded chunks for project '{}'", importedCount, name);
+        recordImportedIndexMeta(name);
         hubRegistry.refreshStats(name);   // the index just changed — refresh the in-memory stats for the Web UI
         orchestrator.publishLiveJsonl(name, allRecords, System.currentTimeMillis());   // single-source rule (no-op for SNAPSHOT)
         return ResponseEntity.ok("Imported " + importedCount + "/" + allRecords.size() + " chunks for project '" + name + "'");
@@ -313,6 +314,11 @@ public class HubProjectsController {
 
         luceneStore.addAll(embeddings, segments);
         return batch.size();
+    }
+
+    /** Records the model an imported index was built with (same contract as a reindex). */
+    private void recordImportedIndexMeta(String projectName) {
+        hubRegistry.recordIndexMeta(projectName);
     }
 
     /** Creates a new project from request body. */
