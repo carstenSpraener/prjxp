@@ -358,6 +358,53 @@ describe('ProjectsComponent', () => {
     );
   });
 
+  // ------------------------------------------------------------------ embedding profile
+
+  it('onYamlSave() sends the whole embedding profile when a model is declared', () => {
+    const config: PrjxpYamlConfig = {
+      name: 'project-a',
+      embeddingModel: 'text-embedding-bge-m3',
+      embeddingType: 'OPEN_AI',
+      embeddingDimension: 1024,
+      embeddingQueryPrompt: ''
+    };
+
+    component.onYamlSave(config);
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({
+        embeddingModel: 'text-embedding-bge-m3',
+        embeddingType: 'OPEN_AI',
+        embeddingDimension: 1024,
+        embeddingQueryPrompt: ''
+      })
+    );
+  });
+
+  it('onYamlSave() sends no embedding fields when the project inherits the global model', () => {
+    const config: PrjxpYamlConfig = { name: 'project-b' };
+
+    component.onYamlSave(config);
+
+    const payload = mockService.updateProject.mock.calls.at(-1)[1];
+    expect('embeddingModel' in payload).toBe(false);
+    expect('embeddingQueryPrompt' in payload).toBe(false);
+  });
+
+  it('onYamlSave() drops an existing override when switched back to the global model', () => {
+    component.projects.set([
+      { name: 'project-a', status: 'READY', embeddingModelDeclared: 'own-model' }
+    ]);
+
+    component.onYamlSave({ name: 'project-a' });
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({ embeddingModel: '' })
+    );
+  });
+
   // ------------------------------------------------------------------ GitHub import / update flow (Phase 04)
 
   it('onImportGithubClick() should open the import dialog', () => {

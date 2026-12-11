@@ -41,6 +41,12 @@ public record ProjectInfo(
     , String embeddingModelIndexed
     // True when configured and indexed model differ — search is blocked until a reindex
     , Boolean embeddingModelMismatch
+    // The remaining declared profile values (null = inherit). The API key is never exposed.
+    , String embeddingTypeDeclared
+    , String embeddingApiBaseURLDeclared
+    , Integer embeddingDimensionDeclared
+    , Integer embeddingTimeoutDeclared
+    , String embeddingQueryPromptDeclared
 ) {
     /**
      * Live-update freshness block for LIVE projects: {@code status} is {@code IDLE} (up to date,
@@ -55,7 +61,8 @@ public record ProjectInfo(
     /** Backward-compatible constructor for existing code. */
     public ProjectInfo(String name, String status, String lastError) {
         this(name, status, null, lastError, 0L, 0L, 0, null, null, null, null, null, false, "IDLE", 0,
-                null, null, null, null, null, null, null, null, null, null, false);
+                null, null, null, null, null, null, null, null, null, null, false,
+                null, null, null, null, null);
     }
 
     /** Constructor with stats but no YAML config (uses defaults). */
@@ -63,6 +70,7 @@ public record ProjectInfo(
                        Long chunkCount, Long embeddingCount, Integer fileCount) {
         this(name, status, kind, lastError, chunkCount, embeddingCount, fileCount,
               null, null, null, null, null, false, "IDLE", 0,
-              null, null, null, null, null, null, null, null, null, null, false);
+              null, null, null, null, null, null, null, null, null, null, false,
+              null, null, null, null, null);
     }
 }

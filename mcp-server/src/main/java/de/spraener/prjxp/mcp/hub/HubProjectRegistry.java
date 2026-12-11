@@ -646,7 +646,12 @@ public class HubProjectRegistry implements ProjectRegistry {
                         def.getEmbeddingModel(),
                         e.getProfile() == null ? null : e.getProfile().modelName(),
                         e.getIndexedModel(),
-                        e.isEmbeddingMismatch()
+                        e.isEmbeddingMismatch(),
+                        def.getEmbeddingType(),
+                        def.getEmbeddingApiBaseURL(),
+                        def.getEmbeddingDimension(),
+                        def.getEmbeddingTimeout(),
+                        def.getEmbeddingQueryPrompt()
                     );
                 })
                 .toList();

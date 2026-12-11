@@ -173,7 +173,7 @@ public class EmbeddedArchiveImporter {
 
         return new ProjectInfo(name, "IMPORTING", null, null, 0L, 0L, 0,
                 null, null, null, null, jsonlBasename, false, "IDLE", 0, null, null, null, null, null, null, null,
-                null, null, null, false);
+                null, null, null, false, null, null, null, null, null);
     }
 
     // ------------------------------------------------------------------ JSONL validation

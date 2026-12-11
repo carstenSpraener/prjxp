@@ -360,7 +360,7 @@ public class HubProjectsController {
 
         return new ProjectInfo(request.name(), "IMPORTING", kind.name(), null, 0L, 0L, 0,
             null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
-            null, null, null, false);
+            null, null, null, false, null, null, null, null, null);
     }
 
     /** Updates an existing project's configuration. */
@@ -436,7 +436,12 @@ public class HubProjectsController {
             def.getEmbeddingModel(),
             entry.getProfile() == null ? null : entry.getProfile().modelName(),
             entry.getIndexedModel(),
-            entry.isEmbeddingMismatch()
+            entry.isEmbeddingMismatch(),
+            def.getEmbeddingType(),
+            def.getEmbeddingApiBaseURL(),
+            def.getEmbeddingDimension(),
+            def.getEmbeddingTimeout(),
+            def.getEmbeddingQueryPrompt()
         );
     }
 
@@ -458,7 +463,7 @@ public class HubProjectsController {
         String projectName = fileName.replaceFirst("\\.[^.]+$", "");
         return new ProjectInfo(projectName, "IMPORTING", null, null, 0L, 0L, 0,
             null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
-            null, null, null, false);
+            null, null, null, false, null, null, null, null, null);
     }
 
     /** Uploads a pre-embedded archive (JSONL, GZ, TGZ, ZIP) for import. */
