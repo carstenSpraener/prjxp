@@ -37,6 +37,14 @@
   border: 1px solid rgba(138, 43, 226, 0.5);
 }
 
+.badge-embedding {
+  background: rgba(0, 191, 255, 0.18);
+  color: #4dd2ff;
+  border: 1px solid rgba(0, 191, 255, 0.45);
+  text-transform: none;
+  font-weight: 600;
+}
+
 .status-ready {
   background: rgba(0, 255, 128, 0.2);
   color: #00ff80;

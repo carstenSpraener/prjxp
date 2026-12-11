@@ -154,6 +154,27 @@ class SignatureBatchTest {
         assertThat(metadata(projectChunks("p"), "a")).doesNotContainKey(CLUSTER_KEYWORDS_FIELD);
     }
 
+    @Test
+    void runReportsProgressToListener() throws IOException {
+        addChunk("p", "a", "jta jta jta connection pool", null);
+        addChunk("p", "b", "hikari hikari datasource pooling", null);
+
+        List<int[]> updates = new java.util.ArrayList<>();
+        batch.run("p", store, (done, total) -> updates.add(new int[]{done, total}));
+
+        assertThat(updates).isNotEmpty();
+        assertThat(updates).allSatisfy(u -> assertThat(u[1]).as("total = chunk count").isEqualTo(2));
+        assertThat(updates.get(updates.size() - 1)[0])
+                .as("final tick done == total").isEqualTo(updates.get(updates.size() - 1)[1]);
+    }
+
+    @Test
+    void nullListenerIsTolerated() throws IOException {
+        addChunk("p", "a", "jta jta jta connection pool", null);
+
+        assertThatCode(() -> batch.run("p", store, null)).doesNotThrowAnyException();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private void addChunk(String project, String id, String content, String leidenCluster) {

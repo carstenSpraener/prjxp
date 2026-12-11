@@ -503,4 +503,89 @@ class ProjectConfigFileParserTest {
 
         assertThat(Files.readString(projectDir.resolve("prjxp.yaml"))).doesNotContain("gitToken");
     }
+
+    // ------------------------------------------------------------------ embedding profile
+
+    @Test
+    void embeddingProfileIsParsed() throws Exception {
+        Files.writeString(projectDir.resolve("prjxp.yaml"), """
+                name: mathematik
+                embeddingModel: text-embedding-bge-m3
+                embeddingType: OPEN_AI
+                embeddingApiBaseURL: http://host:1234/v1
+                embeddingApiKey: ${MATHE_KEY}
+                embeddingDimension: 1024
+                embeddingTimeout: 180
+                embeddingQueryPrompt: ""
+                """);
+
+        ProjectDefinition def = parser.parse(projectDir, "mathematik");
+
+        assertThat(def.getEmbeddingModel()).isEqualTo("text-embedding-bge-m3");
+        assertThat(def.getEmbeddingType()).isEqualTo("OPEN_AI");
+        assertThat(def.getEmbeddingApiBaseURL()).isEqualTo("http://host:1234/v1");
+        assertThat(def.getEmbeddingApiKey()).isEqualTo("${MATHE_KEY}");
+        assertThat(def.getEmbeddingDimension()).isEqualTo(1024);
+        assertThat(def.getEmbeddingTimeout()).isEqualTo(180);
+        assertThat(def.getEmbeddingQueryPrompt()).isEmpty();
+        assertThat(def.hasEmbeddingOverride()).isTrue();
+    }
+
+    @Test
+    void missingEmbeddingBlockLeavesEveryFieldNull() throws Exception {
+        Files.writeString(projectDir.resolve("prjxp.yaml"), "name: plain\n");
+
+        ProjectDefinition def = parser.parse(projectDir, "plain");
+
+        assertThat(def.getEmbeddingModel()).isNull();
+        assertThat(def.getEmbeddingType()).isNull();
+        assertThat(def.getEmbeddingApiBaseURL()).isNull();
+        assertThat(def.getEmbeddingApiKey()).isNull();
+        assertThat(def.getEmbeddingDimension()).isNull();
+        assertThat(def.getEmbeddingTimeout()).isNull();
+        assertThat(def.getEmbeddingQueryPrompt()).isNull();
+        assertThat(def.hasEmbeddingOverride()).isFalse();
+    }
+
+    @Test
+    void embeddingProfileRoundTripsIncludingTheEmptyQueryPrompt() throws Exception {
+        ProjectDefinition def = new ProjectDefinition();
+        def.setName("mathematik");
+        def.setEmbeddingModel("text-embedding-bge-m3");
+        def.setEmbeddingType("OPEN_AI");
+        def.setEmbeddingApiBaseURL("http://host:1234/v1");
+        def.setEmbeddingApiKey("${MATHE_KEY}");
+        def.setEmbeddingDimension(1024);
+        def.setEmbeddingTimeout(180);
+        def.setEmbeddingQueryPrompt("");
+
+        parser.save(projectDir, def);
+        String file = Files.readString(projectDir.resolve("prjxp.yaml"));
+
+        assertThat(file).contains("embeddingQueryPrompt: \"\"");
+        ProjectDefinition reparsed = parser.parse(projectDir, "mathematik");
+        assertThat(reparsed.getEmbeddingModel()).isEqualTo("text-embedding-bge-m3");
+        assertThat(reparsed.getEmbeddingDimension()).isEqualTo(1024);
+        assertThat(reparsed.getEmbeddingTimeout()).isEqualTo(180);
+        assertThat(reparsed.getEmbeddingQueryPrompt()).isEmpty();
+    }
+
+    @Test
+    void saveOmitsTheWholeEmbeddingBlockWhenNothingIsDeclared() throws Exception {
+        ProjectDefinition def = new ProjectDefinition();
+        def.setName("plain");
+
+        parser.save(projectDir, def);
+        String file = Files.readString(projectDir.resolve("prjxp.yaml"));
+
+        assertThat(file).doesNotContain("embedding");
+    }
+
+    @Test
+    void nonNumericEmbeddingDimensionIsIgnored() throws Exception {
+        Files.writeString(projectDir.resolve("prjxp.yaml"),
+                "name: demo\nembeddingDimension: abc\n");
+
+        assertThat(parser.parse(projectDir, "demo").getEmbeddingDimension()).isNull();
+    }
 }

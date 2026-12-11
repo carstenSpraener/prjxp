@@ -38,4 +38,12 @@ public interface ProjectRegistry {
      * the marker file; a static registry may return {@code null} for everything.
      */
     ProjectDefinition definitionOf(String name);
+
+    /**
+     * The effective embedding model name of a project (project override, else the global
+     * default). Used for display/diagnostics; {@code null} when unknown.
+     */
+    default String embeddingModelNameOf(String name) {
+        return null;
+    }
 }

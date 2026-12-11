@@ -37,5 +37,7 @@ All modules use Spring Boot 3.5.x, Lombok, LangChain4j, JUnit 5 + Mockito + Asse
 - Chunk-Norris shadow JAR merges Spring metadata files; if adding new Spring auto-configurations, verify the `shadowJar` transform block in `chunk-norris/build.gradle`.
 - Zero manual Javadoc by design; documentation is generated via the tool's own retrieval pipeline.
 - `.env` file at root for runtime secrets (dotenv-java loads it); never commit real values.
+- **Embedding models are per project.** `prjxp.embedding` is only the default for projects that declare nothing; a project declares `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`, `embeddingQueryPrompt` in its `prjxp.yaml`. Never inject the global `EmbeddingModel` bean into an ingest or query path — resolve it through `ProjectEmbeddingModelResolver` (or `HubProjectRegistry.embeddingModelOf`) so documents and queries of one project always share a vector space. `null` means "inherit"; `""` for `embeddingQueryPrompt` means "explicitly no prefix" (bge-m3/e5) and must survive parser, writer and REST.
+- A successful ingestion writes `index-meta-<project>.json` next to the Lucene index (model + dimension). The hub blocks the search of a project whose configured model differs from that meta — a model change always requires a full reindex of that project.
 
 </content>

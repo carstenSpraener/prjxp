@@ -211,6 +211,7 @@ describe('ProjectsComponent', () => {
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'CHUNKING' })).toBe(true);
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'EMBEDDING' })).toBe(true);
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'IMPORTING' })).toBe(true);
+    expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'ENRICHING' })).toBe(true);
   });
 
   it('isReindexActive() should return false for idle/finished statuses', () => {
@@ -234,6 +235,32 @@ describe('ProjectsComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.project-item .progress-bar-fill')).toBeNull();
+  });
+
+  it('reindexPhaseLabel() should return the label for each active phase', () => {
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'CHUNKING' })).toBe('Creating chunks…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'EMBEDDING' })).toBe('Creating embeddings…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'IMPORTING' })).toBe('Importing into index…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'ENRICHING' })).toBe('Building semantic graph…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'DOCPIPE' })).toBe('Generating documentation…');
+  });
+
+  it('reindexPhaseLabel() should return an empty string for inactive statuses', () => {
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'IDLE' })).toBe('');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'COMPLETE' })).toBe('');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY' })).toBe('');
+  });
+
+  it('should render the phase label in the list for an ENRICHING project', () => {
+    component.projects.set([{ name: 'project-a', status: 'READY', reindexStatus: 'ENRICHING', reindexProgress: 42 }]);
+    fixture.detectChanges();
+
+    const phase = fixture.nativeElement.querySelector('.project-item .progress-phase');
+    expect(phase).not.toBeNull();
+    expect(phase.textContent).toBe('Building semantic graph…');
+    // the percentage text stays
+    const fill = fixture.nativeElement.querySelector('.project-item .progress-bar-fill');
+    expect(fill.style.width).toBe('42%');
   });
 
   it('loadProjects() should resume polling for projects with an active reindex', () => {
@@ -355,6 +382,53 @@ describe('ProjectsComponent', () => {
     expect(mockService.updateProject).toHaveBeenCalledWith(
       'project-a',
       expect.objectContaining({ embedDependencies: true })
+    );
+  });
+
+  // ------------------------------------------------------------------ embedding profile
+
+  it('onYamlSave() sends the whole embedding profile when a model is declared', () => {
+    const config: PrjxpYamlConfig = {
+      name: 'project-a',
+      embeddingModel: 'text-embedding-bge-m3',
+      embeddingType: 'OPEN_AI',
+      embeddingDimension: 1024,
+      embeddingQueryPrompt: ''
+    };
+
+    component.onYamlSave(config);
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({
+        embeddingModel: 'text-embedding-bge-m3',
+        embeddingType: 'OPEN_AI',
+        embeddingDimension: 1024,
+        embeddingQueryPrompt: ''
+      })
+    );
+  });
+
+  it('onYamlSave() sends no embedding fields when the project inherits the global model', () => {
+    const config: PrjxpYamlConfig = { name: 'project-b' };
+
+    component.onYamlSave(config);
+
+    const payload = mockService.updateProject.mock.calls.at(-1)[1];
+    expect('embeddingModel' in payload).toBe(false);
+    expect('embeddingQueryPrompt' in payload).toBe(false);
+  });
+
+  it('onYamlSave() drops an existing override when switched back to the global model', () => {
+    component.projects.set([
+      { name: 'project-a', status: 'READY', embeddingModelDeclared: 'own-model' }
+    ]);
+
+    component.onYamlSave({ name: 'project-a' });
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({ embeddingModel: '' })
     );
   });
 

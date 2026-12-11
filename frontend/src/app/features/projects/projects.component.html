@@ -26,6 +26,9 @@
               </div>
               @if (isReindexActive(project)) {
                 <div class="project-item-progress">
+                  @if (reindexPhaseLabel(project)) {
+                    <span class="progress-phase text-secondary">{{ reindexPhaseLabel(project) }}</span>
+                  }
                   <div class="progress-bar-bg">
                     <div class="progress-bar-fill" [style.width.%]="project.reindexProgress ?? 0"></div>
                   </div>

@@ -8,7 +8,7 @@ import { ToastContainerComponent } from '../../components/toast-container/toast-
 import { ProjectManagementService } from '../../services/project-management.service';
 import { ToastService } from '../../services/toast.service';
 import { ProjectInfo } from '../../models/project-info.model';
-import { PrjxpYamlConfig } from '../../models/prjxp-yaml-config.model';
+import { PrjxpYamlConfig, ProjectUpdateRequest } from '../../models/prjxp-yaml-config.model';
 
 @Component({
   selector: 'app-projects',
@@ -104,14 +104,30 @@ export class ProjectsComponent implements OnInit, OnDestroy {
   onYamlSave(config: PrjxpYamlConfig): void {
     const existing = this.projects().find(p => p.name === config.name);
     if (existing) {
-      this.projectService.updateProject(config.name, {
+      const updates: ProjectUpdateRequest = {
         rootDir: config.rootDir,
         chunoWhiteList: config.chunoWhiteList,
         tibedBatchSize: config.tibedBatchSize,
         prompt: config.prompt ?? null,
         fulltext: config.fulltext,
         embedDependencies: config.embedDependencies
-      }).subscribe(() => {
+      };
+      if (config.embeddingModel) {
+        // A declared model: send the whole profile. embeddingQueryPrompt keeps "" on purpose
+        // (an empty prompt is a valid value for bge-m3/e5, not "inherit").
+        updates.embeddingModel = config.embeddingModel;
+        updates.embeddingType = config.embeddingType ?? null;
+        updates.embeddingApiBaseURL = config.embeddingApiBaseURL ?? null;
+        updates.embeddingApiKey = config.embeddingApiKey ?? null;
+        updates.embeddingDimension = config.embeddingDimension ?? null;
+        updates.embeddingTimeout = config.embeddingTimeout ?? null;
+        updates.embeddingQueryPrompt = config.embeddingQueryPrompt ?? '';
+      } else if (existing.embeddingModelDeclared) {
+        // Switched back to "use global": drop the override. No other embedding field is sent,
+        // so the global query prompt stays untouched.
+        updates.embeddingModel = '';
+      }
+      this.projectService.updateProject(config.name, updates).subscribe(() => {
         this.loadProjects();
         this.showEditor.set(false);
       });
@@ -357,6 +373,22 @@ export class ProjectsComponent implements OnInit, OnDestroy {
 
   isReindexActive(project: ProjectInfo): boolean {
     const status = project.reindexStatus;
-    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING' || status === 'DOCPIPE';
+    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING'
+      || status === 'DOCPIPE' || status === 'ENRICHING';
+  }
+
+  /**
+   * Human-readable label for the reindex phase shown above the progress bar.
+   * The bar is per-phase: it resets to 0 when a new phase (e.g. ENRICHING) starts.
+   */
+  reindexPhaseLabel(project: ProjectInfo): string {
+    switch (project.reindexStatus) {
+      case 'CHUNKING': return 'Creating chunks…';
+      case 'EMBEDDING': return 'Creating embeddings…';
+      case 'IMPORTING': return 'Importing into index…';
+      case 'ENRICHING': return 'Building semantic graph…';
+      case 'DOCPIPE': return 'Generating documentation…';
+      default: return '';
+    }
   }
 }

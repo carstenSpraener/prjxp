@@ -65,6 +65,81 @@
         <div class="field-hint">Resolve & embed build dependencies as searchable libraries (takes effect on reindex).</div>
       </div>
 
+      <fieldset class="form-group embedding-group">
+        <legend>Embedding Model</legend>
+
+        <div class="checkbox-group">
+          <label>
+            <input type="checkbox" formControlName="useGlobalEmbedding" />
+            Use global embedding model
+          </label>
+          <div class="field-hint">
+            Unchecked: this project declares its own model (written to prjxp.yaml).
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingModel">Model name</label>
+          <input id="embeddingModel" formControlName="embeddingModel" type="text"
+                 [placeholder]="globalEmbeddingModel() ?? 'inherited from global settings'" />
+          @if (form.get('useGlobalEmbedding')?.value) {
+            <div class="field-hint">
+              Empty = inherits the global model{{ globalEmbeddingModel() ? ' (' + globalEmbeddingModel() + ')' : '' }}.
+            </div>
+          }
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingType">Provider type</label>
+          <select id="embeddingType" formControlName="embeddingType">
+            <option value="OPEN_AI">OpenAI compatible (LM Studio, vLLM, …)</option>
+            <option value="OLLAMA">Ollama</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingApiBaseURL">API base URL (optional)</label>
+          <input id="embeddingApiBaseURL" formControlName="embeddingApiBaseURL" type="text"
+                 placeholder="http://localhost:1234/v1 or ${ENV_VAR}" />
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingApiKey">API key (optional)</label>
+          <input id="embeddingApiKey" formControlName="embeddingApiKey" type="password"
+                 autocomplete="new-password" placeholder="leave empty to inherit" />
+          <div class="field-hint">Write-only: the stored key is never returned. {{ '${ENV_VAR}' }} is allowed.</div>
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingDimension">Dimension (optional)</label>
+          <input id="embeddingDimension" formControlName="embeddingDimension" type="number" min="1" />
+          <div class="field-hint">The shared index uses {{ indexDimension }} dimensions.</div>
+          @if (dimensionMismatch()) {
+            <span class="field-error">
+              This dimension does not match the shared index ({{ indexDimension }}) —
+              the project cannot be indexed with it.
+            </span>
+          }
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingTimeout">Timeout in seconds (optional)</label>
+          <input id="embeddingTimeout" formControlName="embeddingTimeout" type="number" min="1" />
+        </div>
+
+        <div class="form-group">
+          <label for="embeddingQueryPrompt">Query prompt (optional)</label>
+          <input id="embeddingQueryPrompt" formControlName="embeddingQueryPrompt" type="text"
+                 placeholder="empty for bge-m3/e5" />
+          <div class="field-hint">
+            Prefix for search queries only. bge-m3/e5 need none; mxbai needs
+            "Represent this sentence for searching relevant passages: ".
+          </div>
+        </div>
+
+        <div class="field-hint">Changing the model requires a full reindex of this project.</div>
+      </fieldset>
+
       @if (isEditing) {
         <div class="form-group">
           <label for="prompt">Prompt</label>

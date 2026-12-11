@@ -9,6 +9,7 @@ public enum ReindexStatus {
     EMBEDDING,  // Computing embeddings (old index still in use)
     IMPORTING,  // Swapping: old index removed, new embeddings imported (briefly non-searchable)
     DOCPIPE,    // DocPipe documentation generation (code index untouched, project stays searchable)
+    ENRICHING,  // Building the semantic graph and signatures (index complete, enrichment running)
     COMPLETE,   // Reindex finished successfully
     FAILED;     // Reindex failed with error
 
@@ -18,6 +19,7 @@ public enum ReindexStatus {
      * finished reindex must not block live updates (the status is not reset to IDLE after completion).
      */
     public boolean isActive() {
-        return this == CHUNKING || this == EMBEDDING || this == IMPORTING || this == DOCPIPE;
+        return this == CHUNKING || this == EMBEDDING || this == IMPORTING || this == DOCPIPE
+                || this == ENRICHING;
     }
 }

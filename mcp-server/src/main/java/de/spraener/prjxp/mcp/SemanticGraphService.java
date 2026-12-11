@@ -229,7 +229,10 @@ public class SemanticGraphService {
                             entry.getKey(), Math.toIntExact(entry.getValue()), topFiles);
                 })
                 .toList();
-        String model = config.getEmbedding().getModelName();
+        String model = projectRegistry.embeddingModelNameOf(project);
+        if (model == null) {
+            model = config.getEmbedding().getModelName();
+        }
         return new SemanticOverviewView("semantic", project, counts.size(), clusters,
                 model, sidecarWarning(project, model), null);
     }

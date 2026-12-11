@@ -11,6 +11,13 @@
       <button class="btn-add text-cyan" [disabled]="saving() || !embeddingLoaded()" (click)="openEmbeddingEditor()">Edit Configuration</button>
     </div>
     <embedding-model-card [model]="embeddingModel()" (edit)="openEmbeddingEditor()"></embedding-model-card>
+    @if (projectCount() > 0) {
+      <p class="field-hint" aria-live="polite">
+        {{ inheritingCount() }} of {{ projectCount() }} projects inherit this model.
+        Changing it makes those projects unsearchable until they are reindexed —
+        projects with their own model are unaffected.
+      </p>
+    }
 
     @if (isEditingEmbedding()) {
       <dialog-overlay>

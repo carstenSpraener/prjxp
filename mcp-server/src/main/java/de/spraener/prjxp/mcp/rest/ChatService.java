@@ -985,8 +985,9 @@ public class ChatService {
         // Add RAG context if projectContext is provided
         if (request.getProjectContext() != null && !request.getProjectContext().isBlank()) {
             try {
-                // 1. Embed the user's question
-                Embedding queryEmbedding = embeddingModel.embed(request.getMessage()).content();
+                // 1. Embed the user's question with the PROJECT's model and query prompt
+                //    (the prompt was historically missing here — a real cross-model bug).
+                Embedding queryEmbedding = embedQuery(request.getProjectContext(), request.getMessage());
 
                 // 2. Build search request with project filter
                 Filter projectFilter = new IsEqualTo(PxChunk.PXCHUNK_PROJECT, request.getProjectContext());
@@ -1075,10 +1076,24 @@ public class ChatService {
         return null;
     }
 
+    /**
+     * Embeds a chat question exactly like the project's search path: the project's model plus the
+     * project's query prompt. Falls back to the application-wide model when the registry has no
+     * project entry (unknown project / test setup).
+     */
+    private Embedding embedQuery(String project, String question) {
+        EmbeddingModel model = hubProjectRegistry.embeddingModelOf(project);
+        if (model == null) {
+            model = embeddingModel;
+        }
+        String prompt = hubProjectRegistry.queryPromptOf(project);
+        return model.embed((prompt == null ? "" : prompt) + question).content();
+    }
+
     /** Build RAG context entries from the project's chunks. */
     private List<RagContext> buildRagContext(ChatRequest request) {
         try {
-            Embedding queryEmbedding = embeddingModel.embed(request.getMessage()).content();
+            Embedding queryEmbedding = embedQuery(request.getProjectContext(), request.getMessage());
 
             Filter projectFilter = new IsEqualTo(PxChunk.PXCHUNK_PROJECT, request.getProjectContext());
             EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()

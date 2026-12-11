@@ -3,6 +3,7 @@ package de.spraener.prjxp.tibed;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.PrjXPJsonStreamProvider;
+import de.spraener.prjxp.common.config.ProjectDefinition;
 import de.spraener.prjxp.common.errorlog.PxLogService;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.transfer.TransferPasswordResolver;
@@ -64,17 +65,23 @@ class EmbeddingServiceEmbedChunksTest {
         return PxChunk.create(c -> c.setId(id), c -> c.setContent("content of " + id));
     }
 
+    private static ProjectDefinition project(String name) {
+        ProjectDefinition def = new ProjectDefinition();
+        def.setName(name);
+        return def;
+    }
+
     @Test
     void stampsProjectAndDelegatesToEmbedder() {
         when(storeIdChecker.needsImport(any(), anyString(), anyString())).thenReturn(true);
         PxChunk c1 = chunk("c1");
         PxChunk c2 = chunk("c2");
 
-        uut.embedChunks(store, "p1", List.of(c1, c2));
+        uut.embedChunks(store, project("p1"), List.of(c1, c2));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder).execute(eq(store), captor.capture());
+        verify(embedder).execute(eq(store), captor.capture(), any());
         assertThat(captor.getValue()).hasSize(2);
         assertThat(captor.getValue()).allSatisfy(c -> assertThat(c.getProject()).isEqualTo("p1"));
     }
@@ -87,11 +94,11 @@ class EmbeddingServiceEmbedChunksTest {
         PxChunk c1 = chunk("c1");
         PxChunk c2 = chunk("c2");
 
-        uut.embedChunks(store, "p1", List.of(c1, c2));
+        uut.embedChunks(store, project("p1"), List.of(c1, c2));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder).execute(eq(store), captor.capture());
+        verify(embedder).execute(eq(store), captor.capture(), any());
         assertThat(captor.getValue()).extracting(PxChunk::getId).containsExactly("c1");
     }
 }

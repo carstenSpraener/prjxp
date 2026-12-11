@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -177,6 +178,28 @@ class SemanticGraphBatchTest {
         String neighbours = metadata(projectChunks("p"), "n0").get(NEIGHBOURS_FIELD);
         assertThat(neighbours.split(java.util.regex.Pattern.quote(SignatureMetadata.LIST_SEPARATOR)))
                 .hasSize(SemanticGraphBatch.MAX_SEMANTIC_NEIGHBOURS);
+    }
+
+    @Test
+    void runReportsProgressToListener() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "b", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "c", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+
+        List<int[]> updates = new java.util.ArrayList<>();
+        batch.run("p", store, "test-model", (done, total) -> updates.add(new int[]{done, total}));
+
+        assertThat(updates).isNotEmpty();
+        assertThat(updates).allSatisfy(u -> assertThat(u[1]).as("total = input size").isEqualTo(3));
+        assertThat(updates.get(updates.size() - 1)[0])
+                .as("final tick done == total").isEqualTo(updates.get(updates.size() - 1)[1]);
+    }
+
+    @Test
+    void nullListenerIsTolerated() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+
+        assertThatCode(() -> batch.run("p", store, "test-model", null)).doesNotThrowAnyException();
     }
 
     @Test
