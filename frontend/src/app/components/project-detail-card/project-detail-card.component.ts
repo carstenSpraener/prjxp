@@ -76,7 +76,8 @@ export class ProjectDetailCardComponent {
 
   isReindexing(): boolean {
     const status = this.project?.reindexStatus;
-    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING' || status === 'DOCPIPE';
+    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING'
+      || status === 'DOCPIPE' || status === 'ENRICHING';
   }
 
   getStatusColor(): string {

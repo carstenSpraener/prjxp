@@ -373,6 +373,22 @@ export class ProjectsComponent implements OnInit, OnDestroy {
 
   isReindexActive(project: ProjectInfo): boolean {
     const status = project.reindexStatus;
-    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING' || status === 'DOCPIPE';
+    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING'
+      || status === 'DOCPIPE' || status === 'ENRICHING';
+  }
+
+  /**
+   * Human-readable label for the reindex phase shown above the progress bar.
+   * The bar is per-phase: it resets to 0 when a new phase (e.g. ENRICHING) starts.
+   */
+  reindexPhaseLabel(project: ProjectInfo): string {
+    switch (project.reindexStatus) {
+      case 'CHUNKING': return 'Creating chunks…';
+      case 'EMBEDDING': return 'Creating embeddings…';
+      case 'IMPORTING': return 'Importing into index…';
+      case 'ENRICHING': return 'Building semantic graph…';
+      case 'DOCPIPE': return 'Generating documentation…';
+      default: return '';
+    }
   }
 }

@@ -66,6 +66,7 @@
         @if (project.reindexStatus === 'CHUNKING') { Creating chunks... }
         @if (project.reindexStatus === 'EMBEDDING') { Creating embeddings... }
         @if (project.reindexStatus === 'IMPORTING') { Importing into index... }
+        @if (project.reindexStatus === 'ENRICHING') { Building semantic graph... }
         @if (project.reindexStatus === 'DOCPIPE') { Generating documentation... }
       </div>
       <div class="progress-bar-bg">

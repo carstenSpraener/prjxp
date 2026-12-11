@@ -16,6 +16,7 @@ import de.spraener.prjxp.tibed.EmbeddingCompatibilityChecker.Verdict;
 import de.spraener.prjxp.tibed.EmbeddingExecutor;
 import de.spraener.prjxp.tibed.EmbeddingExportService;
 import de.spraener.prjxp.tibed.EmbeddingService;
+import de.spraener.prjxp.tibed.progress.ProgressListener;
 import de.spraener.prjxp.tibed.signature.SignatureBatch;
 import de.spraener.prjxp.tibed.semantic.SemanticGraphBatch;
 import dev.langchain4j.data.embedding.Embedding;
@@ -79,6 +80,16 @@ public class PipelineOrchestrator implements ImportHandler {
     private static final int CHUNKING_END = 10;
     private static final int EMBEDDING_END = 80;
     private static final int STORING_END = 100;
+
+    /**
+     * Enrichment phase scale: the bar RESETS to 0 for this phase (it does not carry over from
+     * the 0-100 reindex scale). The semantic graph (dominated by the kNN search) maps to
+     * 0-95, the signatures to 95-100.
+     */
+    private static final int ENRICHING_GRAPH_END = 95;
+
+    /** Minimum wall time between two enrichment progress writes (the kNN loop fires ~28,000 ticks). */
+    private static final long ENRICHMENT_PROGRESS_INTERVAL_MS = 250;
 
     private final HubProjectRegistry registry;
     private final ChunkProcess chunkProcess;          // Phase 01: now a bean in the hub app
@@ -449,8 +460,16 @@ public class PipelineOrchestrator implements ImportHandler {
 
             // Post-storage enrichment: it needs the complete swapped index, and DocPipe retriggers
             // may still add document chunks — so it runs once, at the end of the project's chain.
-            String enrichmentWarning = (run.isLiveUpdate() || run.retriggersScheduled() == 0)
-                    ? runEnrichment(name, enrichmentModelOf(def))
+            boolean enrichmentRuns = (run.isLiveUpdate() || run.retriggersScheduled() == 0)
+                    && (semanticGraphBatch != null || signatureBatch != null);
+            if (enrichmentRuns && !run.isLiveUpdate()) {
+                // The index is complete; the enrichment phase gets its own 0-100 bar (per-phase reset).
+                // Live updates never get an ENRICHING phase (the UI shows the live-update indicator instead).
+                registry.setReindexStatus(name, ReindexStatus.ENRICHING);
+                registry.setReindexProgress(name, 0);
+            }
+            String enrichmentWarning = enrichmentRuns
+                    ? runEnrichment(name, enrichmentModelOf(def), !run.isLiveUpdate())
                     : null;
 
             // Only a FULL (re)build may claim the whole index was produced with the project's
@@ -489,19 +508,32 @@ public class PipelineOrchestrator implements ImportHandler {
      * <p>
      * Failure is not fatal: the content is already searchable, so the project stays READY and only
      * a warning is surfaced. Returns the warning text (null on success or when nothing is wired).
+     * <p>
+     * {@code reportProgress} is true for full (re)builds, whose enrichment phase owns a fresh
+     * 0-100 bar (status ENRICHING, set by the caller). Live updates pass false: they must not
+     * churn the reindex progress of the (COMPLETE) status they run under.
      */
-    private String runEnrichment(String name, String embeddingModel) {
+    private String runEnrichment(String name, String embeddingModel, boolean reportProgress) {
         if (semanticGraphBatch == null && signatureBatch == null) {
             return null;
         }
         long start = System.currentTimeMillis();
         log.info("Enrichment for '{}' started (semantic graph + signatures)", name);
+        long[] last = new long[]{ -1, 0 };   // [last reported percent, last write time (ms)]
+        ProgressListener graphListener = reportProgress
+                ? (done, total) -> reportEnrichmentProgress(name,
+                        mapPhaseProgress(done, total, 0, ENRICHING_GRAPH_END), last)
+                : ProgressListener.NOOP;
+        ProgressListener signatureListener = reportProgress
+                ? (done, total) -> reportEnrichmentProgress(name,
+                        mapPhaseProgress(done, total, ENRICHING_GRAPH_END, STORING_END), last)
+                : ProgressListener.NOOP;
         try {
             if (semanticGraphBatch != null) {
-                semanticGraphBatch.run(name, luceneStore, embeddingModel);
+                semanticGraphBatch.run(name, luceneStore, embeddingModel, graphListener);
             }
             if (signatureBatch != null) {
-                signatureBatch.run(name, luceneStore);
+                signatureBatch.run(name, luceneStore, signatureListener);
             }
             log.info("Enriched '{}' in {} ms (semantic graph + signatures)",
                     name, System.currentTimeMillis() - start);
@@ -511,6 +543,21 @@ public class PipelineOrchestrator implements ImportHandler {
             // often deep inside Lucene.
             log.warn("Enrichment for '{}' failed", name, e);
             return "Enrichment failed: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Throttled enrichment progress write: the kNN loop fires the listener ~28,000 times, so the
+     * registry is only updated when the percent changed or at most every
+     * {@value #ENRICHMENT_PROGRESS_INTERVAL_MS} ms. {@code last} is a two-slot state holder:
+     * [last reported percent, last write time (ms)].
+     */
+    private void reportEnrichmentProgress(String name, int percent, long[] last) {
+        long now = System.currentTimeMillis();
+        if (percent != last[0] || now - last[1] >= ENRICHMENT_PROGRESS_INTERVAL_MS) {
+            registry.setReindexProgress(name, percent);
+            last[0] = percent;
+            last[1] = now;
         }
     }
 

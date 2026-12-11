@@ -3,6 +3,7 @@ package de.spraener.prjxp.tibed.semantic;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
+import de.spraener.prjxp.tibed.progress.ProgressListener;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
@@ -66,6 +67,19 @@ public class SemanticEdgeBuilder {
     public List<SemanticEdge> buildSemanticEdges(
             LuceneEmbeddingStore store, String project, List<VectorChunk> input, EdgeConfig config)
             throws IOException {
+        return buildSemanticEdges(store, project, input, config, ProgressListener.NOOP);
+    }
+
+    /**
+     * Like {@link #buildSemanticEdges(LuceneEmbeddingStore, String, List, EdgeConfig)} but
+     * reports kNN search progress (the dominant cost) via {@code listener} as
+     * (completedQueries, input.size()). A {@code null} listener is treated as NOOP.
+     */
+    public List<SemanticEdge> buildSemanticEdges(
+            LuceneEmbeddingStore store, String project, List<VectorChunk> input, EdgeConfig config,
+            ProgressListener listener)
+            throws IOException {
+        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
         Set<String> inputNodeIds = input.stream()
                 .map(VectorChunk::nodeId)
                 .collect(Collectors.toSet());
@@ -80,7 +94,7 @@ public class SemanticEdgeBuilder {
             isDoc.put(chunk.nodeId(), DOC_MIMES.contains(chunk.metadata().get(MIME_KEY)));
         }
 
-        Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, unitByNode, config);
+        Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, unitByNode, config, progress);
 
         Map<String, SemanticEdge> edges = new LinkedHashMap<>();
         for (VectorChunk chunk : input) {
@@ -131,6 +145,19 @@ public class SemanticEdgeBuilder {
     private Map<String, List<Neighbor>> searchTopK(
             LuceneEmbeddingStore store, String project, List<VectorChunk> input,
             Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config) throws IOException {
+        return searchTopK(store, project, input, inputNodeIds, unitByNode, config, ProgressListener.NOOP);
+    }
+
+    /**
+     * Like {@link #searchTopK(LuceneEmbeddingStore, String, List, Set, Map, EdgeConfig)} but
+     * reports {@code i + 1} of {@code input.size()} after each completed kNN query. Progress is
+     * reported only from the calling thread (the sequential loop, or the futures-{@code get()}
+     * loop in index order) — never from inside the worker threads.
+     */
+    private Map<String, List<Neighbor>> searchTopK(
+            LuceneEmbeddingStore store, String project, List<VectorChunk> input,
+            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config,
+            ProgressListener listener) throws IOException {
         int parallelism = config.parallelism() <= 0
                 ? Math.min(Runtime.getRuntime().availableProcessors(), AUTO_PARALLELISM_CAP)
                 : config.parallelism();
@@ -139,9 +166,11 @@ public class SemanticEdgeBuilder {
                 + " queries on " + parallelism + " thread(s)");
         long startNanos = System.nanoTime();
         if (parallelism <= 1 || input.size() <= 1) {
+            int done = 0;
             for (VectorChunk chunk : input) {
                 topK.put(chunk.nodeId(),
                         searchNeighbours(store, project, chunk, inputNodeIds, unitByNode, config));
+                listener.update(++done, input.size());
             }
         } else {
             ThreadFactory factory = new ThreadFactory() {
@@ -163,6 +192,7 @@ public class SemanticEdgeBuilder {
                 for (int i = 0; i < input.size(); i++) {
                     try {
                         topK.put(input.get(i).nodeId(), futures.get(i).get());
+                        listener.update(i + 1, input.size());   // index order, calling thread only
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new IOException("Interrupted while building semantic edges", e);

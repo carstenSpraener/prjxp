@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SemanticEdgeBuilderTest {
@@ -251,6 +253,48 @@ class SemanticEdgeBuilderTest {
                 store, "p", input, new EdgeConfig(10, 0.5, false, 4));
 
         assertThat(parallel).containsExactlyElementsOf(sequential);
+    }
+
+    @Test
+    void reportsKnnProgressToListener() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "b", new float[]{1f, 0f, 0f}, "text/plain", null, null);
+        addChunk("p", "c", new float[]{0f, 1f, 0f}, "text/markdown", null, null);
+        List<VectorChunk> input = inputFor("p");
+
+        List<int[]> updates = new ArrayList<>();
+        builder.buildSemanticEdges(store, "p", input, new EdgeConfig(10, 0.85, true, 1),
+                (done, total) -> updates.add(new int[]{done, total}));
+
+        assertThat(updates).isNotEmpty();
+        assertThat(updates).allSatisfy(u -> assertThat(u[1]).as("total = input size").isEqualTo(input.size()));
+        assertThat(updates.get(updates.size() - 1)[0]).as("final tick done == total").isEqualTo(input.size());
+    }
+
+    @Test
+    void reportsKnnProgressInParallelBranch() throws IOException {
+        for (int i = 0; i < 12; i++) {
+            addChunk("p", "n" + i, unitAtDegrees(i * 3), "text/markdown", null, null);
+        }
+        List<VectorChunk> input = inputFor("p");
+
+        List<int[]> updates = new ArrayList<>();
+        builder.buildSemanticEdges(store, "p", input, new EdgeConfig(10, 0.5, false, 4),
+                (done, total) -> updates.add(new int[]{done, total}));
+
+        assertThat(updates).isNotEmpty();
+        assertThat(updates).allSatisfy(u -> assertThat(u[1]).isEqualTo(input.size()));
+        assertThat(updates.get(updates.size() - 1)[0]).isEqualTo(input.size());
+    }
+
+    @Test
+    void nullListenerIsTolerated() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "b", new float[]{1f, 0f, 0f}, "text/plain", null, null);
+        List<VectorChunk> input = inputFor("p");
+
+        assertThatCode(() -> builder.buildSemanticEdges(store, "p", input,
+                new EdgeConfig(10, 0.85, true, 1), null)).doesNotThrowAnyException();
     }
 
     @Test

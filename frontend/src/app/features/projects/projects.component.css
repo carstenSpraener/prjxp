@@ -111,6 +111,13 @@
   text-align: right;
 }
 
+.progress-phase {
+  font-size: 0.65rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .badge {
   padding: 0.15rem 0.5rem;
   border-radius: 12px;

@@ -7,6 +7,7 @@ import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.TfIdfSigner;
 import de.spraener.prjxp.lucene.VectorChunk;
+import de.spraener.prjxp.tibed.progress.ProgressListener;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
@@ -44,6 +45,16 @@ public class SignatureBatch {
      * Runs for ALL chunks in the project (code + docs).
      */
     public void run(String project, LuceneEmbeddingStore store) throws IOException {
+        run(project, store, ProgressListener.NOOP);
+    }
+
+    /**
+     * Like {@link #run(String, LuceneEmbeddingStore)} but reports progress via {@code listener}:
+     * the per-chunk upsert loop as (processedChunks, projectChunks.size()), plus a final tick
+     * once the upsert is done. A {@code null} listener is treated as NOOP.
+     */
+    public void run(String project, LuceneEmbeddingStore store, ProgressListener listener) throws IOException {
+        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
         PrjXPConfig.SignatureConfig sigCfg = config.getSignature();
         if (sigCfg == null || !sigCfg.isEnabled()) return;
 
@@ -61,6 +72,7 @@ public class SignatureBatch {
 
         // 3. Build upsert updates (null deletes the key in the Lucene document)
         List<VectorChunk> updates = new ArrayList<>(projectChunks.size());
+        int done = 0;
         for (VectorChunk chunk : projectChunks) {
             Map<String, String> patch = new HashMap<>();
             patch.put(KEYWORDS_FIELD, joined(chunkKeywords.get(chunk.id())));
@@ -71,8 +83,12 @@ public class SignatureBatch {
 
             updates.add(new VectorChunk(chunk.nodeId(), chunk.id(), chunk.project(), chunk.part(),
                     null, null, patch));
+            progress.update(++done, projectChunks.size());
         }
         store.upsertAll(updates);
+        if (!projectChunks.isEmpty()) {
+            progress.update(projectChunks.size(), projectChunks.size());   // final tick
+        }
         log.info("Signatures for " + project + ": " + chunkKeywords.size() + " chunks, "
                 + clusterKeywords.size() + " clusters");
     }

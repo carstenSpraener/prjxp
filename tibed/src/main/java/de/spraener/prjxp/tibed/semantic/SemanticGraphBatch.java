@@ -10,6 +10,7 @@ import de.spraener.prjxp.common.model.SemanticGraphSidecar;
 import de.spraener.prjxp.common.model.WeightedEdge;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
+import de.spraener.prjxp.tibed.progress.ProgressListener;
 import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +60,18 @@ public class SemanticGraphBatch {
      * calibration metadata names the model that actually produced the vectors.
      */
     public void run(String project, LuceneEmbeddingStore store, String embeddingModel) throws IOException {
+        run(project, store, embeddingModel, ProgressListener.NOOP);
+    }
+
+    /**
+     * Like {@link #run(String, LuceneEmbeddingStore, String)} but reports progress via
+     * {@code listener}: the kNN search (the dominant cost) as (completedQueries, input.size()),
+     * plus a final tick (input.size(), input.size()) once clustering/upsert/sidecar are done.
+     * A {@code null} listener is treated as NOOP.
+     */
+    public void run(String project, LuceneEmbeddingStore store, String embeddingModel,
+                    ProgressListener listener) throws IOException {
+        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
         PrjXPConfig.SemanticGraphConfig graphConfig = config.getSemanticGraph();
         if (graphConfig == null || !graphConfig.isEnabled()) {
             return;
@@ -73,7 +86,7 @@ public class SemanticGraphBatch {
         EdgeConfig edgeConfig = edgeConfigOf(graphConfig);
         List<SemanticEdge> edges = input.isEmpty()
                 ? List.of()
-                : edgeBuilder.buildSemanticEdges(store, project, input, edgeConfig);
+                : edgeBuilder.buildSemanticEdges(store, project, input, edgeConfig, progress);
         List<String> nodeIds = input.stream().map(VectorChunk::nodeId).toList();
         List<WeightedEdge> weightedEdges = edges.stream()
                 .map(edge -> new WeightedEdge(edge.source(), edge.target(), edge.strength()))
@@ -111,6 +124,9 @@ public class SemanticGraphBatch {
 
         store.upsertAll(updates);
         writeSidecar(project, input.size(), graphConfig, embeddingModel);
+        if (!input.isEmpty()) {
+            progress.update(input.size(), input.size());   // final tick: the whole phase is done
+        }
         log.info("Semantic graph for " + project + ": " + input.size() + " nodes, "
                 + edges.size() + " edges, " + clusterSizes.size() + " clusters, "
                 + updates.size() + " project documents refreshed");

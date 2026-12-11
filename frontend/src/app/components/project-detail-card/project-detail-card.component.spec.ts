@@ -100,6 +100,11 @@ describe('ProjectDetailCardComponent', () => {
     expect(component.isReindexing()).toBeTruthy();
   });
 
+  it('isReindexing should return true for ENRICHING status', () => {
+    component.project = { ...mockProject, reindexStatus: 'ENRICHING' };
+    expect(component.isReindexing()).toBeTruthy();
+  });
+
   it('isReindexing should return false for IDLE status', () => {
     component.project = { ...mockProject, reindexStatus: 'IDLE' };
     expect(component.isReindexing()).toBeFalsy();
@@ -220,6 +225,16 @@ describe('ProjectDetailCardComponent', () => {
 
     const progressEl = fixture.nativeElement.querySelector('.reindex-progress');
     expect(progressEl).toBeNull();
+  });
+
+  it('should show the ENRICHING phase label and progress', () => {
+    fixture.componentRef.setInput('project', { ...mockProject, reindexStatus: 'ENRICHING', reindexProgress: 37 });
+    fixture.detectChanges();
+
+    const progressEl = fixture.nativeElement.querySelector('.reindex-progress');
+    expect(progressEl).not.toBeNull();
+    expect(progressEl!.querySelector('.progress-label')!.textContent).toContain('Building semantic graph...');
+    expect(progressEl!.querySelector('.progress-bar-fill')!.style.width).toBe('37%');
   });
 
   // ------------------------------------------------------------------ Embed Deps / Reimport (Phase 07)

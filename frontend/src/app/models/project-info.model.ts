@@ -14,8 +14,10 @@ export interface ProjectInfo {
   embeddingsFile?: string | null;
   tibedResetStore?: boolean;
   // Reindex progress tracking
-  reindexStatus?: string;   // "IDLE", "CHUNKING", "EMBEDDING", "IMPORTING", "DOCPIPE", "COMPLETE", "FAILED"
-  reindexProgress?: number; // 0-100 (10% chunking, 70% embedding, 20% storing)
+  reindexStatus?: string;   // "IDLE", "CHUNKING", "EMBEDDING", "IMPORTING", "DOCPIPE", "ENRICHING", "COMPLETE", "FAILED"
+  // 0-100 (10% chunking, 70% embedding, 20% storing). The bar is per-phase: it resets to 0
+  // when a new phase starts (e.g. ENRICHING runs its own 0-100 while the graph/signatures build).
+  reindexProgress?: number;
   prompt?: string | null;   // standing instructions (from prjxp.yaml)
   fulltext?: boolean;       // lossless fulltext copy switch (from prjxp.yaml)
   embedDependencies?: boolean;   // dependency-embedding switch (from prjxp.yaml)
