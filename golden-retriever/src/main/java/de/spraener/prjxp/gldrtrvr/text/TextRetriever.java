@@ -145,7 +145,11 @@ public class TextRetriever implements GoldenRetriever {
     private String pointerTarget(PxChunk chunk) {
         String file = chunk.getFile();
         if (file != null && !file.isBlank()) {
-            return file;
+            // <file>#<unit> addresses a statement/method inside the file. Collapsing to the bare
+            // file would emit one pointer per chapter and hide every statement behind the first.
+            String id = chunk.getId();
+            int hash = id == null ? -1 : id.lastIndexOf('#');
+            return hash > 0 && hash < id.length() - 1 ? file + id.substring(hash) : file;
         }
         String parent = chunk.getParent();
         return isDependencyChunk(chunk) && parent != null && !parent.isBlank() ? parent : null;

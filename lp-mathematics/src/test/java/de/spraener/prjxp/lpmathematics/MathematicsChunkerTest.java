@@ -169,6 +169,37 @@ class MathematicsChunkerTest {
         }
     }
 
+    /**
+     * The id is the retrieval unit. If it were the file, the pointer layer would collapse all
+     * statements of a chapter into one file pointer and the statement chunking would never reach
+     * the agent - the exact symptom seen on the indexed textbook (hits named "ch-der.tex").
+     */
+    @Test
+    void theIdAddressesTheStatementNotTheFile() {
+        List<PxChunk> chunks = chunk(fixture("environments.tex"));
+
+        PxChunk theorem = partWith(chunks, "\\begin{thm}");
+        assertThat(theorem.getId()).isEqualTo(theorem.getFile() + "#thm:lub");
+        assertThat(partWith(chunks, "\\begin{prop}").getId())
+                .endsWith("#prop:arch");
+        assertThat(partWith(chunks, "\\begin{cor}").getId())
+                .endsWith("#cor:convergent-bounded");
+    }
+
+    @Test
+    void partsOfOneStatementShareAnId() throws IOException {
+        MathematicsChunker small = new MathematicsChunker(120, 40);
+        List<PxChunk> parts = small.chunk(fixture("environments.tex")).toList();
+
+        List<String> theoremIds = parts.stream()
+                .filter(p -> "theorem".equals(p.getMetadata().get(MathematicsChunker.KIND)))
+                .map(PxChunk::getId)
+                .distinct()
+                .toList();
+
+        assertThat(theoremIds).hasSize(1);   // all fragments of that theorem recombine as one unit
+    }
+
     @Test
     void numbersPartsAndSetsTotal() {
         File tex = fixture("analysis.tex");
@@ -178,7 +209,8 @@ class MathematicsChunkerTest {
         assertThat(chunks).extracting(PxChunk::getPart).containsExactlyElementsOf(
                 java.util.stream.IntStream.range(0, chunks.size()).boxed().toList());
         assertThat(chunks).allSatisfy(c -> assertThat(c.getTotal()).isEqualTo(chunks.size()));
-        assertThat(chunks).extracting(PxChunk::getId).containsOnly(tex.getAbsolutePath() + ":math");
+        assertThat(chunks).allSatisfy(c -> assertThat(c.getId())
+                .startsWith(tex.getAbsolutePath() + "#"));   // unit ids, see theIdAddressesTheStatement
         assertThat(chunks).allSatisfy(c -> assertThat(c.getMimeType())
                 .isEqualTo(MathematicsLanguagePack.MIME));
     }

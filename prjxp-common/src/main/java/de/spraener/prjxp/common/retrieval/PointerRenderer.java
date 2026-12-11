@@ -141,12 +141,24 @@ public final class PointerRenderer {
 
     private static String heading(String file, String graphNode, String id) {
         if (isPresent(file)) {
-            return file;
+            // A chunk id of the form <file>#<unit> addresses a part of the file (a theorem, a
+            // method). Showing the bare file would make every statement of a chapter look alike.
+            String unit = unitSuffix(id);
+            return unit == null ? file : file + "#" + unit;
         }
         if (graphNode != null) {
             return graphNode;
         }
         return nullToEmpty(id);
+    }
+
+    /** The part after the last {@code #} of a unit-addressed chunk id, or null. */
+    private static String unitSuffix(String id) {
+        if (!isPresent(id)) {
+            return null;
+        }
+        int hash = id.lastIndexOf('#');
+        return hash < 0 || hash == id.length() - 1 ? null : id.substring(hash + 1);
     }
 
     /** The chunk's own {@code graph_node}, else the caller-provided fallback (dependency chunks). */

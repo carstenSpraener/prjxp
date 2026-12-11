@@ -230,6 +230,7 @@ public class MathematicsChunker implements PxChunker {
         int total = parts.size();
         for (PxChunk part : parts) {
             part.setTotal(total);
+            part.setId(unitId(f, part));
         }
         return parts;
     }
@@ -410,6 +411,21 @@ public class MathematicsChunker implements PxChunker {
     }
 
     // ---- chunk creation ----
+
+    /**
+     * The chunk id identifies the <em>statement</em>, not the file: {@code <file>#<label>}.
+     * All parts of one statement share it, so {@code PxChunk.combine} reassembles exactly that
+     * statement, and the retrieval pointer addresses a theorem instead of a whole chapter.
+     * Without this, every part of a file shares one id, the pointer layer collapses the hits to
+     * the file and the statement chunking is invisible at retrieval time.
+     */
+    private static String unitId(File f, PxChunk part) {
+        String unit = part.getMetadata().get(THEOREM_ID);
+        if (unit == null || unit.isBlank()) {
+            unit = "p" + part.getPart();   // no statement here (chapter intro, commentary)
+        }
+        return f.getAbsolutePath() + "#" + unit;
+    }
 
     private PxChunk createPart(String content, int fromLine, int toLine, int part, File f) {
         return PxChunk.create(

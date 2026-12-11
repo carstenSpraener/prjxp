@@ -54,6 +54,21 @@ class PointerRendererTest {
         assertThat(PointerRenderer.renderNames(List.of())).isEmpty();
     }
 
+    /**
+     * A chunk id of the form {@code <file>#<unit>} addresses a statement inside the file. The
+     * heading must show that unit, otherwise every theorem of a chapter renders identically and
+     * the reader cannot tell which one the hit is.
+     */
+    @Test
+    void unitAddressedChunkShowsTheUnitInTheHeading() {
+        PxChunk chunk = chunk("ch-der.tex#thm:mvt", "ch-der.tex", Map.of());
+
+        String block = renderer.render("mathematik", chunk, 0.92);
+
+        assertThat(block).startsWith("## ch-der.tex#thm:mvt\n");
+        assertThat(block).contains("chunk_id: \"ch-der.tex#thm:mvt\"");
+    }
+
     @Test
     void docChunkFullBlock() {
         PxChunk chunk = chunk("docs/a.md:3:07", "docs/a.md", Map.of(
