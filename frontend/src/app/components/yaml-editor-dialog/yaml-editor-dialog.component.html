@@ -81,7 +81,12 @@
         <div class="form-group">
           <label for="embeddingModel">Model name</label>
           <input id="embeddingModel" formControlName="embeddingModel" type="text"
-                 placeholder="text-embedding-bge-m3" />
+                 [placeholder]="globalEmbeddingModel() ?? 'inherited from global settings'" />
+          @if (form.get('useGlobalEmbedding')?.value) {
+            <div class="field-hint">
+              Empty = inherits the global model{{ globalEmbeddingModel() ? ' (' + globalEmbeddingModel() + ')' : '' }}.
+            </div>
+          }
         </div>
 
         <div class="form-group">

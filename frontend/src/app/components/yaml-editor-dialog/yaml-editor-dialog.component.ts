@@ -1,8 +1,9 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, signal } from '@angular/core';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { PrjxpYamlConfig, DEFAULT_YAML_CONFIG } from '../../models/prjxp-yaml-config.model';
 import { ProjectInfo } from '../../models/project-info.model';
 import { DialogOverlayComponent } from '../dialog-overlay/dialog-overlay.component';
+import { GlobalsService } from '../../services/globals.service';
 
 @Component({
   selector: 'yaml-editor-dialog',
@@ -20,8 +21,19 @@ export class YamlEditorDialogComponent {
 
   @Input() set projectToEdit(project: ProjectInfo | null) {
     if (project) {
+      // The project list is polled every 10 s and yields a NEW object reference on every
+      // poll. Only re-patch the form when the *identity* (name) actually changes; ignore
+      // subsequent objects for the same project so unsaved user edits are not reverted.
+      if (project.name === this.loadedProjectName) {
+        this.currentProject = project;   // refresh the read-only preview, never the form
+        return;
+      }
+      this.loadedProjectName = project.name;
+      this.currentProject = project;
       this.isEditing = true;
       const usesGlobalEmbedding = !project.embeddingModelDeclared;
+      // emitEvent:false keeps the useGlobalEmbedding valueChanges subscription (and its
+      // prefill logic) from firing on a programmatic re-patch.
       this.form.patchValue({
         name: project.name,
         rootDir: project.rootDir || DEFAULT_YAML_CONFIG.rootDir,
@@ -43,16 +55,18 @@ export class YamlEditorDialogComponent {
         embeddingTimeout: project.embeddingTimeoutDeclared ?? null,
         // "" must stay "" (no query prefix) — never fall back to the global prompt here.
         embeddingQueryPrompt: project.embeddingQueryPromptDeclared ?? ''
-      });
+      }, { emitEvent: false });
       this.applyEmbeddingEnabled(usesGlobalEmbedding);
     } else {
       this.isEditing = false;
+      this.loadedProjectName = null;
+      this.currentProject = null;
       this.form.reset({
         name: '',
         ...DEFAULT_YAML_CONFIG,
         prompt: '',
         useGlobalEmbedding: true
-      });
+      }, { emitEvent: false });
       this.applyEmbeddingEnabled(true);
     }
   }
@@ -61,7 +75,16 @@ export class YamlEditorDialogComponent {
 
   isEditing = false;
 
-  constructor(private fb: FormBuilder) {
+  /** Name of the project currently loaded into the form (null = create mode). */
+  private loadedProjectName: string | null = null;
+
+  /** The most recent project object for the loaded name (read-only preview source). */
+  private currentProject: ProjectInfo | null = null;
+
+  /** The global embedding model name, loaded once from the backend (null = unknown). */
+  globalEmbeddingModel = signal<string | null>(null);
+
+  constructor(private fb: FormBuilder, private globalsService: GlobalsService) {
     this.form = this.fb.group({
       name: ['', [Validators.required, Validators.minLength(1)]],
       rootDir: [DEFAULT_YAML_CONFIG.rootDir],
@@ -84,8 +107,25 @@ export class YamlEditorDialogComponent {
     });
     this.form.get('useGlobalEmbedding')?.valueChanges.subscribe((useGlobal: boolean) => {
       this.applyEmbeddingEnabled(useGlobal);
+      // When the user switches to a project-specific model and the field is still empty,
+      // start from the currently inherited value so the required field is not blank.
+      // This only fires on user interaction — programmatic re-patches use emitEvent:false.
+      if (!useGlobal) {
+        const modelControl = this.form.get('embeddingModel');
+        if (modelControl && (modelControl.value === '' || modelControl.value == null)) {
+          const prefill = this.globalEmbeddingModel() ?? this.currentProject?.embeddingModelEffective ?? '';
+          if (prefill) {
+            modelControl.setValue(prefill, { emitEvent: false });
+          }
+        }
+      }
     });
     this.applyEmbeddingEnabled(true);
+    // Load the global embedding model once (for the placeholder / hint). Failures leave it null.
+    this.globalsService.getEmbeddingConfig().subscribe({
+      next: (config) => this.globalEmbeddingModel.set(config.modelName ?? null),
+      error: () => this.globalEmbeddingModel.set(null)
+    });
   }
 
   private applyEmbeddingEnabled(useGlobal: boolean): void {
@@ -146,6 +186,9 @@ export class YamlEditorDialogComponent {
       // Keep "" — an empty query prompt is a valid, meaningful configuration.
       config.embeddingQueryPrompt = this.form.get('embeddingQueryPrompt')!.value ?? '';
     }
+    // After a successful save the backend data is the source of truth again: allow the next
+    // poll to re-read the project instead of being ignored as "same name".
+    this.loadedProjectName = null;
     this.save.emit(config);
   }
 
@@ -158,6 +201,9 @@ export class YamlEditorDialogComponent {
   }
 
   onClose(): void {
+    // Forgetting the loaded project so that reopening it re-reads the backend values.
+    this.loadedProjectName = null;
+    this.currentProject = null;
     this.close.emit();
   }
 }
