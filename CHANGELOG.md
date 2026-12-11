@@ -25,6 +25,13 @@ versioning.
   progress: after `IMPORTING` reaches 100 % the status switches to `ENRICHING` and the bar
   restarts at 0 % (kNN search 0–95 %, signatures 95–100 %). The UI shows a phase label next to
   the bar.
+- **Semantic graph excludes boilerplate chunks.** Chunks whose whitespace-normalized text is
+  identical in at least `prjxp.semanticGraph.boilerplateMinFiles` distinct files (default 3,
+  0 disables) are no longer graph nodes. On `godot-docs` this removed 187 preamble chunks in
+  4 text groups; the largest clusters are topical again instead of grouping every
+  `class_*.rst` by its shared `|virtual|` header. The run log and the
+  `semantic-graph-<project>.json` sidecar record the suppression
+  (`boilerplateMinFiles`, `boilerplateExcluded`).
 - **Visual Basic code graph:** the `lp-visualbasic` plugin now ships a
   `VisualBasicCodeGraphBuilder` — one node per type and per member (ids byte-identical to
   the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`) and

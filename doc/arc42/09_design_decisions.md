@@ -259,3 +259,26 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
 - **Consequences:** (+) an operator sees that the run is still working and how far along it is;
   (+) no data-format change; (−) the bar jumps back to 0 %, which is why the UI shows a phase
   label next to it.
+
+## D20 — Semantic graph excludes boilerplate chunks
+
+- **Context:** the semantic graph clusters chunks by kNN neighbourhood. On documentation
+  corpora the repeated page preamble dominates: every Godot `class_*.rst` carries the same RST
+  substitution block (`.. |virtual| replace:: …`), so the largest clusters contained an audio
+  effect, a multiplayer spawner and an OpenXR class — boilerplate, not topic. Measured on
+  `godot-docs`: 28,340 nodes / 8,021 stored clusters, cluster `s0` with 21 members sharing
+  nothing but that preamble.
+- **Decision:** a chunk is excluded from the graph (no edges, no cluster, no neighbours) when
+  its whitespace-normalized text is identical in at least
+  `prjxp.semanticGraph.boilerplateMinFiles` distinct files (default 3; 0 disables). Detection
+  is a SHA-256 over the normalized text plus a distinct-*file* count — an identity rule, not a
+  similarity threshold (the existing `threshold: 0.85` is exactly what let the preambles
+  cluster). Graph metadata of suppressed chunks is cleared on write-back so no stale
+  `leiden_weight` survives; the sidecar records `boilerplateMinFiles` and
+  `boilerplateExcluded`.
+- **Consequences:** (+) the largest clusters are topical again; measured 187 chunks in 4 text
+  groups disappeared and `s0` became a coherent physics-query cluster; (+) structural and
+  language-agnostic, no project-specific code; (+) the run log and sidecar make the effect
+  auditable; (−) whole-chunk equality only — a shared paragraph *inside* otherwise unique
+  chunks is not removed (line-level filtering is a possible follow-up); (−) cluster counts are
+  not a stable success metric, because removing nodes re-partitions the graph.

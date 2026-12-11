@@ -163,7 +163,7 @@ class SemanticGraphServiceTest {
 
         Path sidecarPath = tempDir.resolve("semantic-graph-p.json");
         objectMapper.writeValue(sidecarPath.toFile(),
-                new SemanticGraphSidecar("test-model", 0.1, 0.85, 20, true, 3, "now"));
+                new SemanticGraphSidecar("test-model", 0.1, 0.85, 20, true, 3, 0, 0, "now"));
         SemanticOverviewView current = service.semanticOverview("p", 10);
 
         assertThat(current.error()).isNull();
@@ -175,7 +175,7 @@ class SemanticGraphServiceTest {
         assertThat(current.clusters().get(0).size()).isEqualTo(2);
 
         objectMapper.writeValue(sidecarPath.toFile(),
-                new SemanticGraphSidecar("old-model", 0.1, 0.85, 20, true, 3, "now"));
+                new SemanticGraphSidecar("old-model", 0.1, 0.85, 20, true, 3, 0, 0, "now"));
         assertThat(service.semanticOverview("p", 10).warning()).contains("old-model");
         doThrow(new UnknownProjectException("unknown", List.of("p")))
                 .when(projectRegistry).ensureSearchable("unknown");

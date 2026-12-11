@@ -48,4 +48,7 @@
   `PARAM` edges, so a large share of nodes end up as singleton clusters (observed: ~77 %
   singletons, max cluster size 49 on a 3 300-node C# corpus). Clusters are therefore not
   an architecture map yet — use them as a local neighbourhood hint. Re-validate if the
-  weighting or edge mix changes.
+  weighting or edge mix changes. Boilerplate suppression (D20) removes the worst
+  documentation clusters (identical page preambles, measured: 187 chunks on `godot-docs`), but
+  shared *paragraphs* inside otherwise unique chunks still pull unrelated pages together.
+  Measure cluster composition, not cluster count: removing nodes re-partitions the graph.

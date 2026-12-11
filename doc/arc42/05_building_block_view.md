@@ -255,7 +255,11 @@ flowchart LR
   neighbours are found. Clusters therefore span documents instead of being one file each.
   In the hub this phase runs between the index swap and `READY`; it is often as expensive as
   embedding itself, so it reports its own `ENRICHING` phase with a 0–100 progress bar
-  (kNN 0–95 %, signatures 95–100 %).
+  (kNN 0–95 %, signatures 95–100 %). **Boilerplate suppression:** chunks whose
+  whitespace-normalized text is identical in at least `prjxp.semanticGraph.boilerplateMinFiles`
+  distinct files (default 3; 0 disables) are not part of the graph — they are page preambles
+  and generated headers whose near-identical vectors would otherwise dominate the largest
+  clusters (see D20).
 
 ### 5.2.5 golden-retriever
 

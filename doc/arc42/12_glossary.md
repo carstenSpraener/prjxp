@@ -40,6 +40,7 @@
 | **Embedding profile** | The resolved set of embedding settings a project uses: model, type, endpoint, key, dimension, timeout, query prompt. Merged from the project's `prjxp.yaml` over the global `prjxp.embedding.*` by `ProjectEmbeddingModelResolver`; `null` = inherit, `""` query prompt = explicitly no prefix. |
 | **Index meta** | `index-meta-<project>.json` next to the Lucene index: model, dimension and chunk count the index was built with. Written only by full builds/embedding imports; a mismatch with the configured profile blocks search (drift guard). |
 | **Enrichment** | Post-embedding layers written into the swapped index: semantic graph (kNN + Leiden clusters) and TF-IDF/c-TF-IDF signatures. Runs in the hub as the `ENRICHING` reindex phase. |
+| **Boilerplate chunk** | A chunk whose whitespace-normalized text is identical in at least `prjxp.semanticGraph.boilerplateMinFiles` distinct files (page preamble, generated header, license block). Excluded from the semantic graph so it cannot form a topic-less cluster or contribute a `leiden_weight`. |
 | **Scoped reset** | Deleting only one project's chunks from the shared index (`removeAll(pxchunk_project = X)`) before re-embedding. |
 | **TEI** | `text-embeddings-router` — a CPU embedding server that can be used as an *external* OpenAI-compatible endpoint. It is not part of the image; the application never runs inference itself. |
 | **MCP** | Model Context Protocol — the standard through which AI clients (opencode, Copilot) call prjxp's tools over streamable HTTP. |
