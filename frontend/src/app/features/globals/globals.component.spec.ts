@@ -10,6 +10,7 @@ import { EmbeddingConfig } from '../../models/embedding-config.model';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { SetupService } from '../../services/setup.service';
+import { ProjectManagementService } from '../../services/project-management.service';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
@@ -50,6 +51,12 @@ describe('GlobalsComponent', () => {
       imports: [GlobalsComponent],
       providers: [
         { provide: GlobalsService, useValue: mockGlobalsService },
+        { provide: ProjectManagementService, useValue: {
+            getProjects: vi.fn().mockReturnValue(of([
+              { name: 'a', status: 'READY' },
+              { name: 'b', status: 'READY', embeddingModelDeclared: 'own-model' }
+            ]))
+          } },
         provideRouter([]),
         {provide: SetupService, useValue: {status: signal(null), error: signal(null), loading: signal(false), getStatus: () => of(null)}}
       ]
@@ -68,6 +75,13 @@ describe('GlobalsComponent', () => {
   it('ngOnInit should load models', () => {
     component.ngOnInit();
     expect(mockGlobalsService.getChatModels).toHaveBeenCalled();
+  });
+
+  it('counts the projects that inherit the global embedding model', () => {
+    component.ngOnInit();
+
+    expect(component.projectCount()).toBe(2);
+    expect(component.inheritingCount()).toBe(1);   // one project declares its own model
   });
 
   it('should have correct initial state', () => {

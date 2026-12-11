@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { GlobalsService } from '../../services/globals.service';
 import { SetupService } from '../../services/setup.service';
+import { ProjectManagementService } from '../../services/project-management.service';
 import { ChatModelReference } from '../../models/chat-model-reference.model';
 import { EmbeddingConfig } from '../../models/embedding-config.model';
 import { ChatModelCardComponent } from '../../components/chat-model-card/chat-model-card.component';
@@ -36,9 +37,24 @@ export class GlobalsComponent implements OnInit, OnDestroy {
   embeddingLoading = signal(false);
   editingVersion = '';
   embeddingEditingVersion = '';
+  /** Projects that inherit the global embedding model (declared model == null). */
+  inheritingCount = signal(0);
+  projectCount = signal(0);
   private subscriptions = new Subscription();
-  constructor(private globalsService: GlobalsService, private setup: SetupService) {}
-  ngOnInit(): void { this.loadModels(); this.loadEmbeddingModel(); }
+  constructor(private globalsService: GlobalsService, private setup: SetupService,
+              private projectService: ProjectManagementService) {}
+  ngOnInit(): void { this.loadModels(); this.loadEmbeddingModel(); this.loadProjectCounts(); }
+
+  /** Shows the impact of changing the global model: how many projects inherit it. */
+  private loadProjectCounts(): void {
+    this.subscriptions.add(this.projectService.getProjects().subscribe({
+      next: projects => {
+        this.projectCount.set(projects.length);
+        this.inheritingCount.set(projects.filter(p => !p.embeddingModelDeclared).length);
+      },
+      error: () => { /* informational only — never block the page */ }
+    }));
+  }
   loadModels(): void {
     if (this.chatLoading()) return;
     this.chatLoading.set(true);
@@ -105,7 +121,7 @@ export class GlobalsComponent implements OnInit, OnDestroy {
     this.subscriptions.add(this.globalsService.updateEmbeddingConfig(model, version, testId).subscribe({
       next: saved => {
         this.embeddingModel.set(saved); this.saving.set(false); this._editingEmbedding.set(false);
-        this.loadModels(); this.refreshStatus();
+        this.loadModels(); this.loadProjectCounts(); this.refreshStatus();
       },
       error: error => {this.saving.set(false); this.editorError.set(setupError(error));}
     }));

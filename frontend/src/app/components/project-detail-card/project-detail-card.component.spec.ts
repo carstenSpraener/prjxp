@@ -421,6 +421,53 @@ describe('ProjectDetailCardComponent', () => {
     expect(badges.some((t: string) => t.includes('Private'))).toBe(false);
   });
 
+  // ------------------------------------------------------------------ embedding profile
+
+  it('shows the effective model and marks an inherited one as global', () => {
+    // Zoneless change detection: a plain property assignment does not mark the view dirty;
+    // setInput does.
+    fixture.componentRef.setInput('project', { ...mockProject, embeddingModelEffective: 'bge-m3' });
+    fixture.detectChanges();
+
+    const badge = fixture.nativeElement.querySelector('.badge-embedding');
+    expect(badge.textContent).toContain('bge-m3');
+    expect(badge.textContent).toContain('global');
+  });
+
+  it('does not mark a project-specific model as global', () => {
+    fixture.componentRef.setInput('project', {
+      ...mockProject,
+      embeddingModelEffective: 'bge-m3',
+      embeddingModelDeclared: 'bge-m3'
+    });
+    fixture.detectChanges();
+
+    const badge = fixture.nativeElement.querySelector('.badge-embedding');
+    expect(badge.textContent).toContain('bge-m3');
+    expect(badge.textContent).not.toContain('global');
+  });
+
+  it('warns when the index model differs from the configured one', () => {
+    fixture.componentRef.setInput('project', {
+      ...mockProject,
+      embeddingModelEffective: 'bge-m3',
+      embeddingModelDeclared: 'bge-m3',
+      embeddingModelIndexed: 'mxbai-embed-large-v1',
+      embeddingModelMismatch: true
+    });
+    fixture.detectChanges();
+
+    const warning = fixture.nativeElement.querySelector('.error-message');
+    expect(warning).not.toBeNull();
+    expect(warning.textContent).toContain('mxbai-embed-large-v1');
+    expect(warning.textContent).toContain('bge-m3');
+  });
+
+  it('shows no embedding badge for projects without profile data', () => {
+    expect(fixture.nativeElement.querySelector('.badge-embedding')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.error-message')).toBeNull();
+  });
+
   it('isPrivate() should return true only when gitTokenPresent is true', () => {
     component.project = { ...mockProject, gitTokenPresent: true };
     expect(component.isPrivate()).toBe(true);
