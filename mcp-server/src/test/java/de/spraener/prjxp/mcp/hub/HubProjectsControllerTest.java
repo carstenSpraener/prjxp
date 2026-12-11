@@ -787,6 +787,18 @@ class HubProjectsControllerTest {
     }
 
     @Test
+    void listExposesTheDeclaredEmbeddingModelAndNoMismatchByDefault() throws Exception {
+        Path dir = projectDir("alpha");
+        Files.writeString(dir.resolve("prjxp.yaml"), "name: alpha\nembeddingModel: bge-m3\n");
+        registry.registerProject("alpha", dir);
+
+        mockMvc.perform(get("/api/projects"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].embeddingModelDeclared").value("bge-m3"))
+                .andExpect(jsonPath("$[0].embeddingModelMismatch").value(false));
+    }
+
+    @Test
     void updateProjectWithoutEmbeddingFieldsKeepsTheProfile() throws Exception {
         Path dir = projectDir("alpha");
         Files.writeString(dir.resolve("prjxp.yaml"), "name: alpha\nembeddingModel: some-model\n");

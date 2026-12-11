@@ -49,7 +49,8 @@ public class ProjectEmbeddingModelResolver {
         this(cfg, factory, globalModel == null ? null : globalModel.getIfAvailable());
     }
 
-    ProjectEmbeddingModelResolver(PrjXPConfig cfg, EmbeddingModelFactory factory, EmbeddingModel globalModel) {
+    /** Test/standalone seam: an explicit global model (no Spring ObjectProvider needed). */
+    public ProjectEmbeddingModelResolver(PrjXPConfig cfg, EmbeddingModelFactory factory, EmbeddingModel globalModel) {
         this.cfg = cfg;
         this.factory = factory;
         this.globalModel = globalModel;

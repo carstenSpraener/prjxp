@@ -104,6 +104,11 @@ public class PipelineOrchestrator implements ImportHandler {
         return embeddingResolver == null ? null : embeddingResolver.profileOf(def).modelName();
     }
 
+    /** The model used for the pre-embedded compatibility check (must be the project's model). */
+    private EmbeddingModel compatibilityModelOf(ProjectDefinition def) {
+        return embeddingResolver == null ? embeddingModel : embeddingResolver.modelFor(def);
+    }
+
     /** FIFO: single worker — the Lucene index allows only one writer at a time. */
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "prjxp-pipeline");
@@ -653,7 +658,7 @@ public class PipelineOrchestrator implements ImportHandler {
                 throw new IllegalStateException("No valid embedded chunk records found in " + embeddingsPath);
             }
             CheckReport report = compatibilityChecker.check(
-                    samples, embeddingModel,
+                    samples, compatibilityModelOf(def),
                     hubProps.getCompatibilitySampleSize(),
                     hubProps.getCompatibilityThresholdHigh(),
                     hubProps.getCompatibilityThresholdLow()
@@ -719,6 +724,20 @@ public class PipelineOrchestrator implements ImportHandler {
         log.info("Live update for '{}' started (scanning changed files)", name);
         ProjectEntry entry = registry.entry(name).orElseThrow(
                 () -> new IllegalStateException("Unknown project " + name));
+        if (embeddingResolver != null) {
+            // Never mix two vector spaces inside one project: if the index was built with another
+            // model, the incremental update must wait for a full reindex.
+            String configured = embeddingResolver.profileOf(def).modelName();
+            String indexed = registry.indexedModelOf(name);
+            if (indexed != null && !indexed.equals(configured)) {
+                String warning = "Index was built with embedding model '" + indexed
+                        + "' but the project is configured for '" + configured
+                        + "' — a full reindex is required before live updates can run";
+                log.error("Live update for '{}' skipped: {}", name, warning);
+                registry.setStatus(name, ProjectStatus.READY, warning);
+                return;
+            }
+        }
         LiveUpdateScanner.ScanResult scan = scanner.scan(entry);   // re-verify at execution
         if (scan.isEmpty()) {
             log.info("Live update for '{}': no changes on re-scan — nothing to do", name);

@@ -230,8 +230,9 @@ public class HubProjectsController {
         }
 
         // Compatibility check: compare imported vectors against locally computed ones
+        EmbeddingModel importModel = hubRegistry.embeddingModelOf(name);
         EmbeddingCompatibilityChecker.CheckReport report = compatibilityChecker.check(
-                allRecords, embeddingModel,
+                allRecords, importModel == null ? embeddingModel : importModel,
                 hubProps.getCompatibilitySampleSize(),
                 hubProps.getCompatibilityThresholdHigh(),
                 hubProps.getCompatibilityThresholdLow()
@@ -358,7 +359,8 @@ public class HubProjectsController {
         orchestrator.enqueue(request.name());
 
         return new ProjectInfo(request.name(), "IMPORTING", kind.name(), null, 0L, 0L, 0,
-            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
+            null, null, null, false);
     }
 
     /** Updates an existing project's configuration. */
@@ -430,7 +432,11 @@ public class HubProjectsController {
             def.isEmbedDependencies(),
             def.getMavenDependency(),
             def.getGitUrl(),
-            def.getGitUrl() != null && def.getGitToken() != null
+            def.getGitUrl() != null && def.getGitToken() != null,
+            def.getEmbeddingModel(),
+            entry.getProfile() == null ? null : entry.getProfile().modelName(),
+            entry.getIndexedModel(),
+            entry.isEmbeddingMismatch()
         );
     }
 
@@ -451,7 +457,8 @@ public class HubProjectsController {
 
         String projectName = fileName.replaceFirst("\\.[^.]+$", "");
         return new ProjectInfo(projectName, "IMPORTING", null, null, 0L, 0L, 0,
-            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
+            null, null, null, false);
     }
 
     /** Uploads a pre-embedded archive (JSONL, GZ, TGZ, ZIP) for import. */

@@ -3,6 +3,10 @@ package de.spraener.prjxp.mcp.hub;
 import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.config.PrjXPEmbeddingStoreReference;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.embedding.EmbeddingProfile;
+import de.spraener.prjxp.common.embedding.IndexMetaStore;
+import de.spraener.prjxp.common.embedding.ProjectEmbeddingModelResolver;
+import de.spraener.prjxp.common.model.IndexEmbeddingMeta;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
@@ -53,6 +57,17 @@ public class HubProjectRegistry implements ProjectRegistry {
     private final LiveUpdateScanner scanner;             // read-only watermark source for the liveUpdate block
 
     private final Map<String, ProjectEntry> projects = new ConcurrentHashMap<>();
+
+    /**
+     * Resolves the per-project embedding model. Setter-injected so standalone/test constructions
+     * keep working; absent means "all projects share the global model" (legacy behaviour).
+     */
+    private ProjectEmbeddingModelResolver embeddingResolver;
+
+    @Autowired(required = false)
+    public void setEmbeddingResolver(ProjectEmbeddingModelResolver embeddingResolver) {
+        this.embeddingResolver = embeddingResolver;
+    }
 
     /** The project sources this registry discovers (Snapshot, Live, Library; GitHub added in a later phase). */
     private List<ProjectSource> sources = List.of();
@@ -113,11 +128,72 @@ public class HubProjectRegistry implements ProjectRegistry {
         }
         PrjXPEmbeddingStoreReference storeRef = new PrjXPEmbeddingStoreReference();
         storeRef.setProjectName(name);
-        daoProvider.register(new LucenePxChunkDao(luceneStore, embeddingModel, storeRef,
-                cfg.getEmbedding().getQueryPrompt()));
-        projects.put(name, new ProjectEntry(name, dir, kind, source, definition, storeRef));
-        refreshStats(name);   // warm the in-memory stats cache (cheap for a fresh/empty index)
+        ProjectEntry entry = new ProjectEntry(name, dir, kind, source, definition, storeRef);
+        projects.put(name, entry);
+
+        EmbeddingProfile profile = embeddingResolver == null ? null : embeddingResolver.profileOf(definition);
+        if (profile != null) {
+            entry.setProfile(profile);
+            if (profile.dimension() != luceneStore.getVectorDimension()) {
+                // The shared index has ONE vector dimension; refusing here is the only honest
+                // answer (a partial embed would corrupt the project's vectors).
+                String error = "Embedding dimension " + profile.dimension()
+                        + " does not match the shared index dimension "
+                        + luceneStore.getVectorDimension();
+                log.error("Project '{}': {} — the project cannot be indexed", name, error);
+                entry.setStatus(ProjectStatus.FAILED, error);
+                return;
+            }
+        }
+
+        registerDao(entry, profile);
+        refreshStats(name);   // warm the in-memory stats cache (cheap for a fresh/empty index) + drift check
         log.info("Registered {} project '{}' (source '{}') at {}", kind, name, source, dir);
+    }
+
+    /** Registers the project's Lucene DAO with the project's model and query prompt. */
+    private void registerDao(ProjectEntry entry, EmbeddingProfile profile) {
+        EmbeddingModel model = embeddingResolver != null
+                ? embeddingResolver.modelFor(entry.getDefinition())
+                : embeddingModel;
+        String queryPrompt = profile != null ? profile.queryPrompt() : cfg.getEmbedding().getQueryPrompt();
+        daoProvider.register(new LucenePxChunkDao(luceneStore, model, entry.getStoreRef(), queryPrompt));
+    }
+
+    /**
+     * Compares the configured model with the model recorded for the index and flips
+     * {@code embeddingMismatch}. A missing meta (index built before the feature existed, or by a
+     * standalone run) is only a warning — upgrading must not lock every existing project.
+     */
+    private void recheckEmbeddingMismatch(ProjectEntry entry) {
+        if (embeddingResolver == null || entry.getProfile() == null) {
+            return;
+        }
+        IndexMetaStore metaStore = indexMetaStore();
+        String indexed = metaStore == null ? null
+                : metaStore.read(entry.getName()).map(IndexEmbeddingMeta::model).orElse(null);
+        entry.setIndexedModel(indexed);
+        boolean mismatch = indexed != null && !indexed.equals(entry.getProfile().modelName());
+        entry.setEmbeddingMismatch(mismatch);
+        if (mismatch) {
+            log.error("Project '{}' is configured for embedding model '{}' but its index was built with '{}'"
+                            + " — a full reindex is required",
+                    entry.getName(), entry.getProfile().modelName(), indexed);
+        } else if (indexed == null) {
+            log.warn("Project '{}' has no embedding meta — reindex recommended", entry.getName());
+        }
+    }
+
+    /** The meta store for the configured index path, or null when no index path is configured. */
+    private IndexMetaStore indexMetaStore() {
+        if (cfg.getEmbeddingStoreLucene() == null) {
+            return null;
+        }
+        String indexPath = cfg.getEmbeddingStoreLucene().getIndexPath();
+        if (indexPath == null || indexPath.isBlank()) {
+            return null;
+        }
+        return new IndexMetaStore(Path.of(indexPath));
     }
 
     /** Default source for a kind when the caller does not specify one (user-created / tar projects). */
@@ -211,6 +287,8 @@ public class HubProjectRegistry implements ProjectRegistry {
             int fileCount = luceneStore.countFilesByProject(name);
             long watermark = entry.getKind() == ProjectEntry.Kind.LIVE ? scanner.watermarkOf(entry) : 0;
             statsCache.put(name, new ProjectStats(chunkCount, fileCount, watermark, System.currentTimeMillis()));
+            // An index written outside the hub (e.g. tibed CLI) becomes visible without a restart.
+            recheckEmbeddingMismatch(entry);
         } catch (Exception e) {
             log.warn("Could not refresh stats for project '{}': {} — keeping the previous snapshot", name, e.toString());
         }
@@ -270,6 +348,49 @@ public class HubProjectRegistry implements ProjectRegistry {
         }
     }
 
+    /** The resolved embedding profile of a project (null for unknown names or without a resolver). */
+    public EmbeddingProfile profileOf(String name) {
+        ProjectEntry entry = projects.get(name);
+        return entry == null ? null : entry.getProfile();
+    }
+
+    /**
+     * The model that embeds queries against the project. Falls back to the application-wide bean
+     * when no resolver is wired (standalone/test setups).
+     */
+    public EmbeddingModel embeddingModelOf(String name) {
+        ProjectEntry entry = projects.get(name);
+        if (embeddingResolver == null || entry == null) {
+            return embeddingModel;
+        }
+        return embeddingResolver.modelFor(entry.getDefinition());
+    }
+
+    /** The query prompt of the project ("" when none — a null prompt must never be prefixed). */
+    public String queryPromptOf(String name) {
+        EmbeddingProfile profile = profileOf(name);
+        if (profile != null) {
+            return profile.queryPrompt();
+        }
+        String global = cfg.getEmbedding() == null ? null : cfg.getEmbedding().getQueryPrompt();
+        return global == null ? "" : global;
+    }
+
+    @Override
+    public String embeddingModelNameOf(String name) {
+        EmbeddingProfile profile = profileOf(name);
+        if (profile != null) {
+            return profile.modelName();
+        }
+        return cfg.getEmbedding() == null ? null : cfg.getEmbedding().getModelName();
+    }
+
+    /** The model the project's index was built with (null = unknown / no meta). */
+    public String indexedModelOf(String name) {
+        ProjectEntry entry = projects.get(name);
+        return entry == null ? null : entry.getIndexedModel();
+    }
+
     public Optional<ProjectEntry> entry(String name) {
         return Optional.ofNullable(projects.get(name));
     }
@@ -314,6 +435,27 @@ public class HubProjectRegistry implements ProjectRegistry {
             oldDef.setEmbeddingDimension(freshDef.getEmbeddingDimension());
             oldDef.setEmbeddingTimeout(freshDef.getEmbeddingTimeout());
             oldDef.setEmbeddingQueryPrompt(freshDef.getEmbeddingQueryPrompt());
+
+            // The project's DAO embeds queries with the project's model + prompt, so a profile
+            // change must re-register it — otherwise the old vector space stays active.
+            if (embeddingResolver != null) {
+                EmbeddingProfile previous = entry.getProfile();
+                EmbeddingProfile profile = embeddingResolver.profileOf(oldDef);
+                entry.setProfile(profile);
+                boolean refresh = previous == null
+                        || !previous.clientKey().equals(profile.clientKey())
+                        || !previous.queryPrompt().equals(profile.queryPrompt());
+                if (refresh) {
+                    daoProvider.unregisterByProject(name);
+                    if (profile.dimension() != luceneStore.getVectorDimension()) {
+                        entry.setStatus(ProjectStatus.FAILED, "Embedding dimension " + profile.dimension()
+                                + " does not match the shared index dimension " + luceneStore.getVectorDimension());
+                    } else {
+                        registerDao(entry, profile);
+                    }
+                }
+                recheckEmbeddingMismatch(entry);
+            }
         }
     }
 
@@ -420,13 +562,21 @@ public class HubProjectRegistry implements ProjectRegistry {
             return false;
         }
         ProjectEntry entry = projects.get(name);
-        return entry != null && entry.getStatus() == ProjectStatus.READY;
+        return entry != null && entry.getStatus() == ProjectStatus.READY
+                && !entry.isEmbeddingMismatch();
     }
 
-    /** Throws UnknownProjectException when the resolved project is not searchable. */
+    /** Throws when the resolved project is not searchable (mismatch gets its own, actionable error). */
     @Override
     public void ensureSearchable(String requested) {
         String resolved = resolve(requested);
+        ProjectEntry entry = projects.get(resolved);
+        if (entry != null && entry.isEmbeddingMismatch()) {
+            EmbeddingProfile profile = entry.getProfile();
+            throw new de.spraener.prjxp.mcp.EmbeddingMismatchException(resolved,
+                    profile == null ? "<unknown>" : profile.modelName(),
+                    entry.getIndexedModel());
+        }
         if (!isSearchable(resolved)) {
             throw new UnknownProjectException(resolved, availableProjects());
         }
@@ -492,7 +642,11 @@ public class HubProjectRegistry implements ProjectRegistry {
                         def.isEmbedDependencies(),
                         def.getMavenDependency(),
                         def.getGitUrl(),
-                        def.getGitUrl() != null && def.getGitToken() != null
+                        def.getGitUrl() != null && def.getGitToken() != null,
+                        def.getEmbeddingModel(),
+                        e.getProfile() == null ? null : e.getProfile().modelName(),
+                        e.getIndexedModel(),
+                        e.isEmbeddingMismatch()
                     );
                 })
                 .toList();

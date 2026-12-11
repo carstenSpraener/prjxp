@@ -33,6 +33,14 @@ public record ProjectInfo(
     , String gitUrl
     // Whether an encrypted PAT is stored for this project (gitUrl + gitToken both present; never the token itself)
     , Boolean gitTokenPresent
+    // Embedding model declared in prjxp.yaml (null = inherits the global model)
+    , String embeddingModelDeclared
+    // The resolved model documents and queries of this project use
+    , String embeddingModelEffective
+    // The model the index was built with (from index-meta; null = unknown)
+    , String embeddingModelIndexed
+    // True when configured and indexed model differ — search is blocked until a reindex
+    , Boolean embeddingModelMismatch
 ) {
     /**
      * Live-update freshness block for LIVE projects: {@code status} is {@code IDLE} (up to date,
@@ -46,13 +54,15 @@ public record ProjectInfo(
 
     /** Backward-compatible constructor for existing code. */
     public ProjectInfo(String name, String status, String lastError) {
-        this(name, status, null, lastError, 0L, 0L, 0, null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+        this(name, status, null, lastError, 0L, 0L, 0, null, null, null, null, null, false, "IDLE", 0,
+                null, null, null, null, null, null, null, null, null, null, false);
     }
 
     /** Constructor with stats but no YAML config (uses defaults). */
     public ProjectInfo(String name, String status, String kind, String lastError,
                        Long chunkCount, Long embeddingCount, Integer fileCount) {
         this(name, status, kind, lastError, chunkCount, embeddingCount, fileCount,
-              null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+              null, null, null, null, null, false, "IDLE", 0,
+              null, null, null, null, null, null, null, null, null, null, false);
     }
 }
