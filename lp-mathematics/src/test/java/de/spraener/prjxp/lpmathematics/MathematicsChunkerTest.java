@@ -182,6 +182,22 @@ class MathematicsChunkerTest {
     }
 
     /**
+     * Linear membership must stop at a section boundary. Without it, prose after a new
+     * {@code \section} still belonged to the last statement - on the real book that glued whole
+     * sections onto the preceding theorem (17 % of the units held 42 % of the text).
+     */
+    @Test
+    void proseAfterANewSectionDoesNotBelongToTheStatementBefore() {
+        List<PxChunk> chunks = chunk(fixture("sections.tex"));
+
+        PxChunk theorem = partWith(chunks, "\\begin{thm}");
+        assertThat(theorem.getMetadata()).containsKey(MathematicsChunker.THEOREM_ID);
+
+        PxChunk afterSection = partWith(chunks, "Prose of the second section");
+        assertThat(afterSection.getMetadata()).doesNotContainKey(MathematicsChunker.THEOREM_ID);
+    }
+
+    /**
      * With a small chunk size the commentary between the two unlabelled propositions becomes
      * parts of its own, so the two propositions are no longer adjacent. A chunker that hands the
      * identity over across a statement boundary then produces an id covering both propositions

@@ -89,6 +89,9 @@ public class MathematicsChunker implements PxChunker {
     private static final Set<String> PROOF_ENVS = Set.of("proof");
     /** {@code \label{thm:arch}} — the only stable identifier, numbering is generated at compile time. */
     private static final Pattern LABEL = Pattern.compile("\\\\label\\{([^}]+)}");
+    /** Sectioning commands end the current unit: prose after a new section is not commentary. */
+    private static final Pattern SECTIONING =
+            Pattern.compile("^\\s*\\\\(chapter|section|subsection|subsubsection)\\*?\\{");
     private static final Pattern MARKER = Pattern.compile(
             "^\\s*(?:\\*\\*|\\\\textbf\\{)?\\s*(" + MARKER_WORDS + ")\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern PROOF_MARKER = Pattern.compile(
@@ -237,6 +240,9 @@ public class MathematicsChunker implements PxChunker {
         if (inDisplay) {
             return false;                                  // 1. never split a formula
         }
+        if (isSectioning(lines[i])) {
+            return true;                                   // 1b. a new section owns what follows
+        }
         if (currentLength + appended > chunkSize) {
             return true;                                   // 2. hard cap
         }
@@ -327,10 +333,17 @@ public class MathematicsChunker implements PxChunker {
         String currentId = null;
 
         for (PxChunk part : parts) {
-            String firstLine = firstNonBlankLine(part.getContent());
+            String content = part.getContent();
+            String firstLine = firstNonBlankLine(content);
             String ownKind = kindOf(firstLine);
             boolean marked = !"text".equals(ownKind);
 
+            // A new chapter/section is a new context: the prose that follows does not belong to
+            // the statement before it. Without this, linear chaining glued whole sections onto
+            // the last statement (17 % of the units held 42 % of the text).
+            if (isSectioning(firstLine)) {
+                currentId = null;
+            }
             if (startsStatement(firstLine)) {
                 String id = idOf(firstLine);
                 currentId = id != null ? id : ownKind + "@" + part.getFromLine();
@@ -346,6 +359,11 @@ public class MathematicsChunker implements PxChunker {
             }
             part.getMetadata().put(KIND, kind);
         }
+    }
+
+    /** {@code \section{...}}, {@code \subsection{...}} and friends start a new context. */
+    private static boolean isSectioning(String line) {
+        return line != null && SECTIONING.matcher(line).find();
     }
 
     /**
