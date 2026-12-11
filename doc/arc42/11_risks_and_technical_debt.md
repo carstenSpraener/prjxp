@@ -32,9 +32,14 @@
 
 ## 11.3 Watch List (not debt, but to monitor)
 
+- **Mixed embedding models vs. one threshold ladder:** projects may use different embedding
+  models (see D18), but `PRJXP_MCP_VECTOR_START_SCORE` / `PRJXP_MCP_VECTOR_MIN_SCORE` are still
+  global. While models are mixed they must be tuned permissively (currently 0.70 / 0.55), which
+  costs precision on the model that would tolerate a higher cut-off. Per-model thresholds and
+  query prompts in the project profile are the deferred follow-up.
 - **Vector search score semantics:** Lucene KNN scores are not calibrated cosine
-  similarities; the 0.85 default and the 0.05 fallback grid were tuned empirically per
-  model — re-validate when the default embedding model changes.
+  similarities; the defaults were tuned empirically per model — re-validate when the global
+  embedding model changes.
 - **`allow-bean-definition-overriding=true`** masks duplicate bean definitions across the
   wide `@ComponentScan("de.spraener.prjxp")` — keep an eye on startup logs for overrides.
 - **JSONL contract evolution:** adding/renaming `PxChunk` fields affects old index data

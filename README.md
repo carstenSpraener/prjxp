@@ -83,6 +83,11 @@ raw chunks and searchable vectors.
 * **Compatibility:** By preserving the structured metadata, Tibed ensures that
   the data remains fully compatible with the retrieval logic of *
   *Golden-Retriever**.
+* **Per-project models:** every project is embedded with the model its
+  `prjxp.yaml` declares (default: the global `prjxp.embedding` model), and the
+  model is recorded with the index. If a project is reconfigured for a different
+  model, the hub blocks its search until it is fully reindexed — a project's
+  documents and queries always share one vector space.
 
 ### 📦 Golden-Retriever
 
@@ -258,7 +263,9 @@ longer; `prjxp.hub.scan-max-depth` caps this as a safety net.
 
 Projects appear in the web UI (`http://localhost:7008/`) with their lifecycle
 status — `importing → chunking → embedding → ready` — and are only searchable
-once ready. Remove a project with `DELETE /prjxp/projects/{name}`.
+once ready. The reindex bar additionally reports an `enriching` phase (semantic
+graph + signatures) between the index swap and `ready`. Remove a project with
+`DELETE /prjxp/projects/{name}`.
 
 👉 Details: [doc/Docker_Setup_Guide.md — Multi-Project Hub](doc/Docker_Setup_Guide.md#multi-project-hub-one-container-many-projects)
 

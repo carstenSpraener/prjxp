@@ -59,10 +59,11 @@ takes precedence via `SPRING_CONFIG_LOCATION`).
 | Variable | Default | Purpose |
 |---|---|---|
 | `LUCENE_INDEX_PATH` | `/data/lucene-index` (both) — backing store differs: project's `.prjxp-data` bind mount (single) vs named volume (hub) | Index directory |
-| `LUCENE_VECTOR_DIMENSION` | `1024` | Must match the embedding model (mxbai-embed-large-v1) |
+| `LUCENE_VECTOR_DIMENSION` | `1024` | Dimension of the shared index — must be identical for every embedding model used across projects |
 | `SERVER_PORT` | `7007` (hub: `7008` recommended) | HTTP port for MCP/REST/UI |
 | `EMBEDDING_API_BASE_URL` / `PRJXP_EMBEDDING_API_BASE_URL` | `${LM_STUDIO_URL}` | OpenAI-compatible embedding endpoint |
-| `PRJXP_EMBEDDING_MODEL_NAME` / `EMBEDDING_API_KEY` | `mxbai-embed-large-v1` / — | Model + key for the embedding endpoint |
+| `EMBEDDING_MODEL_NAME` / `EMBEDDING_API_KEY` | `mxbai-embed-large-v1` / — | **Global default** model + key; a project's `prjxp.yaml` may override them |
+| `PRJXP_EMBEDDING_QUERYPROMPT` | `"Represent this sentence for searching relevant passages: "` | Prefix for retrieval queries; `""` for models that need none (bge-m3/e5) |
 | `PRJXP_HUB_IMPORT_DIR` / `PRJXP_HUB_PROJECTS_ROOT` | `/import` / `/projects` | Hub directories |
 | `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules` | Dir names the live scan never enters (add `branches,tags,…`) |
 | `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Recursion cap below `/import` (safety net for broad mounts) |

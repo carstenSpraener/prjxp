@@ -243,6 +243,9 @@ flowchart LR
 
 - `EmbeddingService.executeForProject(pd, store)` is the in-process entry point used by
   the hub; it stamps `project` on every chunk **before** the incremental check.
+- `ProjectEmbeddingModelResolver` (prjxp-common) is the single authority that merges a project's
+  `prjxp.yaml` overrides with the global `prjxp.embedding.*`. Ingest and query paths both resolve
+  the same `EmbeddingProfile`, so a project's documents and queries share one vector space.
 - **Semantic graph (`SemanticGraphBatch`)** runs after embedding (`--enrich-only` re-runs it
   without re-embedding): it kNN-searches each input chunk (docs/PDF/text plus class frames),
   then Leiden-clusters the edges. Two rules keep the graph useful on finely chunked corpora:
@@ -250,6 +253,9 @@ flowchart LR
   semantic neighbour — otherwise every part's nearest vector is the next part of the same
   file, score 1.0), and the kNN window widens past those parts until `k` cross-document
   neighbours are found. Clusters therefore span documents instead of being one file each.
+  In the hub this phase runs between the index swap and `READY`; it is often as expensive as
+  embedding itself, so it reports its own `ENRICHING` phase with a 0–100 progress bar
+  (kNN 0–95 %, signatures 95–100 %).
 
 ### 5.2.5 golden-retriever
 

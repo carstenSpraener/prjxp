@@ -65,6 +65,45 @@ prjxp:
 | `indexPath` | String | Filesystem path where the Lucene vector index is stored. |
 | `vectorDimension` | int | Dimensionality of the embedding vectors. Must match the output dimension of the chosen embedding model (e.g. `1024` for `mxbai-embed-large`). |
 
+## Per-project Embedding Model
+
+The blocks above configure the **global default**. A project may declare its own embedding model in its `prjxp.yaml` marker — useful when one corpus benefits from a different model (for example a multilingual model for prose) while the rest stays on the default:
+
+```yaml
+name: mathematik
+embeddingModel: text-embedding-bge-m3
+embeddingDimension: 1024
+embeddingQueryPrompt: ""
+```
+
+| Key | Meaning |
+|---|---|
+| `embeddingModel` | Model id for this project. Omitted (`null`) = inherit the global model. |
+| `embeddingType` | `OPEN_AI` or `OLLAMA`. Omitted = inherit. |
+| `embeddingApiBaseURL` / `embeddingApiKey` | Endpoint override. Omitted = inherit. The key is write-only in the API/UI and may be an `${ENV_VAR}` reference. |
+| `embeddingDimension` | Must equal the shared Lucene dimension (`LUCENE_VECTOR_DIMENSION`). A mismatch fails the project instead of mixing vector spaces. |
+| `embeddingTimeout` | Per-request timeout in seconds. Omitted = inherit. |
+| `embeddingQueryPrompt` | Prefix for **queries only**. `""` means explicitly *no* prefix (bge-m3/e5); omitted = inherit the global prompt. |
+
+A project's documents and its queries are resolved through the same profile (`ProjectEmbeddingModelResolver`), so they always share one vector space. Because all projects share one Lucene index, the **vector dimension must be identical** across models.
+
+### Model drift guard
+
+A successful full build or embedding import writes `index-meta-<project>.json` next to the index:
+
+```json
+{ "model": "text-embedding-bge-m3", "dimension": 1024, "chunkCount": 1646 }
+```
+
+If the project is later configured for a different model, the hub refuses to search it with:
+
+> Project 'mathematik' was indexed with embedding model '…' but is configured for '…'. A full reindex of this project is required.
+
+Notes:
+
+- **Live updates do not write the meta.** They re-embed only the changed files and cannot vouch for the untouched vectors still in the index.
+- **Missing meta** (legacy indexes created before this guard) only produces a `reindex recommended` log warning — it does not block search.
+
 ## Embedding Stores
 
 Each project gets its own embedding store (a separate Lucene index). Declare them under `prjxp.embedding-stores`:
@@ -171,7 +210,8 @@ The following environment variables are referenced in the source configuration. 
 | `PRJXP_EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | `embedding-model.model-name` |
 | `EMBEDDING_API_KEY` | – | `embedding-model.api-key`, chat `apiKey` |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | `embedding.apiBaseURL` (Docker profile) |
-| `EMBEDDING_MODEL_NAME` | `mixedbread-ai/mxbai-embed-large-v1` | `embedding.modelName` (Docker profile) |
+| `EMBEDDING_MODEL_NAME` | `mixedbread-ai/mxbai-embed-large-v1` | `embedding.modelName` (Docker profile) — global default, overridable per project |
+| `PRJXP_EMBEDDING_QUERYPROMPT` | `"Represent this sentence for searching relevant passages: "` | `embedding.queryPrompt` — query-only prefix; `""` for bge-m3/e5 |
 | `EMBEDDING_TIMEOUT` | `180` | `embedding.timeout` (Docker profile) |
 | `PRJXP_CHAT_TIMEOUT_SECS` | `300` | `chat-models[*].timeout-secs` |
 | `LUCENE_INDEX_PATH` | `/app-source/.prjxp-data/lucene-index` | `embeddingStoreLucene.indexPath` |

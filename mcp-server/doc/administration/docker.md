@@ -115,7 +115,8 @@ The `docker-compose.yml` defines three services on the `prjxp-network` bridge ne
 | `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs (private repos) |
 | `SERVER_PORT` | `7007` | HTTP listen port |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | External embedding provider (e.g. LM Studio) |
-| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Embedding model identifier |
+| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Global default embedding model (a project's `prjxp.yaml` may override it) |
+| `PRJXP_EMBEDDING_QUERYPROMPT` | `"Represent this sentence for searching relevant passages: "` | Prefix for retrieval queries; set `""` for models that need none (bge-m3/e5) |
 | `EMBEDDING_API_KEY` | `dummy` | API key for the embedding endpoint |
 | `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.16.*.*,http://localhost:*` | Comma-separated CORS origin patterns (no spaces) |
 | `PRJXP_DOCS_DIR` | `/app/doc` | Docs browser source directory |

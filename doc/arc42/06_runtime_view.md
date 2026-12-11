@@ -108,6 +108,7 @@ sequenceDiagram
     CN-->>ORCH: JSONL (hub-managed area)
     ORCH->>TB: executeForProject(def, sharedStore)  % status EMBEDDING
     TB->>IDX: scoped reset (project) + embed batches
+    ORCH->>IDX: semantic graph (kNN + Leiden) + TF-IDF signatures  % status ENRICHING, progress resets to 0
     ORCH-->>REG: status READY   % now listed by listProjects / web UI / MCP
     Note over ORCH: failure → status FAILED (error message);<br/>deregistration mid-run wipes what was written
 ```
@@ -115,6 +116,9 @@ sequenceDiagram
 **Particularities:** the Lucene index allows one writer → all projects' pipelines run on
 a **single FIFO worker** (serialized, never parallel). Re-importing an existing name
 replaces it (old data wiped first). Failed archives are renamed `*.tar.failed` (no retry).
+Each project is embedded with its own resolved embedding profile (`index-meta-<project>.json`
+records the model); the reindex bar is **per phase** — `ENRICHING` restarts at 0 % after the
+import reached 100 %.
 
 ## 6.4 Scenario: Hub — Live Project via Marker File
 

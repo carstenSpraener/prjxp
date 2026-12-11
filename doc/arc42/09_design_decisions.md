@@ -221,3 +221,41 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   (−) regex/line-based parsing has inherent limits (single-line bodies, `static`
   methods, template-literal braces) — documented in the pack's README.
 
+
+## D18 — Embedding model is a project property, guarded by an index meta file
+
+- **Context:** all projects share one Lucene index, and documents and queries must live in the
+  same vector space. A single global model forces every corpus onto one model (bad for a
+  multilingual prose corpus next to English code) while a *silent* model switch makes queries
+  incomparable to the stored vectors — the search still returns hits, just meaningless ones.
+- **Decision:** `prjxp.embedding.*` is only the global **default**. A project declares its own
+  profile with flat keys in `prjxp.yaml` (`embeddingModel`, `embeddingType`,
+  `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`,
+  `embeddingQueryPrompt`); `null` inherits, `""` for the query prompt means "explicitly no
+  prefix". A single `ProjectEmbeddingModelResolver` merges profile and global and is used by both
+  the ingest path and the query path. Every ingested chunk is stamped with
+  `pxchunk_metadata.embedding_model`, and a successful full build/import writes
+  `index-meta-<project>.json` (model, dimension, chunk count) next to the index.
+- **Drift guard:** when the configured model differs from the indexed one, the hub refuses to
+  search that project (`EmbeddingMismatchException`) and demands a full reindex. A missing meta
+  (legacy index) only warns, so the upgrade does not lock existing projects. Live updates never
+  write the meta — they re-embed only changed files and cannot vouch for the rest of the index.
+- **Consequences:** (+) one project can use a specialised model without touching the others;
+  (+) a wrong/mixed vector space becomes a loud error instead of silent noise; (+) the model
+  travels with the data, so a restored index is still interpretable; (−) a model change is an
+  expensive operation (full reindex); (−) all models must share the index dimension; (−) search
+  thresholds are still global and tuned permissively while models are mixed (per-model
+  thresholds are deferred).
+
+## D19 — Reindex progress is reported per phase, including the enrichment phase
+
+- **Context:** the enrichment (semantic graph + signatures) runs after the index swap and takes
+  as long as embedding on large corpora (measured: ~7.7 min vs ~8.0 min on a 28k-chunk project,
+  92 % of it kNN search). With a single 0–100 scale it stayed invisible at "100 %".
+- **Decision:** a dedicated `ReindexStatus.ENRICHING` is set between `IMPORTING` and
+  `COMPLETE` and the progress bar **restarts at 0 %** for that phase. The kNN search reports
+  `(done, total)` through a `ProgressListener` (0–95 %), the signature build 95–100 %; writes
+  to the registry are throttled to >=1 % or >=250 ms. Live updates never enter `ENRICHING`.
+- **Consequences:** (+) an operator sees that the run is still working and how far along it is;
+  (+) no data-format change; (−) the bar jumps back to 0 %, which is why the UI shows a phase
+  label next to it.

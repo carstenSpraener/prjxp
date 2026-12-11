@@ -200,8 +200,10 @@ The hub validates embedding compatibility by re-embedding a 4-chunk sample with 
 - **Partially compatible**: avg cosine ≥ 0.975 (warning logged, import proceeds)
 - **Incompatible**: avg cosine < 0.975 (import blocked, project marked FAILED)
 
-**Important**: The export must have been generated with the **same embedding model** as
-the hub uses. If you used a different model on machine B, the compatibility check will fail.
+**Important**: The export must have been generated with the **same embedding model** as the
+target project is configured for — its `prjxp.yaml` profile if it declares one, otherwise the
+global default. If you used a different model on machine B, the compatibility check will fail.
+After a successful import the hub writes `index-meta-<project>.json` for that model.
 
 ### Plaintext only
 

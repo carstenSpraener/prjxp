@@ -13,7 +13,7 @@ Each project carries two independent status fields:
 | Field | Meaning | Observed values |
 |---|---|---|
 | `status` | Overall project health | `READY`, `FAILED`, `IMPORTING` (any other value renders with a neutral badge) |
-| `reindexStatus` | Current phase of the indexing pipeline | `IDLE`, `IMPORTING`, `CHUNKING`, `EMBEDDING`, `DOCPIPE`, `COMPLETE`, `FAILED` |
+| `reindexStatus` | Current phase of the indexing pipeline | `IDLE`, `IMPORTING`, `CHUNKING`, `EMBEDDING`, `ENRICHING`, `DOCPIPE`, `COMPLETE`, `FAILED` |
 
 The UI renders a **status badge** next to each project name:
 
@@ -21,7 +21,7 @@ The UI renders a **status badge** next to each project name:
 - `FAILED` → red badge (`status-failed`)
 - All other values → neutral badge (`status-default`)
 
-A reindex is considered **active** when `reindexStatus` is one of `CHUNKING`, `EMBEDDING`, `IMPORTING`, or `DOCPIPE`. While active, the project row displays a **progress bar** whose width equals `reindexProgress` (0–100 %).
+A reindex is considered **active** when `reindexStatus` is one of `CHUNKING`, `EMBEDDING`, `IMPORTING`, `ENRICHING`, or `DOCPIPE`. While active, the project row displays the current phase label and a **progress bar** whose width equals `reindexProgress` (0–100 %).
 
 When a reindex finishes (`COMPLETE` or `FAILED`), the UI:
 
@@ -81,12 +81,28 @@ Click **Create Project** to open the editor with a blank form. The form fields c
 | `prompt` | string or null | *(optional)* |
 | `fulltext` | boolean | *(optional)* |
 | `embedDependencies` | boolean | *(optional)* |
+| `embeddingModel` | string | `text-embedding-bge-m3` *(optional — empty/omitted inherits the global model)* |
+| `embeddingType` | `OPEN_AI` \| `OLLAMA` | *(optional — inherits)* |
+| `embeddingApiBaseURL` | string | `http://localhost:1234/v1` *(optional — inherits)* |
+| `embeddingApiKey` | string | *(optional, write-only — `${ENV_VAR}` allowed)* |
+| `embeddingDimension` | number | `1024` *(optional — must match the shared index dimension)* |
+| `embeddingTimeout` | number | `60` *(optional — inherits)* |
+| `embeddingQueryPrompt` | string | `""` for bge-m3/e5, the mxbai prefix otherwise *(optional — `""` means explicitly no prefix)* |
 
 On save the component calls `createProject(config)`, reloads the list, and closes the dialog.
 
 ### Edit
 
-Select a project, then click **Edit**. The editor opens pre-filled with the project's current configuration. On save the component calls `updateProject(name, { rootDir, chunoWhiteList, tibedBatchSize, prompt, fulltext, embedDependencies })`, reloads the list, and closes the dialog.
+Select a project, then click **Edit**. The editor opens pre-filled with the project's current configuration. On save the component calls `updateProject(name, { rootDir, chunoWhiteList, tibedBatchSize, prompt, fulltext, embedDependencies, embedding* })`, reloads the list, and closes the dialog.
+
+### Embedding profile
+
+The dialog has an **Embedding Model** section with a **Use global embedding model** toggle:
+
+- **Checked** (default for projects without an override): the model field is disabled and empty; the placeholder shows the model from the global configuration (`Globals → Embedding`). Saving sends `embeddingModel: ''` and no other embedding field, which drops an existing override.
+- **Unchecked**: the project declares its own vector space. The field is pre-filled with the currently inherited model and can be changed. Every non-empty embedding field is written to the project's `prjxp.yaml`.
+
+The model name is shown as a badge on the project card (`🧠 <model>`); an override is marked as project-specific, an inherited model as `· global`. If the index was built with a different model than the project is configured for, the card shows a **model mismatch** warning and the hub refuses to search the project until it is fully reindexed.
 
 ### Close without saving
 
@@ -110,11 +126,21 @@ Click **Reindex** on a project row. A **confirmation dialog** appears showing th
 While the poll is active the component updates the project row in place:
 
 ```
-reindexStatus:  IMPORTING → CHUNKING → EMBEDDING → (DOCPIPE) → COMPLETE
-reindexProgress:  0 → 25 → 42 → … → 100
+reindexStatus:    CHUNKING → EMBEDDING → IMPORTING → ENRICHING → (DOCPIPE) → COMPLETE
+reindexProgress:    0 → 10  → 80      → 100      → 0 → 100
 ```
 
-The progress bar in the list reflects `reindexProgress` in real time. Polling stops automatically when the status reaches `COMPLETE` or `FAILED`.
+The bar is **per phase**, not a single 0–100 run:
+
+| Phase | `reindexProgress` | Label next to the bar |
+|---|---|---|
+| `CHUNKING` | 0 → 10 % | Creating chunks… |
+| `EMBEDDING` | 10 → 80 % | Creating embeddings… |
+| `IMPORTING` | 80 → 100 % | Importing into index… |
+| `ENRICHING` | **resets to 0 → 100 %** | Building semantic graph… |
+| `DOCPIPE` | 0 → 100 % | Generating documentation… |
+
+`ENRICHING` covers the semantic-graph and signature build that runs after the index swap. It is often as long as the embedding phase itself (the kNN search dominates), so the bar deliberately restarts at 0 % and reports that phase instead of sitting at 100 %. Polling stops automatically when the status reaches `COMPLETE` or `FAILED`.
 
 ### Cleanup
 

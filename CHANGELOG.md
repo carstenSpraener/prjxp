@@ -8,6 +8,23 @@ versioning.
 
 ### Added
 
+- **Per-project embedding models.** `prjxp.embedding.*` is now only the global default; a
+  project's `prjxp.yaml` may declare `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`,
+  `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout` and `embeddingQueryPrompt`.
+  `null`/omitted inherits, `""` means "explicitly no query prefix". Ingest and query paths
+  resolve the same `EmbeddingProfile`, so a project's documents and queries share one vector
+  space. The project dialog edits the profile; the project card shows the model and warns on
+  drift.
+- **Index model drift guard.** A successful full build/import writes
+  `index-meta-<project>.json` (model, dimension, chunk count) and stamps
+  `pxchunk_metadata.embedding_model` on every chunk. A project configured for a different model
+  is no longer searched: the hub returns an explicit "full reindex required" error instead of
+  comparing vectors from different spaces. Live updates do not write the meta; legacy indexes
+  without one only produce a warning.
+- **`ENRICHING` reindex phase.** The semantic-graph and signature build now reports its own
+  progress: after `IMPORTING` reaches 100 % the status switches to `ENRICHING` and the bar
+  restarts at 0 % (kNN search 0–95 %, signatures 95–100 %). The UI shows a phase label next to
+  the bar.
 - **Visual Basic code graph:** the `lp-visualbasic` plugin now ships a
   `VisualBasicCodeGraphBuilder` — one node per type and per member (ids byte-identical to
   the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`) and
@@ -37,6 +54,18 @@ versioning.
   Java only.
 - `export default class|interface` is now detected by the TS scanner (additive: new
   frame/method chunks for such declarations; no existing chunk changed). No breaking change.
+
+### Fixed
+
+- **Project dialog edits were reverted every 10 s.** The project list poll yields a fresh
+  `ProjectInfo` object, and the dialog's input setter re-patched the reactive form on every
+  reference change — silently undoing unsaved edits (for example the "use global embedding
+  model" toggle). The form is now patched only when the project name changes.
+- **The project dialog could not be scrolled.** It grew past the viewport, so the embedding
+  section and the Update/Cancel buttons were unreachable. It is now capped to the viewport with
+  a scrolling body, a sticky action bar and a styled `fieldset`.
+- **The embedding-model placeholder was a hardcoded model id.** It now comes from the global
+  embedding configuration, and unchecking "use global" prefills the currently inherited model.
 
 ### Breaking
 

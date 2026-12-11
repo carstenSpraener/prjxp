@@ -70,14 +70,21 @@ Additional packaging rules:
   no network dependency for storage.
 - Consequence: exactly **one writer** per index at a time (Lucene write lock). All
   multi-project pipeline execution is serialized accordingly (see [06](06_runtime_view.md)).
-- The vector dimension is fixed per index (`LUCENE_VECTOR_DIMENSION`, default 1024,
-  matching `mxbai-embed-large-v1`). Changing the embedding model invalidates existing data.
+- The vector dimension is fixed **per index** (`LUCENE_VECTOR_DIMENSION`, default 1024). All
+  projects share that index, so every project's embedding model must emit the same dimension
+  (a project declaring a different `embeddingDimension` fails instead of mixing vector spaces).
+- The embedding **model** is per project: `prjxp.embedding.*` is the global default, a project's
+  `prjxp.yaml` may override it. Changing a project's model invalidates that project's vectors,
+  which is why the hub records the model in `index-meta-<project>.json` and refuses to search a
+  project whose configured model differs from the indexed one (see [09](09_design_decisions.md), D18).
 
 ## 2.6 AI Model Constraint
 
 - The application **never runs neural inference itself**. Embedding and chat models are
   external HTTP services: OpenAI-compatible endpoints (LM Studio, TEI, …) or Ollama.
-  Model selection is configuration-driven (`prjxp.embedding.*`, `prjxp.chat-models[]`).
+  Model selection is configuration-driven: `prjxp.embedding.*` is the global embedding default,
+  a project may override it in its `prjxp.yaml` (one model per project, one vector space per
+  project); chat models come from `prjxp.chat-models[]`.
 
 ## 2.7 Configuration & Secrets
 

@@ -38,6 +38,7 @@ Every environment variable referenced in the configuration, with its default and
 | `LUCENE_VECTOR_DIMENSION` | `1024` | `prjxp.embeddingStoreLucene.vectorDimension` | Docker |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | `prjxp.embedding.apiBaseURL` | Docker |
 | `EMBEDDING_MODEL_NAME` | `mixedbread-ai/mxbai-embed-large-v1` | `prjxp.embedding.modelName` | Docker |
+| `PRJXP_EMBEDDING_QUERYPROMPT` | `"Represent this sentence for searching relevant passages: "` | `prjxp.embedding.queryPrompt` | Docker |
 | `EMBEDDING_TIMEOUT` | `180` | `prjxp.embedding.timeout` | Docker |
 | `PRJXP_DOCS_DIR` | `/app/doc` | `prjxp.docs.dir` | Docker |
 | `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*` | `mcp.cors.allowed-patterns` | Docker |
@@ -158,7 +159,7 @@ prjxp:
 | `type` | `OLLAMA` \| `OPEN_AI` | `OPEN_AI` | Back-end selector. |
 | `apiBaseURL` | String | `http://host.docker.internal:1234` | Base URL of the embedding service. |
 | `apiKey` | String | `lm-studio` | API key (excluded from `toString`). |
-| `modelName` | String | `mxbai-embed-large-v1` | Model identifier sent to the provider. |
+| `modelName` | String | `mxbai-embed-large-v1` | **Default** model identifier sent to the provider. A project may override it in its `prjxp.yaml` (see [Per-project Embedding Model](models.md#per-project-embedding-model)). |
 | `dimensions` | Integer | *(null)* | Optional output vector dimension (e.g. for `text-embedding-3-large`). |
 | `trustAllCerts` | boolean | `false` | Disables TLS certificate validation for self-signed local endpoints. |
 | `timeout` | int (seconds) | `20` | HTTP timeout per embedding request. |
@@ -182,6 +183,21 @@ prjxp:
     api-key: "${EMBEDDING_API_KEY}"
     timeout-secs: 20
 ```
+
+### Per-project overrides
+
+Everything above is the **global default**. A project's `prjxp.yaml` may override the embedding profile with flat keys:
+
+```yaml
+name: mathematik
+embeddingModel: text-embedding-bge-m3
+embeddingDimension: 1024
+embeddingQueryPrompt: ""
+```
+
+Precedence, per project: `prjxp.yaml` value → global `prjxp.embedding.*` → `EMBEDDING_*` environment variable → built-in default. `null`/omitted means "inherit"; an empty `embeddingQueryPrompt: ""` is an explicit *no prefix* and is preserved through parser, writer and REST. The same profile is used for ingestion and for queries.
+
+A model change requires a full reindex of that project: the hub compares the configured model with `index-meta-<project>.json` and blocks the search on a mismatch (see [models.md](models.md#model-drift-guard)). Because the index is shared, `embeddingDimension` must equal `LUCENE_VECTOR_DIMENSION` for every project.
 
 ## Chat Models
 

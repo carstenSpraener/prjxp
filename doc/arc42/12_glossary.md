@@ -36,6 +36,10 @@
 | **Hub** | The multi-project deployment mode of the mcp-server: one container, shared project-stamped index, import watcher (tars + `prjxp.yaml` markers), in-process pipeline on a single FIFO worker, web UI. |
 | **Marker file** (`prjxp.yaml`) | A per-project configuration/marker file; in the hub, its presence registers a *live* project for in-place embedding. |
 | **Lifecycle status** | Hub project states: `importing → chunking → embedding → ready` (or `failed`). Only `ready` projects are searchable/listed. |
+| **Reindex status** | Per-run pipeline stage exposed as `reindexStatus` (`IDLE`, `CHUNKING`, `EMBEDDING`, `IMPORTING`, `ENRICHING`, `DOCPIPE`, `COMPLETE`, `FAILED`) with a per-phase `reindexProgress` of 0–100. |
+| **Embedding profile** | The resolved set of embedding settings a project uses: model, type, endpoint, key, dimension, timeout, query prompt. Merged from the project's `prjxp.yaml` over the global `prjxp.embedding.*` by `ProjectEmbeddingModelResolver`; `null` = inherit, `""` query prompt = explicitly no prefix. |
+| **Index meta** | `index-meta-<project>.json` next to the Lucene index: model, dimension and chunk count the index was built with. Written only by full builds/embedding imports; a mismatch with the configured profile blocks search (drift guard). |
+| **Enrichment** | Post-embedding layers written into the swapped index: semantic graph (kNN + Leiden clusters) and TF-IDF/c-TF-IDF signatures. Runs in the hub as the `ENRICHING` reindex phase. |
 | **Scoped reset** | Deleting only one project's chunks from the shared index (`removeAll(pxchunk_project = X)`) before re-embedding. |
 | **TEI** | `text-embeddings-router` — a CPU embedding server that can be used as an *external* OpenAI-compatible endpoint. It is not part of the image; the application never runs inference itself. |
 | **MCP** | Model Context Protocol — the standard through which AI clients (opencode, Copilot) call prjxp's tools over streamable HTTP. |

@@ -49,7 +49,7 @@ Any other metadata key is stored under `pxchunk_metadata.<key>` in the index.
 | Level | File / Source | Scope | Examples |
 |---|---|---|---|
 | 1. Application | `application.yaml` (Spring, prefix `prjxp`) + `.env` (dotenv-java) | whole process | embedding endpoint, Lucene path/dimension, chat models, MCP CORS, hub properties (`prjxp.hub.*`), **MCP servers** (`prjxp.mcp-servers[]`: `type: "stdio"|"http"`, `url`, `defaultProject`) |
-| 2. Project | `prjxp.yaml` marker (or `projects[]` in application.yaml) | one project | `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default `java,ts`), `tibedBatchSize` (32), `tibedResetStore` |
+| 2. Project | `prjxp.yaml` marker (or `projects[]` in application.yaml) | one project | `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default `java,ts`), `tibedBatchSize` (32), `tibedResetStore`, and the embedding overrides `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`, `embeddingQueryPrompt` (`null`/omitted = inherit level 1, `""` = explicitly no query prefix) |
 | 3. Component | `@Value` properties | one component | `prjxp.java.chunksize/overlap`, `prjxp.text.chunksize/minchunksize`, `prjxp.gldrtrvr.maxcontentlength/vector-window/totalcontentlength`, `chunknorris.veto.maxsize`, `prjxp.reader-max-output-chars`, `prjxp.docpipe.maxthreads` |
 
 Fallback: with no project configured, a synthetic **`cwd`** project (rootDir `.`,

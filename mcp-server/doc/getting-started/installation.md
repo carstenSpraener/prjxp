@@ -135,7 +135,8 @@ The working directory inside the container is `/app-source`, so relative paths i
 | `LUCENE_INDEX_PATH` | `/data/lucene-index` | Location of the Lucene index on the persistent data volume. |
 | `LUCENE_VECTOR_DIMENSION` | `1024` | Dimensionality of embedding vectors. Must match your model. |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | Base URL of the embedding provider. |
-| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Model identifier sent to the provider. |
+| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Global default embedding model; a project's `prjxp.yaml` may declare its own. |
+| `PRJXP_EMBEDDING_QUERYPROMPT` | `"Represent this sentence for searching relevant passages: "` | Prefix for retrieval queries; `""` for models that need none (bge-m3/e5). |
 | `EMBEDDING_API_KEY` | `dummy` | API key (use a real key for hosted providers). |
 | `PRJXP_HUB_IMPORT_DIR` | `/import` | Directory watched for new imports. |
 | `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for imported project copies. |

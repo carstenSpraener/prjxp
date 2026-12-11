@@ -110,6 +110,13 @@ Content-Type: application/json
 | `prompt` | string | Custom enrichment prompt (empty string clears it). |
 | `fulltext` | boolean | Full-text indexing flag. Takes effect on next reindex. |
 | `embedDependencies` | boolean | Dependency-embedding flag. Takes effect on next reindex. |
+| `embeddingModel` | string | Project's own model id. `""` deletes an override (back to the global model); omitted = unchanged. |
+| `embeddingType` | string | `OPEN_AI` or `OLLAMA`. Omitted = unchanged. |
+| `embeddingApiBaseURL` | string | Endpoint override. Omitted = unchanged. |
+| `embeddingApiKey` | string | Write-only; empty/omitted = unchanged. May be `${ENV_VAR}`. |
+| `embeddingDimension` | int | Must match the shared index dimension. Omitted = unchanged. |
+| `embeddingTimeout` | int | Per-request timeout in seconds. Omitted = unchanged. |
+| `embeddingQueryPrompt` | string | Query prefix; `""` means explicitly none. Omitted = unchanged. |
 
 Changes are persisted to the project's `prjxp.yaml`. A reindex is enqueued **only** when `rootDir` changes.
 
@@ -231,8 +238,8 @@ Returns the current reindex status and progress percentage.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `status` | string | Enum name of the current pipeline stage. |
-| `progress` | int | Progress percentage (0–100). |
+| `status` | string | Enum name of the current pipeline stage: `IDLE`, `CHUNKING`, `EMBEDDING`, `IMPORTING`, `ENRICHING`, `DOCPIPE`, `COMPLETE` or `FAILED`. |
+| `progress` | int | Progress percentage (0–100) **of the current phase**. `ENRICHING` restarts at 0 after `IMPORTING` reached 100. |
 
 ### Import pre-computed embeddings
 
@@ -412,20 +419,32 @@ Returned by list, create, and update endpoints.
 | `status` | string | Lifecycle status (e.g. `IMPORTING`, `READY`, `FAILED`). |
 | `kind` | string | Project kind (`SNAPSHOT`, `LIVE`). |
 | `lastError` | string \| null | Last pipeline error message. |
+| `chunkCount` | long | Chunks of this project in the index. |
+| `embeddingCount` | long | Embedded chunks (1:1 with `chunkCount`). |
+| `fileCount` | int | Distinct files of this project. |
 | `rootDir` | string \| null | Source-tree path. |
 | `jsonlFile` | string \| null | Path to the chunk JSONL file. |
 | `chunoWhiteList` | string \| null | Comma-separated file extensions. |
 | `tibedBatchSize` | int \| null | Embedding batch size. |
 | `embeddingsFile` | string \| null | Path to the embeddings file. |
 | `tibedResetStore` | boolean | Whether the store is reset before embedding. |
-| `reindexStatus` | string | Current reindex pipeline stage. |
-| `reindexProgress` | int | Reindex progress (0–100). |
+| `reindexStatus` | string | Current reindex pipeline stage (see [Reindex status](#reindex-status)). |
+| `reindexProgress` | int | Progress of the current reindex phase (0–100). |
+| `embeddingModelDeclared` | string \| null | Model declared in the project's `prjxp.yaml`; `null` = inherits the global model. |
+| `embeddingModelEffective` | string | Model actually used for ingest and queries (declared or global). |
+| `embeddingModelIndexed` | string \| null | Model recorded in `index-meta-<project>.json`; `null` = unknown (legacy index). |
+| `embeddingModelMismatch` | boolean | `true` when the indexed model differs from the configured one — search is blocked until a full reindex. |
+| `embeddingTypeDeclared` | string \| null | Declared provider type (`OPEN_AI`/`OLLAMA`). |
+| `embeddingApiBaseURLDeclared` | string \| null | Declared embedding endpoint. |
+| `embeddingDimensionDeclared` | int \| null | Declared vector dimension (must match the shared index). |
+| `embeddingTimeoutDeclared` | int \| null | Declared per-request timeout. |
+| `embeddingQueryPromptDeclared` | string \| null | Declared query prefix; `""` = explicitly none. |
 | `prompt` | string \| null | Custom enrichment prompt. |
 | `fulltext` | boolean | Full-text indexing enabled. |
 | `embedDependencies` | boolean | Dependency embedding enabled. |
 | `mavenDependency` | string \| null | Maven GAV if the project is a library import. |
 | `gitUrl` | string \| null | Git clone URL if the project is a GitHub import. |
-| `hasGitToken` | boolean | Whether a git token is configured. |
+| `gitTokenPresent` | boolean | Whether a git token is stored (the token itself is never returned). |
 
 ### `ProjectStats`
 
