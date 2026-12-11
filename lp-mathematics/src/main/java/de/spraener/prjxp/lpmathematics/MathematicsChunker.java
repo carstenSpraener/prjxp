@@ -89,6 +89,8 @@ public class MathematicsChunker implements PxChunker {
     private static final Set<String> PROOF_ENVS = Set.of("proof");
     /** {@code \label{thm:arch}} — the only stable identifier, numbering is generated at compile time. */
     private static final Pattern LABEL = Pattern.compile("\\\\label\\{([^}]+)}");
+    /** A completed proof ends the unit: what follows is not part of the statement. */
+    private static final Pattern PROOF_END = Pattern.compile("\\\\end\\{proof}");
     /** Sectioning commands end the current unit: prose after a new section is not commentary. */
     private static final Pattern SECTIONING =
             Pattern.compile("^\\s*\\\\(chapter|section|subsection|subsubsection)\\*?\\{");
@@ -358,6 +360,14 @@ public class MathematicsChunker implements PxChunker {
                 kindById.putIfAbsent(theoremId, kind);
             }
             part.getMetadata().put(KIND, kind);
+
+            // A statement owns its proof and the commentary leading up to it, but not the prose
+            // after the proof has ended. Without this, everything up to the next statement or
+            // section was glued on - the definition of e ended up 140 lines deep inside the
+            // proposition about the exponential.
+            if (PROOF_END.matcher(content).find()) {
+                currentId = null;
+            }
         }
     }
 
