@@ -195,7 +195,7 @@ class DocPipePipelineIntegrationTest {
         // 3. The document-embedding run embedded the stamped chunk
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embeddingService, times(1)).embedChunks(eq(luceneStore), eq("p1"), captor.capture());
+        verify(embeddingService, times(1)).embedChunks(eq(luceneStore), any(ProjectDefinition.class), captor.capture());
         assertThat(captor.getValue()).hasSize(1);
         PxChunk embedded = captor.getValue().get(0);
         assertThat(embedded.getProject()).isEqualTo("p1");

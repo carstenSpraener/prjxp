@@ -141,7 +141,7 @@ public class EmbeddingExportService {
         new PxChunkFromJsonLReader()
                 .readChunksFromJsonlStreamBatched(lines, Math.max(1, pd.getTibedBatchSize()), this::fromJSONL)
                 .forEach(batch -> {
-                    exportBatch(writer, batch, astNeighbours);
+                    exportBatch(writer, batch, astNeighbours, pd);
                     embedded.addAndGet(batch.length);
                     log.info("Embedded chunk batch of " + batch.length + " chunks for project '" + pd.getName() + "'");
                     if (total > 0) {
@@ -150,10 +150,11 @@ public class EmbeddingExportService {
                 });
     }
 
-    private void exportBatch(Writer writer, PxChunk[] chunks, Map<String, List<String>> astNeighbours) {
+    private void exportBatch(Writer writer, PxChunk[] chunks, Map<String, List<String>> astNeighbours,
+                             ProjectDefinition pd) {
         List<PxChunk> batch = Arrays.asList(chunks);
         AstNeighboursMerger.mergeAll(batch, astNeighbours);
-        for (EmbeddedChunkRecord record : embedder.embed(batch)) {
+        for (EmbeddedChunkRecord record : embedder.embed(batch, pd)) {
             try {
                 writer.write(toJSONL(record));
                 writer.write('\n');

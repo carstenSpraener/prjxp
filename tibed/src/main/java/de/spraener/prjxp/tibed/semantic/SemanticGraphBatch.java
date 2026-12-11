@@ -49,7 +49,16 @@ public class SemanticGraphBatch {
     private final PrjXPConfig config;
     private final ObjectMapper objectMapper;
 
+    /** Legacy entry point: assumes the global embedding model (standalone/single-project mode). */
     public void run(String project, LuceneEmbeddingStore store) throws IOException {
+        run(project, store, config.getEmbedding().getModelName());
+    }
+
+    /**
+     * Runs the semantic-graph batch and records {@code embeddingModel} in the sidecar, so the
+     * calibration metadata names the model that actually produced the vectors.
+     */
+    public void run(String project, LuceneEmbeddingStore store, String embeddingModel) throws IOException {
         PrjXPConfig.SemanticGraphConfig graphConfig = config.getSemanticGraph();
         if (graphConfig == null || !graphConfig.isEnabled()) {
             return;
@@ -101,7 +110,7 @@ public class SemanticGraphBatch {
         }
 
         store.upsertAll(updates);
-        writeSidecar(project, input.size(), graphConfig);
+        writeSidecar(project, input.size(), graphConfig, embeddingModel);
         log.info("Semantic graph for " + project + ": " + input.size() + " nodes, "
                 + edges.size() + " edges, " + clusterSizes.size() + " clusters, "
                 + updates.size() + " project documents refreshed");
@@ -162,9 +171,10 @@ public class SemanticGraphBatch {
     }
 
     private void writeSidecar(
-            String project, int chunkCount, PrjXPConfig.SemanticGraphConfig graphConfig) throws IOException {
+            String project, int chunkCount, PrjXPConfig.SemanticGraphConfig graphConfig,
+            String embeddingModel) throws IOException {
         SemanticGraphSidecar sidecar = new SemanticGraphSidecar(
-                config.getEmbedding().getModelName(),
+                embeddingModel,
                 graphConfig.getGamma(),
                 graphConfig.getThreshold(),
                 graphConfig.getK(),

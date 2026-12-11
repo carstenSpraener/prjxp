@@ -914,7 +914,7 @@ class PipelineOrchestratorTest {
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
         stubScanner("alpha", Set.of("a.java"), Set.of());
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(List.of(chunk("new-a", "a.java", "new content of a")));
-        when(embedder.embed(any())).thenReturn(List.of(EmbeddedChunkRecord.from(chunk("new-a", "a.java", "new content of a"), vec())));
+        when(embedder.embed(any(), any())).thenReturn(List.of(EmbeddedChunkRecord.from(chunk("new-a", "a.java", "new content of a"), vec())));
 
         orchestrator.enqueueLiveUpdate("alpha");
         awaitEmbeddingInFlight(registry, "alpha", false);   // run completed
@@ -944,7 +944,7 @@ class PipelineOrchestratorTest {
         stubScanner("alpha", Set.of("a.java"), Set.of());
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(List.of(chunk("new-a", "a.java", "new content of a")));
         AtomicBoolean runningDuringEmbed = new AtomicBoolean(false);
-        when(embedder.embed(any())).thenAnswer(inv -> {
+        when(embedder.embed(any(), any())).thenAnswer(inv -> {
             runningDuringEmbed.set(registry.entry("alpha").orElseThrow().isEmbeddingRunning());
             return List.of(EmbeddedChunkRecord.from(chunk("new-a", "a.java", "new content of a"), vec()));
         });
@@ -977,7 +977,7 @@ class PipelineOrchestratorTest {
                 chunk("c4", "a.java", "content 4"),
                 chunk("c5", "a.java", "content 5"));
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(chunks);
-        when(embedder.embed(any())).thenAnswer(inv -> {
+        when(embedder.embed(any(), any())).thenAnswer(inv -> {
             List<PxChunk> batch = inv.getArgument(0);
             return batch.stream().map(c -> EmbeddedChunkRecord.from(c, vec())).toList();
         });
@@ -987,7 +987,7 @@ class PipelineOrchestratorTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder, times(3)).embed(captor.capture());
+        verify(embedder, times(3)).embed(captor.capture(), any());
         assertThat(captor.getAllValues().stream().map(List::size).toList())
                 .as("every embedding request stays within tibedBatchSize")
                 .containsExactly(2, 2, 1);
@@ -1001,7 +1001,7 @@ class PipelineOrchestratorTest {
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
         stubScanner("alpha", Set.of(), Set.of("old.java"));   // nothing to embed, one file to delete
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(List.of());
-        when(embedder.embed(any())).thenReturn(List.of());
+        when(embedder.embed(any(), any())).thenReturn(List.of());
 
         orchestrator.enqueueLiveUpdate("alpha");
         awaitEmbeddingInFlight(registry, "alpha", false);
@@ -1021,7 +1021,7 @@ class PipelineOrchestratorTest {
 
         // no-op: no chunking, no embedding, no .tmp, no final JSONL
         verify(chunkProcess, never()).executeForFiles(any(), any());
-        verify(embedder, never()).embed(any());
+        verify(embedder, never()).embed(any(), any());
         assertThat(Files.exists(tempRoot.resolve("live").resolve("alpha.live-embedded.jsonl"))).isFalse();
         assertThat(Files.exists(tempRoot.resolve("live").resolve("alpha.live-embedded.jsonl.tmp"))).isFalse();
     }
@@ -1036,7 +1036,7 @@ class PipelineOrchestratorTest {
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
         stubScanner("alpha", Set.of("a.java"), Set.of());
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(List.of(chunk("new-a", "a.java", "new content of a")));
-        when(embedder.embed(any())).thenThrow(new RuntimeException("embed exploded"));
+        when(embedder.embed(any(), any())).thenThrow(new RuntimeException("embed exploded"));
 
         orchestrator.enqueueLiveUpdate("alpha");
         awaitEmbeddingInFlight(registry, "alpha", false);
@@ -1068,7 +1068,7 @@ class PipelineOrchestratorTest {
         }));
         stubScanner("alpha", Set.of("a.java"), Set.of());
         when(chunkProcess.executeForFiles(any(), any())).thenReturn(List.of(chunk("new-a", "a.java", "new content of a")));
-        when(embedder.embed(any())).thenReturn(List.of(EmbeddedChunkRecord.from(chunk("new-a", "a.java", "new content of a"), vec())));
+        when(embedder.embed(any(), any())).thenReturn(List.of(EmbeddedChunkRecord.from(chunk("new-a", "a.java", "new content of a"), vec())));
 
         orchestrator.enqueueLiveUpdate("alpha");
         awaitEmbeddingInFlight(registry, "alpha", false);
@@ -1265,7 +1265,7 @@ class PipelineOrchestratorTest {
             // the enrichment must see the swapped index, not the chunk JSONL
             chunkStoredAtEnrichment.set(luceneStore.hasMatch(new IsEqualTo(PxChunk.PXCHUNK_ID, "new-1")));
             return null;
-        }).when(semantic).run(eq("alpha"), eq(luceneStore));
+        }).when(semantic).run(eq("alpha"), eq(luceneStore), any());
 
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
         orchestrator.setEnrichmentBatches(semantic, signature);
@@ -1274,7 +1274,7 @@ class PipelineOrchestratorTest {
         awaitStatus(registry, "alpha", ProjectStatus.READY);
 
         var order = inOrder(semantic, signature);
-        order.verify(semantic).run("alpha", luceneStore);
+        order.verify(semantic).run(eq("alpha"), eq(luceneStore), any());
         order.verify(signature).run("alpha", luceneStore);
         assertThat(chunkStoredAtEnrichment).as("enrichment sees the swapped index").isTrue();
         assertThat(registry.entry("alpha").orElseThrow().getLastError()).isNull();
@@ -1287,7 +1287,7 @@ class PipelineOrchestratorTest {
 
         SemanticGraphBatch semantic = mock(SemanticGraphBatch.class);
         SignatureBatch signature = mock(SignatureBatch.class);
-        doThrow(new java.io.IOException("graph exploded")).when(semantic).run(eq("alpha"), eq(luceneStore));
+        doThrow(new java.io.IOException("graph exploded")).when(semantic).run(eq("alpha"), eq(luceneStore), any());
 
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
         orchestrator.setEnrichmentBatches(semantic, signature);

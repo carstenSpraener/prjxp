@@ -165,7 +165,7 @@ class DocumentEmbeddingRunTest {
             List<TextSegment> segments = chunks.stream().map(PxChunk2TextSegmentConverter::convert).toList();
             luceneStore.addAll(embeddings, segments);
             return null;
-        }).when(embeddingService).embedChunks(any(), anyString(), any());
+        }).when(embeddingService).embedChunks(any(), any(ProjectDefinition.class), any());
     }
 
     /**
@@ -198,7 +198,7 @@ class DocumentEmbeddingRunTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embeddingService, times(1)).embedChunks(eq(luceneStore), eq("p1"), captor.capture());
+        verify(embeddingService, times(1)).embedChunks(eq(luceneStore), any(ProjectDefinition.class), captor.capture());
         assertThat(captor.getValue()).hasSize(1);
         PxChunk embedded = captor.getValue().get(0);
         assertThat(embedded.getProject()).isEqualTo("p1");
@@ -264,7 +264,7 @@ class DocumentEmbeddingRunTest {
         orchestrator = createOrchestrator();
         runDocumentEmbedding("p1", source);
 
-        verify(embeddingService, never()).embedChunks(any(), anyString(), any());
+        verify(embeddingService, never()).embedChunks(any(), any(ProjectDefinition.class), any());
         assertThat(registry.entry("p1").orElseThrow().getStatus()).isEqualTo(ProjectStatus.READY);
     }
 
@@ -276,7 +276,7 @@ class DocumentEmbeddingRunTest {
         orchestrator = createOrchestrator();
         runDocumentEmbedding("p1", source);
 
-        verify(embeddingService, never()).embedChunks(any(), anyString(), any());
+        verify(embeddingService, never()).embedChunks(any(), any(ProjectDefinition.class), any());
         assertThat(registry.entry("p1").orElseThrow().getStatus()).isEqualTo(ProjectStatus.READY);
     }
 

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.chuno.ChunkProcess;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.embedding.ProjectEmbeddingModelResolver;
 import de.spraener.prjxp.common.model.ChunkPathPreference;
 import de.spraener.prjxp.common.model.EmbeddedChunkRecord;
 import de.spraener.prjxp.common.model.PxChunk;
@@ -89,6 +90,19 @@ public class PipelineOrchestrator implements ImportHandler {
     private final ObjectMapper objMapper;               // for reading EmbeddedChunkRecord from JSONL
     private final EmbeddingExecutor embedder;           // compute-only embed() (no store write) — live updates
     private final LiveUpdateScanner scanner;            // Phase 02: read-only change detection — live updates
+
+    /** Resolves the per-project embedding model (setter-injected; absent in standalone/test setups). */
+    private ProjectEmbeddingModelResolver embeddingResolver;
+
+    @Autowired(required = false)
+    public void setEmbeddingResolver(ProjectEmbeddingModelResolver embeddingResolver) {
+        this.embeddingResolver = embeddingResolver;
+    }
+
+    /** The model that embeds the project's chunks; null only in setups without an embedding configuration. */
+    private String enrichmentModelOf(ProjectDefinition def) {
+        return embeddingResolver == null ? null : embeddingResolver.profileOf(def).modelName();
+    }
 
     /** FIFO: single worker — the Lucene index allows only one writer at a time. */
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
@@ -342,7 +356,7 @@ public class PipelineOrchestrator implements ImportHandler {
             c.setProject(name);   // stamp (multi-project store separation)
         });
 
-        embeddingService.embedChunks(luceneStore, name, chunks);
+        embeddingService.embedChunks(luceneStore, def, chunks);
         registry.setReindexProgress(name, 100);
     }
 
@@ -431,7 +445,7 @@ public class PipelineOrchestrator implements ImportHandler {
             // Post-storage enrichment: it needs the complete swapped index, and DocPipe retriggers
             // may still add document chunks — so it runs once, at the end of the project's chain.
             String enrichmentWarning = (run.isLiveUpdate() || run.retriggersScheduled() == 0)
-                    ? runEnrichment(name)
+                    ? runEnrichment(name, enrichmentModelOf(def))
                     : null;
 
             if (run.isLiveUpdate()) {
@@ -464,7 +478,7 @@ public class PipelineOrchestrator implements ImportHandler {
      * Failure is not fatal: the content is already searchable, so the project stays READY and only
      * a warning is surfaced. Returns the warning text (null on success or when nothing is wired).
      */
-    private String runEnrichment(String name) {
+    private String runEnrichment(String name, String embeddingModel) {
         if (semanticGraphBatch == null && signatureBatch == null) {
             return null;
         }
@@ -472,7 +486,7 @@ public class PipelineOrchestrator implements ImportHandler {
         log.info("Enrichment for '{}' started (semantic graph + signatures)", name);
         try {
             if (semanticGraphBatch != null) {
-                semanticGraphBatch.run(name, luceneStore);
+                semanticGraphBatch.run(name, luceneStore, embeddingModel);
             }
             if (signatureBatch != null) {
                 signatureBatch.run(name, luceneStore);
@@ -737,7 +751,7 @@ public class PipelineOrchestrator implements ImportHandler {
             List<EmbeddedChunkRecord> records = new ArrayList<>(total);
             for (int i = 0; i < total; i += batchSize) {
                 List<PxChunk> batch = chunks.subList(i, Math.min(i + batchSize, total));
-                for (EmbeddedChunkRecord r : embedder.embed(batch)) {
+                for (EmbeddedChunkRecord r : embedder.embed(batch, def)) {
                     records.add(withGeneratedAt(r, generatedAt));
                 }
                 entry.setLiveUpdateProgress(mapPhaseProgress(Math.min(i + batchSize, total), total, CHUNKING_END, EMBEDDING_END));

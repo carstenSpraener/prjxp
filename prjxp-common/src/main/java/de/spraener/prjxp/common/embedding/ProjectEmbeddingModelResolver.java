@@ -31,12 +31,28 @@ public class ProjectEmbeddingModelResolver {
 
     private final PrjXPConfig cfg;
     private final EmbeddingModelFactory factory;
+    /**
+     * The application-wide model bean (built from {@code prjxp.embedding}). Reused for every project
+     * without an override, so Spring-level overrides (setup wizard, tests, custom beans) keep working.
+     */
+    private final EmbeddingModel globalModel;
     /** One client per distinct effective configuration (several projects may share a model). */
     private final ConcurrentMap<String, EmbeddingModel> models = new ConcurrentHashMap<>();
 
     public ProjectEmbeddingModelResolver(PrjXPConfig cfg, EmbeddingModelFactory factory) {
+        this(cfg, factory, (EmbeddingModel) null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ProjectEmbeddingModelResolver(PrjXPConfig cfg, EmbeddingModelFactory factory,
+                                         org.springframework.beans.factory.ObjectProvider<EmbeddingModel> globalModel) {
+        this(cfg, factory, globalModel == null ? null : globalModel.getIfAvailable());
+    }
+
+    ProjectEmbeddingModelResolver(PrjXPConfig cfg, EmbeddingModelFactory factory, EmbeddingModel globalModel) {
         this.cfg = cfg;
         this.factory = factory;
+        this.globalModel = globalModel;
     }
 
     /** The profile of the given project (never null; {@code def == null} yields the global profile). */
@@ -72,6 +88,11 @@ public class ProjectEmbeddingModelResolver {
     /** Cached embedding model for the project's effective configuration. */
     public EmbeddingModel modelFor(ProjectDefinition def) {
         EmbeddingProfile profile = profileOf(def);
+        // A project without an override shares the application-wide model bean (Spring overrides,
+        // setup wizard and tests all keep influencing the global path).
+        if (globalModel != null && !hasModelOverride(def)) {
+            return globalModel;
+        }
         return models.computeIfAbsent(profile.clientKey(), key -> {
             log.debug("Creating embedding client '{}' (model '{}', {}d)", key, profile.modelName(), profile.dimension());
             return factory.create(effectiveConfig(def));
@@ -115,6 +136,17 @@ public class ProjectEmbeddingModelResolver {
         // effective one for completeness.
         effective.setQueryPrompt(profileOf(def).queryPrompt());
         return effective;
+    }
+
+    /**
+     * True when the project changes the embedding <em>model</em> (name, provider, dimension or key).
+     * A query-prompt-only override keeps using the global model bean — the prompt is applied at
+     * query time, not by the model.
+     */
+    private static boolean hasModelOverride(ProjectDefinition def) {
+        return def != null && (def.getEmbeddingModel() != null || def.getEmbeddingType() != null
+                || def.getEmbeddingApiBaseURL() != null || def.getEmbeddingApiKey() != null
+                || def.getEmbeddingDimension() != null || def.getEmbeddingTimeout() != null);
     }
 
     private static <T> T defValue(ProjectDefinition def, java.util.function.Function<ProjectDefinition, T> getter) {
