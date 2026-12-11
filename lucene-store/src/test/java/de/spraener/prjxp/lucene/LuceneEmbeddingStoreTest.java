@@ -395,6 +395,32 @@ class LuceneEmbeddingStoreTest {
                 .containsExactly("a.java");
     }
 
+    /**
+     * Regression: on a shared multi-project index the globally nearest k vectors can all
+     * belong to OTHER projects. A BooleanQuery(FILTER) collected those first and dropped them,
+     * so the filtered search returned zero hits even though the target project had matches
+     * (reproduced live: godot-docs on a 122k-vector index). The store now widens the kNN
+     * traversal with the filter pushed into the query.
+     */
+    @Test
+    void filteredSearchFindsProjectDocsWhenTheKNearestAllBelongToOtherProjects() {
+        for (int i = 0; i < 200; i++) {
+            addProjectVector("other", "other-" + i, new float[]{1f, 0f, 0f});
+        }
+        for (int i = 0; i < 5; i++) {
+            addProjectVector("mine", "mine-" + i, new float[]{0.9f, 0.1f, 0f});
+        }
+
+        EmbeddingSearchResult<TextSegment> result = store.search(EmbeddingSearchRequest.builder()
+                .queryEmbedding(Embedding.from(new float[]{1f, 0f, 0f}))
+                .filter(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, "mine"))
+                .maxResults(3)
+                .build());
+
+        assertThat(result.matches()).hasSize(3);
+        assertThat(result.matches()).allSatisfy(m -> assertThat(m.score()).isGreaterThan(0.9));
+    }
+
     private void addWithContent(String id, float[] vector) {
         Metadata m = new Metadata();
         m.put("_name", id);
@@ -407,5 +433,13 @@ class LuceneEmbeddingStoreTest {
         m.put("pxchunk_project", project);
         m.put("pxchunk_file", file);
         store.add(Embedding.from(new float[]{1f, 0f, 0f}), TextSegment.from("content-" + id, m));
+    }
+
+    private void addProjectVector(String project, String id, float[] vector) {
+        Metadata m = new Metadata();
+        m.put(PxChunk.PXCHUNK_ID, id);
+        m.put(PxChunk.PXCHUNK_PROJECT, project);
+        m.put(PxChunk.PXCHUNK_FILE, id + ".rst");
+        store.add(Embedding.from(vector), TextSegment.from("content-" + id, m));
     }
 }

@@ -57,6 +57,13 @@ versioning.
 
 ### Fixed
 
+- **Filtered vector search could return zero hits on the shared index.** A
+  `BooleanQuery(kNN MUST, filter FILTER)` collects the globally nearest `k` vectors first and
+  drops the non-matching ones afterwards. On a 122k-vector multi-project index those `k` can all
+  belong to *other* projects, so a perfectly reasonable query returned no vector hits at all
+  (observed on `godot-docs`: `autoload singleton` → 0, `Autoload singleton` → 49). The store now
+  widens the kNN traversal with the filter pushed into the query when the filtered result is
+  empty. Regression test: `LuceneEmbeddingStoreTest#filteredSearchFindsProjectDocsWhenTheKNearestAllBelongToOtherProjects`.
 - **Project dialog edits were reverted every 10 s.** The project list poll yields a fresh
   `ProjectInfo` object, and the dialog's input setter re-patched the reactive form on every
   reference change — silently undoing unsaved edits (for example the "use global embedding

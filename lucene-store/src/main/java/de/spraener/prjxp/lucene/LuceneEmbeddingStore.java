@@ -297,8 +297,9 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
                 BooleanQuery.Builder builder = new BooleanQuery.Builder();
                 builder.add(knnQuery, BooleanClause.Occur.MUST);
 
+                Query filterQuery = null;
                 if (request.filter() != null) {
-                    Query filterQuery = LuceneFilterConverter.convert(request.filter());
+                    filterQuery = LuceneFilterConverter.convert(request.filter());
                     builder.add(filterQuery, BooleanClause.Occur.FILTER);
                 }
 
@@ -306,6 +307,23 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
 
                 List<EmbeddingMatch<TextSegment>> matches = new ArrayList<>();
                 int maxDoc = searcher.getIndexReader().maxDoc();
+                if (topDocs.scoreDocs.length == 0 && filterQuery != null) {
+                    // A BooleanQuery(FILTER) collects the globally nearest k vectors first and
+                    // discards the non-matching ones afterwards. On the shared multi-project
+                    // index those k can all belong to other projects, so a perfectly reasonable
+                    // query returned zero hits (observed: godot-docs on a 122k-vector index).
+                    // Retry by pushing the filter into the kNN query and widening k — widening
+                    // the *result* limit is not needed, only the traversal must see more vectors.
+                    for (int wide = Math.max(400, request.maxResults() * 8); wide <= 20_000; wide *= 4) {
+                        TopDocs widened = searcher.search(
+                                new KnnFloatVectorQuery("vector", request.queryEmbedding().vector(), wide, filterQuery),
+                                request.maxResults());
+                        if (widened.scoreDocs.length > 0) {
+                            topDocs = widened;
+                            break;
+                        }
+                    }
+                }
                 for (ScoreDoc scoreDoc : topDocs.scoreDocs) {
                     if (scoreDoc.doc < 0 || scoreDoc.doc >= maxDoc) {
                         log.warning("Skipping invalid Lucene docID " + scoreDoc.doc + " (maxDoc=" + maxDoc + ")");
