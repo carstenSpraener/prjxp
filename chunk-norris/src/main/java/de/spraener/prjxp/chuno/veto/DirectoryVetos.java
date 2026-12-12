@@ -8,6 +8,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -38,7 +39,7 @@ public class DirectoryVetos {
         if (def == null || !StringUtils.hasText(def.getExcludeDirNames())) {
             return false;
         }
-        return scan(p, toSet(def.getExcludeDirNames()), sourceDirNames(def));
+        return scan(projectRelative(p, def), toSet(def.getExcludeDirNames()), sourceDirNames(def));
     }
 
     /**
@@ -52,12 +53,34 @@ public class DirectoryVetos {
             return false;
         }
         Set<String> source = sourceDirNames(def);
-        for (int i = 0; i < p.getNameCount(); i++) {
-            if (source.contains(p.getName(i).toString().toLowerCase(Locale.ROOT))) {
+        Path relative = projectRelative(p, def);
+        for (int i = 0; i < relative.getNameCount(); i++) {
+            if (source.contains(relative.getName(i).toString().toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Relativizes an absolute file path against the project root before matching directory
+     * names. Without this, a project that lives below an excluded directory (e.g. a GitHub
+     * clone under {@code .prjxp-data/github/<name>}) would have every file vetoed because the
+     * absolute path contains {@code .prjxp-data} — a segment above the project root, not part
+     * of the project tree.
+     */
+    static Path projectRelative(Path path, ProjectDefinition def) {
+        if (path == null || !path.isAbsolute() || def == null || !StringUtils.hasText(def.getRootDir())) {
+            return path;
+        }
+        Path root;
+        try {
+            root = Path.of(def.getRootDir()).toAbsolutePath().normalize();
+        } catch (InvalidPathException error) {
+            return path;
+        }
+        Path absolute = path.toAbsolutePath().normalize();
+        return absolute.startsWith(root) ? root.relativize(absolute) : path;
     }
 
     /**

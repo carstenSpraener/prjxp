@@ -39,6 +39,17 @@ class DirectoryVetosTest {
     }
 
     @Test
+    void excludedDirectoryAboveTheProjectRootDoesNotVetoTheProjectTree() {
+        when(def.getExcludeDirNames()).thenReturn(ProjectDefinition.DEFAULT_EXCLUDE_DIR_NAMES);
+        when(def.getRootDir()).thenReturn("/home/deck/Projects/prjxp/.prjxp-data/github/upe");
+        when(def.getSourceDirNames()).thenReturn("src");
+        assertThat(vetos.isExcludedDir(Path.of(
+                "/home/deck/Projects/prjxp/.prjxp-data/github/upe/upe-core/src/main/java/Foo.java"))).isFalse();
+        assertThat(vetos.isExcludedDir(Path.of(
+                "/home/deck/Projects/prjxp/.prjxp-data/github/upe/build/generated/Foo.java"))).isTrue();
+    }
+
+    @Test
     void fileOutsideExcludedDirectoryIsNotExcluded() {
         when(def.getExcludeDirNames()).thenReturn("node_modules");
         assertThat(vetos.isExcludedDir(Path.of("frontend/src/app/importer.ts"))).isFalse();

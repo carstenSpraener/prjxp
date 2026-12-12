@@ -269,6 +269,50 @@ graph + signatures) between the index swap and `ready`. Remove a project with
 
 👉 Details: [doc/Docker_Setup_Guide.md — Multi-Project Hub](doc/Docker_Setup_Guide.md#multi-project-hub-one-container-many-projects)
 
+### Standalone Distribution (no Docker)
+
+`distHub` packages the hub and the web UI as a copyable program. The Docker
+setup is unaffected.
+
+```bash
+./gradlew distHub        # -> build/dist/hub/
+./gradlew distHubZip     # -> build/dist/prjxp-hub-<version>.zip
+```
+
+The result contains the fat JAR, the production Angular build, the in-app docs,
+the language-pack plugin JARs and the start scripts:
+
+```
+build/dist/hub/
+  prjxp-hub.jar
+  frontend/browser/
+  doc/
+  language-packs/
+  application.yaml
+  .env.example
+  start.sh
+  start.cmd
+```
+
+Start it with the generated script (Java 21 required):
+
+```bash
+cd build/dist/hub
+./start.sh                       # UI: http://localhost:7007/prjxp/
+SERVER_PORT=7010 ./start.sh      # parallel instance on another port
+```
+
+The hub serves the UI itself under `/prjxp/`; the scripts pass
+`--prjxp.ui.dist-dir`, so the static assets are read from `frontend/browser`.
+Without that property (i.e. in the Docker stack) the hub does not serve the UI.
+`application.yaml` and `.env` live next to the JAR and are writable, so the
+setup wizard persists its values there; relative paths (Lucene index, imports)
+resolve against the distribution directory. The default embedding endpoint is
+the local OpenAI-compatible `http://localhost:11434/v1` and can be changed in
+the wizard or via the variables in `.env.example`.
+
+`distHub` runs `npm ci` automatically when `frontend/node_modules` is missing.
+
 ---
 
 ## 🤠 Fun Fact: The Documentation Paradox

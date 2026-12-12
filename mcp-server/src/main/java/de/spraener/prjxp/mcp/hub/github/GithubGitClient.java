@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -56,7 +57,7 @@ public class GithubGitClient {
 
     /**
      * Shallow-clone {@code url} into {@code targetDir} with an optional PAT. A non-blank {@code token}
-     * is passed out-of-band via {@code -c http.extraheader=Authorization: Bearer <token>} (never in the
+     * is passed out-of-band via {@code -c http.extraheader=Authorization: Basic <base64>} (never in the
      * URL, never in a log statement). Throws on any git failure/timeout.
      */
     public void clone(String url, Path targetDir, String token) throws GithubGitException {
@@ -92,15 +93,19 @@ public class GithubGitClient {
 
     /**
      * Builds the git command: the executable, then — when {@code token} is non-blank — the
-     * {@code -c http.extraheader=Authorization: Bearer <token>} pair right after it (before the verb),
-     * then the given arguments. The token is a process argument only; it is never logged.
+     * {@code -c http.extraheader=Authorization: Basic <base64>} pair right after it (before the
+     * verb), then the given arguments. GitHub rejects the {@code Bearer} scheme for PATs on git
+     * HTTP, so the token is encoded as HTTP Basic with the {@code x-access-token} user. The token
+     * is a process argument only; it is never logged.
      */
     private String[] command(String token, String... args) {
         List<String> command = new ArrayList<>();
         command.addAll(gitExecutable);
         if (token != null && !token.isBlank()) {
+            String basic = Base64.getEncoder().encodeToString(
+                    ("x-access-token:" + token).getBytes(StandardCharsets.UTF_8));
             command.add("-c");
-            command.add("http.extraheader=Authorization: Bearer " + token);
+            command.add("http.extraheader=Authorization: Basic " + basic);
         }
         for (String arg : args) {
             command.add(arg);

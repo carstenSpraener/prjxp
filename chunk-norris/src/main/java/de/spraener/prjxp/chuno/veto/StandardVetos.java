@@ -34,7 +34,8 @@ public class StandardVetos {
         String sourceDirNames = (def != null && StringUtils.hasText(def.getSourceDirNames()))
                 ? def.getSourceDirNames()
                 : ProjectDefinition.DEFAULT_SOURCE_DIR_NAMES;
-        return DirectoryVetos.scan(p, Set.of("target", "build"), DirectoryVetos.toSet(sourceDirNames));
+        return DirectoryVetos.scan(DirectoryVetos.projectRelative(p, def),
+                Set.of("target", "build"), DirectoryVetos.toSet(sourceDirNames));
     }
 
     @ChunkVeto

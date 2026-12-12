@@ -62,6 +62,12 @@ server:
   forward-headers-strategy: framework
 
 spring:
+  ai:
+    mcp:
+      server:
+        protocol: STREAMABLE
+        name: prjxp-mcp
+        version: 1.0.0
   servlet:
     multipart:
       max-file-size: 2GB
