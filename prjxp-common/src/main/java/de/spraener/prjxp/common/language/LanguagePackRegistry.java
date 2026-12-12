@@ -114,6 +114,31 @@ public class LanguagePackRegistry {
         return pluginLanguages;
     }
 
+    /**
+     * All file extensions (lower-case, without dot) the resolved packs can chunk — the union of
+     * {@link LanguagePack#fileExtensions()} over built-ins and plugins, de-duplicated and sorted.
+     * This is the basis for a fresh project's default {@code chunoWhiteList}: everything the host
+     * can actually process, not a hard-coded handful.
+     */
+    public List<String> supportedFileExtensions() {
+        return packs.stream()
+                .flatMap(pack -> pack.fileExtensions().stream())
+                .filter(ext -> ext != null && !ext.isBlank())
+                .map(ext -> ext.startsWith(".") ? ext.substring(1) : ext)
+                .map(ext -> ext.toLowerCase(Locale.ROOT))
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    /**
+     * Comma-separated default whitelist for a new project, e.g. {@code "cs,gd,java,ts"}.
+     * Empty when no loaded pack declares extensions (callers then keep their own fallback).
+     */
+    public String defaultChunoWhiteList() {
+        return String.join(",", supportedFileExtensions());
+    }
+
     private static Map<String, List<LanguagePack>> groupByLanguage(List<LanguagePack> packs) {
         Map<String, List<LanguagePack>> byLanguage = new LinkedHashMap<>();
         for (LanguagePack pack : packs) {

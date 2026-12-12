@@ -9,6 +9,7 @@ import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -41,6 +42,11 @@ public class CSharpLanguagePack implements LanguagePack {
     @Override
     public String mimeType() {
         return CSharpCodeChunker.CSHARP_CODE_MIME_TYPE;
+    }
+
+    @Override
+    public Set<String> fileExtensions() {
+        return Set.of("cs");
     }
 
     @Override

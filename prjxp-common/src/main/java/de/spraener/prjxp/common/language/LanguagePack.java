@@ -8,6 +8,7 @@ import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -26,6 +27,20 @@ public interface LanguagePack {
 
     /** MIME type carried by this pack's chunks, e.g. "text/x-java-code". */
     String mimeType();
+
+    /**
+     * File extensions this pack can chunk, without the leading dot (e.g. {@code Set.of("cs")}).
+     *
+     * <p>Used to pre-fill a new project's {@code chunoWhiteList} from everything the host can
+     * actually process instead of a hard-coded default. Keep this in sync with the pack's
+     * chunker {@code matches(...)} predicates.
+     *
+     * <p>Default {@code empty} keeps every existing pack — and every plugin compiled against an
+     * older API — working; it simply contributes no default extension.
+     */
+    default Set<String> fileExtensions() {
+        return Set.of();
+    }
 
     /**
      * True when this pack contributes prose documents (a textbook, a documentation set)

@@ -11,6 +11,7 @@ import de.spraener.prjxp.lpvisualbasic.graph.VisualBasicCodeGraphBuilder;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 public class VisualBasicLanguagePack implements LanguagePack {
@@ -25,6 +26,7 @@ public class VisualBasicLanguagePack implements LanguagePack {
 
     @Override public String language() { return LANGUAGE; }
     @Override public String mimeType() { return VisualBasicCodeChunker.VISUAL_BASIC_CODE_MIME_TYPE; }
+    @Override public Set<String> fileExtensions() { return Set.of("vb", "bas", "cls", "frm"); }
     @Override public Stream<PxChunker> findPxChunkers(File f) {
         return chunker.matches(f) ? Stream.of(chunker) : Stream.empty();
     }

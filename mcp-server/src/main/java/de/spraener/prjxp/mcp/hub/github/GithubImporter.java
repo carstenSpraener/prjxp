@@ -1,6 +1,7 @@
 package de.spraener.prjxp.mcp.hub.github;
 
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.mcp.hub.HubProperties;
 import de.spraener.prjxp.mcp.hub.HubProjectRegistry;
 import de.spraener.prjxp.mcp.hub.PipelineOrchestrator;
@@ -41,6 +42,14 @@ public class GithubImporter {
     private final GithubOperationTracker tracker;
     private final TokenCipher tokenCipher;
     private final GithubTokenResolver tokens;
+
+    /** Supplies the default whitelist from the loaded language packs (absent in minimal test setups). */
+    private LanguagePackRegistry languagePacks;
+
+    @Autowired(required = false)
+    public void setLanguagePackRegistry(LanguagePackRegistry languagePacks) {
+        this.languagePacks = languagePacks;
+    }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "prjxp-github");
@@ -174,6 +183,14 @@ public class GithubImporter {
         def.setName(name);
         def.setRootDir(".");
         def.setJsonlFile(Path.of(props.getGithubJsonlDir(), name + ".jsonl").toString());   // absolute: hub-managed
+        // Pre-fill what the host can actually chunk (all loaded LanguagePacks) instead of "java,ts".
+        // The user can still narrow it in the project dialog afterwards.
+        if (languagePacks != null) {
+            String supported = languagePacks.defaultChunoWhiteList();
+            if (!supported.isBlank()) {
+                def.setChunoWhiteList(supported);
+            }
+        }
         def.setGitUrl(url);
         if (encryptedToken != null) {
             def.setGitToken(encryptedToken);

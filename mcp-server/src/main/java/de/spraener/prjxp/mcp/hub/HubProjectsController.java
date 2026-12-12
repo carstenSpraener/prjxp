@@ -2,6 +2,7 @@ package de.spraener.prjxp.mcp.hub;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.EmbeddedChunkRecord;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
@@ -28,6 +29,7 @@ import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -86,6 +88,14 @@ public class HubProjectsController {
     private final GithubImporter githubImporter;   // hub-conditional like the controller — always present in hub mode
     private final GithubUpdater githubUpdater;   // hub-conditional like the controller — always present in hub mode
     private final GithubOperationTracker githubOperationTracker;   // hub-conditional like the controller — always present in hub mode
+
+    /** Supplies the default whitelist from the loaded language packs (absent in minimal test setups). */
+    private LanguagePackRegistry languagePacks;
+
+    @Autowired(required = false)
+    public void setLanguagePackRegistry(LanguagePackRegistry languagePacks) {
+        this.languagePacks = languagePacks;
+    }
 
     @GetMapping
     public List<ProjectInfo> list() {
@@ -360,6 +370,9 @@ public class HubProjectsController {
         // Persist project configuration to YAML file
         ProjectDefinition newDef = hubRegistry.definitionOf(request.name());
         if (newDef != null) {
+            if (request.chunoWhiteList() == null || request.chunoWhiteList().isBlank()) {
+                applyDefaultWhitelist(newDef);
+            }
             configParser.save(newDir, newDef);
         }
 
@@ -369,6 +382,17 @@ public class HubProjectsController {
         return new ProjectInfo(request.name(), "IMPORTING", kind.name(), null, 0L, 0L, 0,
             null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
             null, null, null, false, null, null, null, null, null);
+    }
+
+    /** Fills the project's whitelist with every extension the loaded language packs support. */
+    private void applyDefaultWhitelist(ProjectDefinition def) {
+        if (languagePacks == null) {
+            return;   // minimal test setup: keep the definition's own default
+        }
+        String supported = languagePacks.defaultChunoWhiteList();
+        if (!supported.isBlank()) {
+            def.setChunoWhiteList(supported);
+        }
     }
 
     /** Updates an existing project's configuration. */

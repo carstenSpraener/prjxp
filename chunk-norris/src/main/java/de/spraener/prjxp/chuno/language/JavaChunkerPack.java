@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 @Component
@@ -22,6 +23,7 @@ public class JavaChunkerPack implements LanguagePack {
 
     @Override public String language() { return "java"; }
     @Override public String mimeType() { return JavaCodeChunker.JAVA_CODE_MIME_TYPE; }
+    @Override public Set<String> fileExtensions() { return Set.of("java"); }
 
     @Override
     public Stream<PxChunker> findPxChunkers(File f) {

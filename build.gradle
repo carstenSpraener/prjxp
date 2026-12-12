@@ -282,10 +282,26 @@ tasks.register('frontendDist', Exec) {
     outputs.dir('frontend/dist/prjxp-frontend/browser')
 }
 
+// Keep the tracked language-packs/ directory in sync with the freshly built plugin JARs.
+// distHub copies from there, so without this step a distribution could ship plugin JARs
+// compiled against an older prjxp-common (e.g. missing a new LanguagePack default method).
+tasks.register('syncLanguagePacks', Copy) {
+    description = 'Refreshes language-packs/ from the freshly built plugin JARs.'
+    group = 'distribution'
+    dependsOn 'buildLpCsharpPlugin', 'buildLpGdscriptPlugin', 'buildLpVisualbasicPlugin',
+            'buildLpTypescriptPlugin', 'buildLpMathematicsPlugin'
+    from(lpCsharpJar)
+    from(lpGdscriptJar)
+    from(lpVisualbasicJar)
+    from(lpTypescriptJar)
+    from(lpMathematicsJar)
+    into 'language-packs'
+}
+
 tasks.register('distHub', Sync) {
     description = 'Assembles the copyable hub program in build/dist/hub.'
     group = 'distribution'
-    dependsOn ':mcp-server:shadowJar', 'frontendDist'
+    dependsOn ':mcp-server:shadowJar', 'frontendDist', 'syncLanguagePacks'
     into distHubRoot
     from(project(':mcp-server').layout.buildDirectory.file('libs/mcp-server-all.jar')) {
         rename { 'prjxp-hub.jar' }

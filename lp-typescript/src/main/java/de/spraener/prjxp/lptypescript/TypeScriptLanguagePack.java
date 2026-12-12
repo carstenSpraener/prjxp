@@ -10,6 +10,7 @@ import de.spraener.prjxp.lptypescript.graph.TypeScriptCodeGraphBuilder;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -27,6 +28,7 @@ public class TypeScriptLanguagePack implements LanguagePack {
 
     @Override public String language() { return LANGUAGE; }
     @Override public String mimeType() { return TypeScriptCodeChunker.TYPESCRIPT_CODE_MIME_TYPE; }
+    @Override public Set<String> fileExtensions() { return Set.of("ts"); }
     @Override public Stream<PxChunker> findPxChunkers(File f) {
         return Stream.of((PxChunker) chunker).filter(c -> c.matches(f));
     }

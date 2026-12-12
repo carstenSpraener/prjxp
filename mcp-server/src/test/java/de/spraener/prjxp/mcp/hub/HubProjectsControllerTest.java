@@ -536,8 +536,27 @@ class HubProjectsControllerTest {
     }
 
     @Test
-    void createProjectWithLiveKind() throws Exception {
-        hub.setImportDir(tempRoot.resolve("import").toString());
+    void createProjectPrefillsWhitelistFromLanguagePacks() {
+        controller.setLanguagePackRegistry(new de.spraener.prjxp.common.language.LanguagePackRegistry(
+                java.util.List.of(whitelistPack("java", "java")),
+                java.util.List.of(whitelistPack("csharp", "cs"))));
+
+        controller.createProject(new de.spraener.prjxp.mcp.ProjectCreateRequest(
+                "cs-project", "SNAPSHOT", null, null, null, null));
+
+        assertThat(registry.definitionOf("cs-project").getChunoWhiteList()).isEqualTo("cs,java");
+    }
+
+    private static de.spraener.prjxp.common.language.LanguagePack whitelistPack(String language, String extension) {
+        return new de.spraener.prjxp.common.language.LanguagePack() {
+            @Override public String language() { return language; }
+            @Override public String mimeType() { return "text/x-" + language; }
+            @Override public java.util.Set<String> fileExtensions() { return java.util.Set.of(extension); }
+        };
+    }
+
+    @Test
+    void createProjectWithLiveKind() throws Exception {        hub.setImportDir(tempRoot.resolve("import").toString());
         Files.createDirectories(tempRoot.resolve("import"));
 
         var request = new de.spraener.prjxp.mcp.ProjectCreateRequest("live-project", "LIVE", null, null, null, null);

@@ -38,6 +38,11 @@ public class MathematicsLanguagePack implements LanguagePack {
     }
 
     @Override
+    public java.util.Set<String> fileExtensions() {
+        return java.util.Set.of("tex");
+    }
+
+    @Override
     public boolean prose() {
         return true;
     }

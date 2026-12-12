@@ -39,6 +39,11 @@ public class GdscriptLanguagePack implements LanguagePack {
     }
 
     @Override
+    public java.util.Set<String> fileExtensions() {
+        return java.util.Set.of("gd");
+    }
+
+    @Override
     public Stream<PxChunker> findPxChunkers(File f) {
         return chunker.matches(f) ? Stream.of(chunker) : Stream.empty();
     }
