@@ -66,6 +66,12 @@ versioning.
 
 ### Changed
 
+- **The setup wizard stores the default GitHub PAT in `.env`, not in `application.yaml`.**
+  Following the project-wide secret rule, `prjxp.hub.github-default-pat` now holds only the
+  `${PRJXP_HUB_GITHUB_PAT}` reference while the plaintext token lives in the (uncommitted)
+  env file. A legacy `v1:` ciphertext is migrated into `.env` on the next GitHub save.
+  Per-project `gitToken` values in a project's `prjxp.yaml` remain encrypted with
+  `PRJXP_HUB_GITHUB_TOKEN_KEY`.
 - Visual Basic is now an external language pack (`lp-visualbasic`); remove the built-in
   VB chunker/retriever/file-view/skeletonizer from the host.
 - TypeScript is now an external language pack (`lp-typescript`); the built-in TypeScript

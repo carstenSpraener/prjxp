@@ -108,6 +108,10 @@ export PRJXP_CHAT_API_KEY_XXXX=sk-...
 
 # GitHub token encryption key (hub mode)
 export PRJXP_HUB_GITHUB_TOKEN_KEY=your-encryption-passphrase
+
+# Default GitHub PAT (hub mode) — the setup wizard writes it to .env;
+# application.yaml only keeps the ${PRJXP_HUB_GITHUB_PAT} reference.
+export PRJXP_HUB_GITHUB_PAT=ghp_...
 ```
 
 ### Run
@@ -350,6 +354,7 @@ IMPORTING → CHUNKING → EMBEDDING → READY
 | `prjxp.hub.github-clone-depth` | `1` | Shallow clone depth |
 | `prjxp.hub.github-timeout-seconds` | `300` | Git process timeout |
 | `prjxp.hub.github-token-key-env` | `PRJXP_HUB_GITHUB_TOKEN_KEY` | Env var name for encryption key |
+| `prjxp.hub.github-default-pat` | – | Default GitHub PAT (only the `${PRJXP_HUB_GITHUB_PAT}` reference; the secret lives in `.env`) |
 
 ### Search Tuning
 

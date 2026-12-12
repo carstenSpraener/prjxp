@@ -112,7 +112,8 @@ The `docker-compose.yml` defines three services on the `prjxp-network` bridge ne
 | `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for extracted project trees |
 | `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules,branches,tags,.idea,.vs` | Directories skipped during source scanning |
 | `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Maximum directory depth for the scanner |
-| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs (private repos) |
+| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting per-project GitHub PATs (private repos) |
+| `PRJXP_HUB_GITHUB_PAT` | *(empty)* | Default GitHub PAT for imports; the setup wizard writes it to `.env`, the YAML references it |
 | `SERVER_PORT` | `7007` | HTTP listen port |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | External embedding provider (e.g. LM Studio) |
 | `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | Global default embedding model (a project's `prjxp.yaml` may override it) |

@@ -16,8 +16,12 @@ Before starting the stack, ensure the following are available on the host:
 
   Adjust these values in your `.env` file to match your actual provider (e.g., Ollama, a hosted API).
 
-- **Optional – GitHub Personal Access Token (PAT):** Required only if you import private repositories. You must also supply a passphrase for encrypting the PAT at rest:
-
+- **Optional – GitHub Personal Access Token (PAT):** Required only if you import private repositories. The setup wizard writes the token into `.env` and keeps only the reference in `application.yaml`:
+  ```
+  PRJXP_HUB_GITHUB_PAT=ghp_...
+  # application.yaml: prjxp.hub.github-default-pat: ${PRJXP_HUB_GITHUB_PAT}
+  ```
+  You must also supply a passphrase for encrypting per-project tokens:
   ```
   PRJXP_HUB_GITHUB_TOKEN_KEY=your-encryption-passphrase
   ```
@@ -142,7 +146,8 @@ The working directory inside the container is `/app-source`, so relative paths i
 | `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Root for imported project copies. |
 | `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules,branches,tags,.idea,.vs` | Directory names skipped during code scanning. |
 | `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Maximum directory depth for the scanner. |
-| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting GitHub PATs. |
+| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *(empty)* | Passphrase for encrypting per-project GitHub PATs. |
+| `PRJXP_HUB_GITHUB_PAT` | *(empty)* | Default GitHub PAT; written to `.env` by the setup wizard, referenced from `application.yaml`. |
 | `MCP_CORS_ALLOWED_PATTERNS` | `http://10.*.*.*,http://172.16.*.*,http://192.16.*.*,http://localhost:*` | Comma-separated CORS origins (no spaces). Add your public hostname when behind a reverse proxy. |
 | `PRJXP_DOCS_DIR` | `/app/doc` | Directory for the in-app docs browser. |
 | `JAVA_OPTS` | `-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 --add-modules jdk.incubator.vector` | JVM flags for the container. |

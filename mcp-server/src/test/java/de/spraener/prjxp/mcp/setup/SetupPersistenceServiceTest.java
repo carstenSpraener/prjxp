@@ -224,7 +224,7 @@ class SetupPersistenceServiceTest {
     }
 
     @Test
-    void githubPatIsEncryptedWithCandidateKeyAndRotationDoesNotBreakExistingTokens() throws Exception {
+    void githubPatIsStoredInDotEnvAndOnlyReferencedFromTheYaml() throws Exception {
         start(base());
         Files.writeString(directory.resolve(".env"), "FIRST_KEY=passphrase\nSECOND_KEY=other\nSAME_KEY=passphrase\n");
         var root = store.readSnapshot().root();
@@ -237,10 +237,17 @@ class SetupPersistenceServiceTest {
         service = new SetupPersistenceService(store, evidence, suppliers(), () -> cipher, () -> true);
         service.save(new SetupSaveRequest(service.readStatus().configVersion(), "github", false, null, null, null,
                 new GithubConfigRequest("FIRST_KEY", "plaintext-pat"), null));
-        assertThat(service.readConfiguration().github().defaultPat()).isEqualTo("********");
-        assertThat(Files.readString(directory.resolve("application.yaml"))).doesNotContain("plaintext-pat").contains("v1:");
-        var hub = store.bind(store.readSnapshot().root(), "prjxp.hub", de.spraener.prjxp.mcp.hub.HubProperties.class);
-        assertThat(cipher.decrypt(hub.getGithubDefaultPat())).isEqualTo("plaintext-pat");
+        assertThat(service.readConfiguration().github().defaultPat()).isEqualTo("${PRJXP_HUB_GITHUB_PAT}");
+        String yaml = Files.readString(directory.resolve("application.yaml"));
+        assertThat(yaml)
+                .doesNotContain("plaintext-pat")
+                .doesNotContain("v1:")
+                .contains("${PRJXP_HUB_GITHUB_PAT}");
+        assertThat(Files.readString(directory.resolve(".env")))
+                .contains("PRJXP_HUB_GITHUB_PAT=plaintext-pat");
+        // The resolver still yields the plaintext token for imports and tests.
+        assertThat(new de.spraener.prjxp.mcp.hub.github.GithubTokenResolver(store, () -> cipher)
+                .forImport(null)).isEqualTo("plaintext-pat");
         var githubTest = service.prepareGithubTest(new SetupTestRequest<>(service.readStatus().configVersion(),
                 new GithubConfigRequest(null, "********")));
         var result = service.recordTest(githubTest, new SetupTestResult(true, "ok", 1, "login", null, null, null));
@@ -251,11 +258,37 @@ class SetupPersistenceServiceTest {
                 .isInstanceOf(SetupException.class).extracting("code").isEqualTo("KEY_ROTATION_REQUIRED");
         service.save(new SetupSaveRequest(service.readStatus().configVersion(), "github", false, null, null, null,
                 new GithubConfigRequest("SAME_KEY", "********"), null));
-        assertThat(cipher.decrypt(store.bind(store.readSnapshot().root(), "prjxp.hub",
-                de.spraener.prjxp.mcp.hub.HubProperties.class).getGithubDefaultPat())).isEqualTo("plaintext-pat");
+        assertThat(Files.readString(directory.resolve(".env"))).contains("PRJXP_HUB_GITHUB_PAT=plaintext-pat");
         service.save(new SetupSaveRequest(service.readStatus().configVersion(), "github", false, null, null, null,
                 new GithubConfigRequest(null, ""), null));
         assertThat(service.readConfiguration().github().defaultPat()).isEmpty();
+    }
+
+    @Test
+    void legacyEncryptedGithubPatIsMigratedToTheEnvFileOnSave() throws Exception {
+        start(base());
+        Files.writeString(directory.resolve(".env"), "FIRST_KEY=passphrase\n");
+        var root = store.readSnapshot().root();
+        var prjxp = SetupData.section(root, "prjxp");
+        SetupData.put(prjxp, "hub", Map.of("enabled", true, "github-token-key-env", "FIRST_KEY"));
+        SetupData.put(root, "prjxp", prjxp);
+        store.update(store.readSnapshot().configVersion(), s -> new ConfigurationStore.Update(root, Map.of()));
+        var cipher = new de.spraener.prjxp.mcp.hub.github.TokenCipher(
+                new de.spraener.prjxp.mcp.hub.HubProperties(), new MockEnvironment(), store);
+        var hub = SetupData.section(SetupData.section(root, "prjxp"), "hub");
+        SetupData.put(hub, "github-default-pat", cipher.encrypt("legacy-pat", "FIRST_KEY"));
+        SetupData.put(prjxp, "hub", hub);
+        SetupData.put(root, "prjxp", prjxp);
+        store.update(store.readSnapshot().configVersion(), s -> new ConfigurationStore.Update(root, Map.of()));
+        service = new SetupPersistenceService(store, evidence, suppliers(), () -> cipher, () -> false);
+
+        service.save(new SetupSaveRequest(service.readStatus().configVersion(), "github", false, null, null, null,
+                new GithubConfigRequest("FIRST_KEY", "********"), null));
+
+        String yaml = Files.readString(directory.resolve("application.yaml"));
+        assertThat(yaml).doesNotContain("v1:").contains("${PRJXP_HUB_GITHUB_PAT}");
+        assertThat(Files.readString(directory.resolve(".env")))
+                .contains("PRJXP_HUB_GITHUB_PAT=legacy-pat");
     }
 
     @Test
