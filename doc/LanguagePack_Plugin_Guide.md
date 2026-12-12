@@ -5,9 +5,33 @@ How to build, deploy and operate external Language Packs for prjxp.
 A **Language Pack** bundles everything prjxp needs to support one programming
 language: a chunking side (files → `PxChunk`s) and a retrieval side (a
 `GoldenRetriever`). Built-in packs (Java) are Spring beans inside the
-engine modules; **TypeScript, Visual Basic, C# and GDScript are external packs
-(plugin JARs)** that are loaded at startup into the shared `LanguagePackRegistry`
-and become visible to chunking, retrieval and the grep language filter alike.
+engine modules; **TypeScript, Visual Basic, C#, GDScript, Mathematics, COBOL, JCL
+and PL/I are external packs (plugin JARs)** that are loaded at startup into the
+shared `LanguagePackRegistry` and become visible to chunking, retrieval and the
+grep language filter alike.
+
+## The in-tree packs
+
+| Pack | Language | Extensions | MIME type |
+|---|---|---|---|
+| `lp-cobol` | `cobol` | `.cbl`, `.cob`, `.cpy`, `.bms` | `text/x-cobol-code` |
+| `lp-csharp` | `csharp` | `.cs` | `text/x-csharp-code` |
+| `lp-gdscript` | `gdscript` | `.gd` | `text/x-gdscript-code` |
+| `lp-jcl` | `jcl` | `.jcl`, `.prc`, `.proc` | `text/x-jcl-code` |
+| `lp-mathematics` | `mathematics` | `.tex` | `text/x-mathematics` |
+| `lp-pl1` | `pli` | `.pli`, `.pl1` | `text/x-pl1-code` |
+| `lp-visualbasic` | `visualbasic` | `.vb`, `.bas`, `.cls`, `.frm` | `text/x-visual-basic-code` |
+| `lp-typescript` | `typescript` | `.ts` | `text/x-typescript-code` |
+
+The three host-legacy packs (`lp-cobol`, `lp-jcl`, `lp-pl1`) each provide the full
+capability set: chunker, code graph, retriever, file view and skeletonizer. CICS BMS
+mapsets (`.bms`) are part of `lp-cobol`, not a separate pack. `lp-mathematics` is a
+prose pack (chunker only, `prose() = true`).
+
+**Resolution limitation:** COBOL and JCL symbol resolution is static — a `CALL`/`XCTL`
+target is resolved from a literal, a single-literal `MOVE` of the same identifier, or a
+literal JCL `SET` in the same job/proc scope. Dynamic program dispatch produces no graph
+edge (a missing edge is cheaper than a fabricated one).
 
 ## Building a plugin
 
@@ -99,9 +123,10 @@ Keep it in sync with the pack's chunker `matches(...)` predicates.
 - The host unions the sets of all loaded packs (built-ins + plugins) in
   `LanguagePackRegistry.supportedFileExtensions()` and joins them in
   `defaultChunoWhiteList()`.
-- A newly created or GitHub-imported project starts with that value (current packs:
-  `bas,cls,cs,frm,gd,java,tex,ts,vb`). `java,ts` is only the fallback when no pack declares
-  anything — e.g. an old plugin JAR built against an earlier `prjxp-common`.
+- A newly created or GitHub-imported project starts with that value (current in-tree packs:
+  `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`). `java,ts` is only
+  the fallback when no pack declares anything — e.g. an old plugin JAR built against an
+  earlier `prjxp-common`.
 - The default is a *suggestion*: a project may always narrow its `chunoWhiteList`.
 - The method has a default implementation returning an empty set, so a plugin that does not
   implement it still loads and chunks; it simply contributes nothing to the default list.
@@ -229,16 +254,17 @@ or override the location entirely:
 docker run -e PRJXP_LANGUAGE_PACKS_DIR=/plugins -v ./language-packs:/plugins ...
 ```
 
-### The four in-tree packs ship their JARs
+### The in-tree packs ship their JARs
 
-This repository commits the four plugin JARs into `./language-packs`
-(`lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`,
-`lp-typescript-plugin.jar`), so a fresh clone gets all four languages without a
-separate build step. The JARs are build artefacts and must be regenerated
-whenever a pack's sources change:
+This repository commits the in-tree plugin JARs into `./language-packs`
+(`lp-cobol-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`,
+`lp-jcl-plugin.jar`, `lp-mathematics-plugin.jar`, `lp-pl1-plugin.jar`,
+`lp-visualbasic-plugin.jar`, `lp-typescript-plugin.jar`), so a fresh clone gets all
+in-tree languages without a separate build step. The JARs are build artefacts and must
+be regenerated whenever a pack's sources change:
 
 ```bash
-./gradlew buildLpCsharpPlugin buildLpGdscriptPlugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
+./gradlew buildLpCobolPlugin buildLpCsharpPlugin buildLpGdscriptPlugin buildLpJclPlugin buildLpMathematicsPlugin buildLpPl1Plugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
 cp lp-*/build/libs/lp-*-plugin.jar language-packs/
 ```
 
