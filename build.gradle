@@ -248,6 +248,78 @@ tasks.register('buildLpMathematicsPlugin', Exec) {
 }
 
 // ---------------------------------------------------------------------------
+// COBOL Language Pack E2E: build the standalone lp-cobol plugin.
+// lp-cobol is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpCobolDir = new File(rootDir, 'lp-cobol')
+def lpCobolJar = new File(lpCobolDir, 'build/libs/lp-cobol-plugin.jar')
+
+tasks.register('buildLpCobolPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpCobolDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpCobolDir, 'src'))
+    inputs.file(new File(lpCobolDir, 'build.gradle'))
+    inputs.file(new File(lpCobolDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpCobolJar)
+}
+
+// ---------------------------------------------------------------------------
+// JCL Language Pack E2E: build the standalone lp-jcl plugin.
+// lp-jcl is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpJclDir = new File(rootDir, 'lp-jcl')
+def lpJclJar = new File(lpJclDir, 'build/libs/lp-jcl-plugin.jar')
+
+tasks.register('buildLpJclPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpJclDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpJclDir, 'src'))
+    inputs.file(new File(lpJclDir, 'build.gradle'))
+    inputs.file(new File(lpJclDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpJclJar)
+}
+
+// ---------------------------------------------------------------------------
+// PL/I Language Pack E2E: build the standalone lp-pl1 plugin.
+// lp-pl1 is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpPl1Dir = new File(rootDir, 'lp-pl1')
+def lpPl1Jar = new File(lpPl1Dir, 'build/libs/lp-pl1-plugin.jar')
+
+tasks.register('buildLpPl1Plugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpPl1Dir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpPl1Dir, 'src'))
+    inputs.file(new File(lpPl1Dir, 'build.gradle'))
+    inputs.file(new File(lpPl1Dir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpPl1Jar)
+}
+
+// ---------------------------------------------------------------------------
+// Host Legacy Support (Phase 08): aggregate task for the three legacy packs.
+// ---------------------------------------------------------------------------
+tasks.register('buildLegacyPacks') {
+    group = 'build'
+    description = 'Builds the COBOL, JCL and PL/I language-pack plugin JARs.'
+    dependsOn 'buildLpCobolPlugin', 'buildLpJclPlugin', 'buildLpPl1Plugin'
+}
+
+// ---------------------------------------------------------------------------
 // distHub: assemble a copyable hub distribution (fat JAR + Angular UI + docs +
 // start scripts) under build/dist/hub, plus a versioned zip in build/dist.
 //
