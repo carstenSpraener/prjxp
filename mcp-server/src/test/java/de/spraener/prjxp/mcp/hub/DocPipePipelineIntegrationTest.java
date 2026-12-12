@@ -112,7 +112,8 @@ class DocPipePipelineIntegrationTest {
         ReflectionTestUtils.setField(docPipeRunner, "maxThreads", 2);
         docPipeRunner.setManifestWriter(manifestWriter);
 
-        listener = new DocPipePipelineListener(jobCreationService, docPipeRunner, registry, objMapper);
+        listener = new DocPipePipelineListener(jobCreationService, docPipeRunner, registry, objMapper,
+                mock(de.spraener.prjxp.common.chat.KIChatProvider.class));
 
         orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService,
                 compatibilityChecker, embeddingModel, luceneStore, hub, objMapper,

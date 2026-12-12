@@ -162,6 +162,44 @@ class KIChatProviderTest {
         assertThat(result.get().getChatModelReference().getBodyProperties()).isEmpty();
     }
 
+    @Test
+    void unavailabilityReason_missingStereotype_explainsIt() {
+        assertThat(uut.unavailabilityReason("does-not-exist"))
+                .hasValueSatisfying(reason -> assertThat(reason).contains("no chat model configured", "does-not-exist"));
+    }
+
+    @Test
+    void unavailabilityReason_unresolvedProviderUrlPlaceholder_explainsIt() {
+        PrjXPChatModelReference ref = new PrjXPChatModelReference();
+        ref.setStereoType("unresolved-url");
+        ref.setServerType("lm-studio");
+        ref.setProviderUrl("${PRJXP_TEST_UNSET_URL}/v1");
+        ref.setModelName("some-model");
+        prjXPConfig.getChatModels().add(ref);
+
+        assertThat(uut.unavailabilityReason("unresolved-url"))
+                .hasValueSatisfying(reason -> assertThat(reason)
+                        .contains("unresolved placeholder", "${PRJXP_TEST_UNSET_URL}"));
+
+        // Fail fast with an actionable message instead of a cryptic URISyntaxException later.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> uut.getByStereotype("unresolved-url"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unresolved placeholder")
+                .hasMessageContaining("${PRJXP_TEST_UNSET_URL}");
+    }
+
+    @Test
+    void unavailabilityReason_usableStereotype_isEmpty() {
+        PrjXPChatModelReference ref = new PrjXPChatModelReference();
+        ref.setStereoType("usable-model");
+        ref.setServerType("ollama");
+        ref.setProviderUrl("http://localhost:11434");
+        ref.setModelName("qwen");
+        prjXPConfig.getChatModels().add(ref);
+
+        assertThat(uut.unavailabilityReason("usable-model")).isEmpty();
+    }
+
     @Configuration
     static class TestConfig {
         @Bean
