@@ -1,2 +1,4 @@
 org.springframework.context.ApplicationContextInitializer=\
 de.spraener.prjxp.common.language.LanguagePackBootstrapInitializer
+org.springframework.boot.env.EnvironmentPostProcessor=\
+de.spraener.prjxp.common.config.DotEnvEnvironmentPostProcessor

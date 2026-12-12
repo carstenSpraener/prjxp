@@ -56,6 +56,16 @@ public final class ConfigSecretResolver {
         return result.toString();
     }
 
+    /**
+     * The parsed {@code .env} entries, unmodified. Used by
+     * {@link DotEnvEnvironmentPostProcessor} to expose them with environment-variable
+     * relaxation, so {@code PRJXP_EMBEDDING_API_BASE_URL} binds to
+     * {@code prjxp.embedding.api-base-url} instead of being silently ignored.
+     */
+    public Map<String, String> entries() throws IOException {
+        return readEntries();
+    }
+
     public void importIntoSystemProperties() throws IOException {
         Map<String, String> entries = readEntries();
         synchronized (IMPORTED_PROPERTIES) {
