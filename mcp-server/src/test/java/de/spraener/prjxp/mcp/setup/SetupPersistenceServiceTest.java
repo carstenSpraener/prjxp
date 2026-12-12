@@ -82,9 +82,15 @@ class SetupPersistenceServiceTest {
         SetupStatus status = service.save(new SetupSaveRequest(service.readStatus().configVersion(), "chat",
                 false, chatProof, null, chat, null, null));
         assertThat(status.chat().tested()).isTrue();
-        status = service.complete(new SetupCompleteRequest(status.configVersion(), false));
+        String savedVersion = status.configVersion();
+        assertThatThrownBy(() -> service.complete(new SetupCompleteRequest(savedVersion, false)))
+                .isInstanceOf(SetupException.class).extracting("code").isEqualTo("RESTART_REQUIRED");
+        assertThat(Files.readString(directory.resolve("application.yaml"))).doesNotContain("setup-completed");
+        service = new SetupPersistenceService(store(), new SetupTestEvidenceService(), suppliers());
+        status = service.complete(new SetupCompleteRequest(service.readStatus().configVersion(), false));
         assertThat(status.completed()).isTrue();
         assertThat(status.completionMode()).isEqualTo("VERIFIED");
+        assertThat(status.restartRequired()).isFalse();
         String text = Files.readString(directory.resolve("application.yaml"));
         assertThat(text).contains("instructions", "preserve", "foreign", "keep", "setup-completed", "64");
         assertThat(service.complete(new SetupCompleteRequest(status.configVersion(), false)).configVersion())

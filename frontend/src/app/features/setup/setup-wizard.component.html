@@ -8,6 +8,14 @@
     </li> }
   </ol>
   @if(error) { <p role="alert">{{ error }}</p><button type="button" [disabled]="busy" (click)="reload()">Gespeicherten Stand neu laden</button> }
+  @if(restartPending) {
+    <section class="restart" role="group" aria-label="Neustart erforderlich">
+      <p>Alles gespeichert, aber noch nicht aktiv: Pipeline und Suche arbeiten weiter mit der Konfiguration vom Start.</p>
+      @if(restarting) { <p aria-live="polite">Backend startet neu. Warte auf den neuen Status…</p> }
+      @else { <button type="button" [disabled]="busy" (click)="restartBackend()">Backend jetzt neu starten</button> }
+      @if(restartHint) { <p role="alert">{{ restartHint }}</p><button type="button" [disabled]="busy" (click)="checkStatus()">Status erneut prüfen</button> }
+    </section>
+  }
   @if(optimizationSaved && !finished) { <p role="status">Optimization gespeichert. Abschluss noch nicht bestätigt; Retry wiederholt nur Complete.</p> }
   @if(loading) { <p aria-live="polite">Konfiguration wird geladen…</p> }
   @if(finished) {
@@ -20,7 +28,7 @@
   } @else if(savedConfiguration && !loading) {
     <h2 #stepHeading tabindex="-1" id="setup-step-title">{{ labels[currentStep] }}</h2>
     @switch(currentStep) {
-      @case('embedding') { <setup-embedding-step [initial]="drafts.embedding" [busy]="busy" [result]="result('embedding')" [testValid]="testValid('embedding')" (draftChange)="changeEmbedding($event)" (validityChange)="validity.embedding = $event" (testRequested)="test('embedding')"/> }
+      @case('embedding') { <setup-embedding-step [initial]="drafts.embedding" [busy]="busy" [result]="result('embedding')" [testValid]="testValid('embedding')" [models]="embeddingModels" [discovering]="embeddingDiscovering" [discoverError]="embeddingDiscoverError" (draftChange)="changeEmbedding($event)" (validityChange)="validity.embedding = $event" (discoverRequested)="discoverEmbedding($event)" (testRequested)="test('embedding')"/> }
       @case('github') { <setup-github-step [initial]="drafts.github" [busy]="busy" [result]="result('github')" [githubEnabled]="savedConfiguration.githubEnabled" [githubKeyAvailable]="savedConfiguration.githubKeyAvailable" (draftChange)="changeGithub($event)" (validityChange)="validity.github = $event" (testRequested)="test('github')"/> }
       @case('chat') { <setup-chat-step [initial]="drafts.chat" [serverTypes]="serverTypes" [busy]="busy" [result]="result('chat')" [testValid]="testValid('chat')" (draftChange)="changeChat($event)" (validityChange)="validity.chat = $event" (testRequested)="test('chat')"/> }
       @case('optimization') { <setup-optimization-step [initial]="drafts.optimization" [busy]="busy" [measuredDimension]="measuredDimension" [retestRequired]="retestRequired" (draftChange)="changeOptimization($event)" (validityChange)="validity.optimization = $event"/> }

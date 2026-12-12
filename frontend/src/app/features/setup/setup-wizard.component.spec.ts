@@ -13,13 +13,16 @@ describe('Setup wizard', () => {
   let cfg = setupConfiguration();
   let api: {getConfiguration: ReturnType<typeof vi.fn>; save: ReturnType<typeof vi.fn>;
     complete: ReturnType<typeof vi.fn>; testEmbedding: ReturnType<typeof vi.fn>;
-    testChat: ReturnType<typeof vi.fn>; testGithub: ReturnType<typeof vi.fn>; getStatus: ReturnType<typeof vi.fn>};
+    testChat: ReturnType<typeof vi.fn>; testGithub: ReturnType<typeof vi.fn>; getStatus: ReturnType<typeof vi.fn>;
+    restart: ReturnType<typeof vi.fn>; listEmbeddingModels: ReturnType<typeof vi.fn>};
   beforeEach(() => {
     cfg = setupConfiguration();
     api = {getConfiguration: vi.fn(() => of(cfg)), save: vi.fn(() => of({...cfg.status, configVersion: 'v3'})),
       complete: vi.fn(() => of({...cfg.status, configVersion: 'v4', completed: true, completionMode: 'VERIFIED'})),
       testEmbedding: vi.fn(() => of(result)), testChat: vi.fn(() => of(result)),
-      testGithub: vi.fn(() => of({...result, testId: null})), getStatus: vi.fn(() => of(cfg.status))};
+      testGithub: vi.fn(() => of({...result, testId: null})), getStatus: vi.fn(() => of(cfg.status)),
+      restart: vi.fn(() => of(void 0)),
+      listEmbeddingModels: vi.fn(() => of({type: 'OLLAMA', apiBaseURL: 'http://localhost:11434', models: ['a', 'b']}))};
     TestBed.configureTestingModule({imports: [SetupWizardComponent],
       providers: [provideRouter([]), {provide: SetupService, useValue: api},
         {provide: GlobalsService, useValue: {getServerTypes: () => of(['ollama', 'openapi', 'gemini'])}}]});
@@ -56,6 +59,18 @@ describe('Setup wizard', () => {
     expect(c.testValid('embedding')).toBe(false);
     c.test('embedding');
     pending.next(result);
+    fixture.destroy();
+  });
+  it('loads provider models on request and drops them when the endpoint changes', () => {
+    const {fixture, c} = create();
+    c.discoverEmbedding({type: 'OLLAMA', apiBaseURL: 'http://localhost:11434'});
+    expect(api.listEmbeddingModels).toHaveBeenCalledWith('OLLAMA', 'http://localhost:11434');
+    expect(c.embeddingModels).toEqual(['a', 'b']);
+    c.changeEmbedding({...c.drafts.embedding, apiBaseURL: 'http://other:1234/v1'});
+    expect(c.embeddingModels).toEqual([]);
+    api.listEmbeddingModels.mockReturnValue(throwError(() => ({error: {code: 'MODELS_UNREACHABLE'}})));
+    c.discoverEmbedding({type: 'OPEN_AI', apiBaseURL: 'http://other:1234/v1'});
+    expect(c.embeddingDiscoverError).toContain('MODELS_UNREACHABLE');
     fixture.destroy();
   });
   it('test/save failures retain drafts, conflict reload requires explicit discard confirmation', () => {
@@ -222,21 +237,45 @@ describe('Setup wizard', () => {
     expect(fixture.nativeElement.textContent).toContain('kein Neustart');
     fixture.destroy();
   });
-  it('restart screen does not claim activation until a fresh reachable status confirms it', () => {
-    const {fixture, c} = create();
-    c.currentStep = 'optimization'; fixture.detectChanges();
-    api.complete.mockReturnValueOnce(of({...cfg.status, completed: true, completionMode: 'VERIFIED', restartRequired: true}));
-    c.finish();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Backend neu starten');
-    api.getStatus.mockReturnValueOnce(throwError(() => ({})));
-    fixture.nativeElement.querySelector('button').click();
-    fixture.detectChanges();
-    expect(c.error).toBeTruthy();
-    c.checkStatus();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('kein Neustart');
-    fixture.destroy();
+  it('blocks completion on RESTART_REQUIRED and completes against the restarted backend', () => {
+    vi.useFakeTimers();
+    try {
+      const {fixture, c} = create();
+      c.currentStep = 'optimization'; fixture.detectChanges();
+      api.complete.mockReturnValueOnce(throwError(() => ({error: {code: 'RESTART_REQUIRED'}})));
+      c.finish();
+      fixture.detectChanges();
+      expect(c.finished).toBe(false);
+      expect(fixture.nativeElement.textContent).toContain('noch nicht aktiv');
+      api.getStatus.mockReturnValue(of({...cfg.status, configVersion: 'v5'}));
+      c.restartBackend();
+      expect(api.restart).toHaveBeenCalledTimes(1);
+      expect(c.restarting).toBe(true);
+      vi.advanceTimersByTime(2000);
+      fixture.detectChanges();
+      expect(c.restarting).toBe(false);
+      expect(api.complete).toHaveBeenLastCalledWith({configVersion: 'v5', defer: false});
+      expect(c.finished).toBe(true);
+      fixture.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('reports an unreachable backend when the restart poll gives up', () => {
+    vi.useFakeTimers();
+    try {
+      const {fixture, c} = create();
+      api.getStatus.mockReturnValue(throwError(() => ({})));
+      c.restartBackend();
+      vi.advanceTimersByTime(2000 * 45 + 100);
+      fixture.detectChanges();
+      expect(c.restarting).toBe(false);
+      expect(c.restartPending).toBe(true);
+      expect(c.restartHint).toContain('nicht erreichbar');
+      fixture.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('save response cannot mark a later programmatic edit clean or advance it', () => {
     const {fixture, c} = create();

@@ -1,6 +1,6 @@
 import { Component, HostListener, OnInit, OnDestroy, ChangeDetectionStrategy, AfterViewChecked, ViewChild, ElementRef } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink, CanDeactivateFn } from '@angular/router';
-import { Observable, Subscription, concatMap, of, throwError, skip } from 'rxjs';
+import { Observable, Subscription, concatMap, of, throwError, skip, interval, switchMap, take, filter, catchError } from 'rxjs';
 import { SetupService } from '../../services/setup.service';
 import { GlobalsService } from '../../services/globals.service';
 import { ChatModelRequest, EmbeddingConfigRequest, GithubConfigRequest, OptimizationRequest,
@@ -45,7 +45,14 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
   finished = false;
   conflict = false;
   error: string | null = null;
+  /** Set when Complete refused the finish because the saved values are not active yet. */
+  restartPending = false;
+  restarting = false;
+  restartHint: string | null = null;
   optimizationSaved = false;
+  embeddingModels: string[] = [];
+  embeddingDiscovering = false;
+  embeddingDiscoverError: string | null = null;
   serverTypes: string[] = [];
   private requestId = 0;
   private destroyed = false;
@@ -54,7 +61,7 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
   private focusedStep: SetupStep | null = null;
   constructor(private setup: SetupService, private route: ActivatedRoute, private router: Router,
     private globals: GlobalsService) {}
-  get busy(): boolean { return this.loading || this.testing || this.saving || this.completing; }
+  get busy(): boolean { return this.loading || this.testing || this.saving || this.completing || this.restarting; }
   get dirty(): boolean { return !!this.savedDrafts && !equal(this.drafts, this.savedDrafts); }
   get retestRequired(): boolean {
     return !!this.savedDrafts && (this.drafts.embedding.timeout !== this.savedDrafts.embedding.timeout ||
@@ -93,6 +100,8 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
         this.savedDrafts = structuredClone(this.drafts);
         this.receipts = {}; this.blockedTests = {embedding: false, github: false, chat: false, optimization: false};
         this.conflict = false; this.optimizationSaved = false; this.finished = false;
+        this.restartPending = false; this.restartHint = null;
+        this.embeddingModels = []; this.embeddingDiscovering = false; this.embeddingDiscoverError = null;
         this.currentStep = this.route.snapshot.queryParamMap.get('rerun') === '1' ? 'embedding' : cfg.status.resumeStep;
         this.loading = false;
       },
@@ -119,6 +128,9 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
   }
   changeEmbedding(draft: EmbeddingConfigRequest): void {
     if (equal(this.drafts.embedding, draft)) return;
+    if (draft.type !== this.drafts.embedding.type || draft.apiBaseURL !== this.drafts.embedding.apiBaseURL) {
+      this.embeddingModels = []; this.embeddingDiscoverError = null;
+    }
     this.changed('embedding', draft);
     this.changed('optimization', {...this.drafts.optimization, maxSegmentsPerBatch: draft.maxSegmentsPerBatch,
       embeddingTimeout: draft.timeout, vectorDimension: null});
@@ -129,6 +141,20 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
     this.changed('optimization', draft);
     this.changed('embedding', {...this.drafts.embedding, maxSegmentsPerBatch: draft.maxSegmentsPerBatch,
       timeout: draft.embeddingTimeout});
+  }
+  discoverEmbedding(request: {type: string; apiBaseURL: string}): void {
+    if (this.embeddingDiscovering) return;
+    this.embeddingDiscovering = true; this.embeddingDiscoverError = null; this.embeddingModels = [];
+    this.subscriptions.add(this.setup.listEmbeddingModels(request.type, request.apiBaseURL).subscribe({
+      next: catalog => {
+        if (this.destroyed) return;
+        this.embeddingDiscovering = false; this.embeddingModels = catalog.models;
+      },
+      error: error => {
+        if (this.destroyed) return;
+        this.embeddingDiscovering = false; this.embeddingDiscoverError = setupError(error);
+      }
+    }));
   }
   test(step: 'embedding' | 'github' | 'chat'): void {
     if (!this.ready() || !this.validity[step] || step === 'github' &&
@@ -262,7 +288,7 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
         if (this.finished) this.savedDrafts = structuredClone(snapshot);
         else this.error = 'Abschluss nicht verifiziert. Gespeicherte Schritte bleiben erhalten.';
       },
-      error: error => {this.completing = false; this.fail(error);}
+      error: error => {this.completing = false; this.completeFailed(error);}
     }));
   }
   private saveRequest(step: SetupStep): SetupSaveRequest {
@@ -315,6 +341,63 @@ export class SetupWizardComponent implements OnInit, OnDestroy, AfterViewChecked
   private fail(error: unknown): void {
     this.error = setupError(error);
     this.conflict = this.error.startsWith('CONFIG_CHANGED') || this.error.startsWith('CONFIG_OVERRIDDEN');
+  }
+  private static codeOf(error: unknown): string | null {
+    const body = (error as {error?: {code?: unknown}} | null)?.error;
+    return body && typeof body === 'object' && typeof body.code === 'string' ? body.code : null;
+  }
+  private completeFailed(error: unknown): void {
+    if (SetupWizardComponent.codeOf(error) === 'RESTART_REQUIRED') { this.restartPending = true; return; }
+    this.fail(error);
+  }
+  /**
+   * Restarts the hub so the saved values become active, then completes the setup against
+   * the restarted instance. Completion is retried because the restart resets nothing in the
+   * file: the proofs and the saved steps survive, the "active" check is what changes.
+   */
+  restartBackend(): void {
+    if (this.busy) return;
+    this.restarting = true; this.restartPending = false; this.restartHint = null; this.error = null;
+    const id = ++this.requestId;
+    this.subscriptions.add(this.setup.restart().subscribe({
+      next: () => this.awaitRestart(id),
+      // The process may shut down before the 202 is flushed; the poll decides either way.
+      error: () => this.awaitRestart(id)
+    }));
+  }
+  private awaitRestart(id: number): void {
+    this.subscriptions.add(interval(2000).pipe(
+      take(45),
+      switchMap(() => this.setup.getStatus().pipe(catchError(() => of(null)))),
+      filter((status): status is SetupStatus => !!status && !status.restartRequired),
+      take(1)
+    ).subscribe({
+      next: status => {
+        if (id !== this.requestId) return;
+        this.restarting = false;
+        this.afterRestart(status);
+      },
+      complete: () => {
+        if (id !== this.requestId || !this.restarting) return;
+        this.restarting = false;
+        this.restartPending = true;
+        this.restartHint = 'Backend nicht erreichbar. Prozess neu starten (Docker: Hub-Container, lokal: java -jar) und danach den Status erneut prüfen.';
+      }
+    }));
+  }
+  private afterRestart(status: SetupStatus): void {
+    this.status = status; this.configVersion = status.configVersion;
+    if (status.completed) { this.finished = status.completionMode === 'VERIFIED'; return; }
+    this.completing = true;
+    this.subscriptions.add(this.setup.complete({configVersion: status.configVersion, defer: false}).subscribe({
+      next: completed => {
+        this.completing = false; this.status = completed; this.configVersion = completed.configVersion;
+        this.finished = completed.completed && completed.completionMode === 'VERIFIED';
+        if (this.finished) this.savedDrafts = structuredClone(this.drafts);
+        else this.error = 'Abschluss nicht verifiziert. Gespeicherte Schritte bleiben erhalten.';
+      },
+      error: error => { this.completing = false; this.completeFailed(error); }
+    }));
   }
   canDeactivate(): boolean {
     return !this.busy && (!this.dirty || this.finished || window.confirm('Ungespeicherte Setup-Eingaben verwerfen und Seite verlassen?'));

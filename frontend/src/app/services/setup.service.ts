@@ -2,8 +2,9 @@ import { Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, finalize, shareReplay, tap } from 'rxjs';
 import { API_BASE } from '../config/api-config';
-import { ChatModelRequest, EmbeddingConfigRequest, GithubConfigRequest, SetupCompleteRequest,
-  SetupConfiguration, SetupSaveRequest, SetupStatus, SetupTestRequest, SetupTestResult } from '../models/setup.model';
+import { ChatModelRequest, EmbeddingConfigRequest, EmbeddingModelCatalog, GithubConfigRequest,
+  SetupCompleteRequest, SetupConfiguration, SetupSaveRequest, SetupStatus, SetupTestRequest,
+  SetupTestResult } from '../models/setup.model';
 
 @Injectable({ providedIn: 'root' })
 export class SetupService {
@@ -37,6 +38,11 @@ export class SetupService {
   getConfiguration(): Observable<SetupConfiguration> {
     return this.http.get<SetupConfiguration>(`${this.baseUrl}/configuration`).pipe(tap(cfg => this.publish(cfg.status)));
   }
+  /** Lists the provider's current models so the operator can pick a name. Read-only. */
+  listEmbeddingModels(type: string, apiBaseURL: string): Observable<EmbeddingModelCatalog> {
+    return this.http.get<EmbeddingModelCatalog>(`${this.baseUrl}/embedding-models`,
+      {params: {type, apiBaseURL}});
+  }
   testEmbedding(req: SetupTestRequest<EmbeddingConfigRequest>): Observable<SetupTestResult> {
     return this.test('embedding', req);
   }
@@ -52,5 +58,12 @@ export class SetupService {
   }
   complete(req: SetupCompleteRequest): Observable<SetupStatus> {
     return this.http.post<SetupStatus>(`${this.baseUrl}/complete`, req).pipe(tap(status => this.publish(status)));
+  }
+  /**
+   * Starts the hub restart that activates saved values. The backend answers 202 and shuts
+   * down shortly after, so the response may also be lost — callers must poll the status.
+   */
+  restart(): Observable<void> {
+    return this.http.post<void>(`${API_BASE}/hub/restart`, {});
   }
 }

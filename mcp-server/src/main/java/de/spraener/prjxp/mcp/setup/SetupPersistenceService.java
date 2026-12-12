@@ -161,6 +161,12 @@ public class SetupPersistenceService {
                 int measured = ((Number) proof.get("dimensions")).intValue();
                 if (normalizer.optimization(root).vectorDimension() != measured)
                     throw new SetupException("INDEX_REBUILD_REQUIRED", "embedding", 409, "Save the verified vector dimension before completion");
+                // Completion means "active", not just "written": the running process still uses the
+                // configuration bound at startup. Completing the wizard while pipeline and search
+                // keep the old model would report a setup that does not do anything.
+                if (status.restartRequired())
+                    throw new SetupException("RESTART_REQUIRED", null, 409,
+                            "Saved configuration is not active yet; restart the hub and complete again");
             }
             Map<String, Object> prjxp = SetupData.section(root, "prjxp");
             SetupData.put(prjxp, "setup-completed", true);

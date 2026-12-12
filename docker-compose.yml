@@ -39,6 +39,9 @@ services:
     # Prebuilt image from GHCR (published on every v* tag). See frontend above.
     image: ghcr.io/carstenspraener/prjxp-hub:${PRJXP_VERSION:-latest}
     container_name: prjxp-hub
+    # The setup wizard restarts the hub to activate saved values (POST /api/hub/restart).
+    # Without this policy the container would stay down after such a restart.
+    restart: unless-stopped
     build:
       context: .
       dockerfile: Dockerfile

@@ -184,6 +184,10 @@ In the compose file these are superseded by the named volumes and bind mounts li
 
 The baked-in `/app/application.yaml` lives in the image layer. On container recreation (e.g. after `docker compose up -d` following an image update), the image layer is replaced. The setup wizard writes `prjxp.setup-completed` and other user settings to `/app-source/application.yaml`; without a volume, those values would be lost and the wizard would re-appear on every restart.
 
+### Why the hub restarts itself after setup
+
+`PrjXPConfig` is bound once at startup and the global `EmbeddingModel` bean is created from it, so saved setup values are inert until a new process starts. `POST /api/hub/restart` shuts the hub down with exit code 0 after the response is flushed, and the setup wizard polls `/api/setup/status` until the restarted instance reports `restartRequired: false`, then completes. That requires `restart: unless-stopped` on the `hub` service (set in the shipped `docker-compose.yml`); without it the container stays down after the restart. On a bare `java -jar` there is no supervisor — the wizard then shows that the backend is unreachable and asks you to relaunch the process.
+
 ## Updating the Stack
 
 ### Pulling a new release

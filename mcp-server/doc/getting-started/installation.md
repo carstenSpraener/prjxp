@@ -194,6 +194,8 @@ http://localhost
 
 On first launch the setup wizard appears. Complete it to write `prjxp.setup-completed` into `/app-source/application.yaml`. Subsequent restarts skip the wizard.
 
+The saved values are bound at startup (`PrjXPConfig` and the global `EmbeddingModel`), so the wizard activates them by restarting the hub (`POST /api/hub/restart`) and only reports the setup as finished once the restarted instance confirms them. The `hub` service needs `restart: unless-stopped` in your Compose file (the shipped `docker-compose.yml` sets it), otherwise the container stays down after that restart.
+
 If the Hub container is not `Up`, inspect its logs for common issues:
 
 - **Embedding provider unreachable** – verify `EMBEDDING_API_BASE_URL` is reachable from the container (`docker compose exec hub curl -s $EMBEDDING_API_BASE_URL/models`).

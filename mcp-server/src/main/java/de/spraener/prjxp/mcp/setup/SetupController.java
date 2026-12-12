@@ -8,9 +8,11 @@ import org.springframework.web.bind.annotation.*;
 public class SetupController {
     private final SetupPersistenceService persistence;
     private final SetupModelTestService tests;
+    private final EmbeddingModelDiscoveryService discovery;
 
-    public SetupController(SetupPersistenceService persistence, SetupModelTestService tests) {
-        this.persistence = persistence; this.tests = tests;
+    public SetupController(SetupPersistenceService persistence, SetupModelTestService tests,
+                           EmbeddingModelDiscoveryService discovery) {
+        this.persistence = persistence; this.tests = tests; this.discovery = discovery;
     }
 
     @GetMapping("/status")
@@ -18,6 +20,12 @@ public class SetupController {
 
     @GetMapping("/configuration")
     public SetupConfiguration configuration() { return persistence.readConfiguration(); }
+
+    @GetMapping("/embedding-models")
+    public EmbeddingModelCatalog embeddingModels(@RequestParam("type") String type,
+                                                 @RequestParam("apiBaseURL") String apiBaseURL) {
+        return discovery.list(type, apiBaseURL);
+    }
 
     @PostMapping("/test-embedding")
     public SetupTestResult testEmbedding(@Valid @RequestBody SetupTestRequest<EmbeddingConfigRequest> request) {

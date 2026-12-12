@@ -28,6 +28,7 @@ class SetupModelTestServiceTest {
     KIChatModelProvider chatProvider;
     KIChat chat;
     GithubApiClient github;
+    ChatModelSupplier supplier;
     SetupModelTestService tests;
 
     @BeforeEach
@@ -44,6 +45,7 @@ class SetupModelTestServiceTest {
                 new MockEnvironment(), Clock.systemUTC());
         ChatModelSupplier supplier = mock(ChatModelSupplier.class);
         when(supplier.canProvide(any())).thenReturn(true);
+        this.supplier = supplier;
         var cipher = new TokenCipher(new HubProperties(), new MockEnvironment(), store);
         persistence = new SetupPersistenceService(store, new SetupTestEvidenceService(), List.of(supplier), () -> cipher, () -> false);
         factory = mock(EmbeddingModelFactory.class); model = mock(EmbeddingModel.class);
@@ -104,7 +106,7 @@ class SetupModelTestServiceTest {
     }
 
     @Test
-    void verifiedLifecycleTestsSavesAndCompletesWithMeasuredDimensionAndRestartNotice() {
+    void verifiedLifecycleTestsSavesAndCompletesOnlyAfterRestart() {
         var embeddingRequest = embeddingRequest(null);
         var embedding = tests.testEmbedding(embeddingRequest);
         var afterEmbedding = persistence.save(new SetupSaveRequest(embedding.configVersion(), "embedding", false,
@@ -114,10 +116,22 @@ class SetupModelTestServiceTest {
         var chat = tests.testChat(new SetupTestRequest<>(afterEmbedding.configVersion(), chatRequest));
         var afterChat = persistence.save(new SetupSaveRequest(chat.configVersion(), "chat", false, chat.testId(),
                 null, chatRequest, null, null));
-        var completed = persistence.complete(new SetupCompleteRequest(afterChat.configVersion(), false));
+        assertThatThrownBy(() -> persistence.complete(new SetupCompleteRequest(afterChat.configVersion(), false)))
+                .isInstanceOf(SetupException.class).extracting("code").isEqualTo("RESTART_REQUIRED");
+        persistence = restarted();
+        var completed = persistence.complete(new SetupCompleteRequest(persistence.readStatus().configVersion(), false));
         assertThat(completed.completed()).isTrue();
         assertThat(completed.completionMode()).isEqualTo("VERIFIED");
-        assertThat(completed.restartRequired()).isTrue();
+        assertThat(completed.restartRequired()).isFalse();
+    }
+
+    /** Simulates the process restart that activates the saved configuration. */
+    private SetupPersistenceService restarted() {
+        var restartedStore = new ConfigurationStore(directory.resolve("application.yaml"), directory.resolve(".env"),
+                new MockEnvironment(), Clock.systemUTC());
+        var cipher = new TokenCipher(new HubProperties(), new MockEnvironment(), restartedStore);
+        return new SetupPersistenceService(restartedStore, new SetupTestEvidenceService(), List.of(supplier),
+                () -> cipher, () -> false);
     }
 
     @Test

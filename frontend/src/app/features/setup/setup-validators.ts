@@ -26,7 +26,10 @@ export function setupError(error: unknown): string {
     PRECONDITION_REQUIRED: 'Bearbeitungsversion fehlt. Bitte bewusst neu laden.',
     INVALID_REQUEST: 'Ungültige Einstellungen. Bitte Felder prüfen.',
     TEST_FAILED: 'Verbindungstest fehlgeschlagen.',
-    MISSING_SECRET: 'Erforderliches Secret nicht verfügbar.'
+    MISSING_SECRET: 'Erforderliches Secret nicht verfügbar.',
+    MODELS_UNREACHABLE: 'Provider nicht erreichbar. URL prüfen — aus Container-Sicht ggf. http://host.docker.internal:<port>/v1.',
+    MODELS_EMPTY: 'Keine Modelle gefunden. Ist im Provider ein Embedding-Modell geladen?',
+    RESTART_REQUIRED: 'Gespeichert, aber noch nicht aktiv. Backend neu starten, dann Abschluss erneut bestätigen.'
   };
   return typeof code === 'string' && code in messages ? `${code}: ${messages[code]}` :
     'Anfrage fehlgeschlagen. Eingaben bleiben erhalten; bitte erneut versuchen.';

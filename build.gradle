@@ -246,3 +246,67 @@ tasks.register('buildLpMathematicsPlugin', Exec) {
     inputs.dir(new File(rootDir, 'prjxp-common/src'))
     outputs.file(lpMathematicsJar)
 }
+
+// ---------------------------------------------------------------------------
+// distHub: assemble a copyable hub distribution (fat JAR + Angular UI + docs +
+// start scripts) under build/dist/hub, plus a versioned zip in build/dist.
+//
+// Packaging only: the Docker images and the running dev setup are unaffected.
+// The hub serves the bundled UI only when started through the generated
+// start.sh/start.cmd, which sets --prjxp.ui.dist-dir (see DistUiConfig).
+// ---------------------------------------------------------------------------
+def distHubVersion = project(':mcp-server').version
+def distHubRoot = layout.buildDirectory.dir('dist/hub')
+def windowsHost = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+def npmCommand = windowsHost ? ['cmd.exe', '/c', 'npm'] : ['npm']
+def npxCommand = windowsHost ? ['cmd.exe', '/c', 'npx'] : ['npx']
+
+tasks.register('frontendInstall', Exec) {
+    description = 'Installs the Angular dependencies when node_modules is missing.'
+    group = 'distribution'
+    workingDir = file('frontend')
+    commandLine npmCommand + ['ci', '--no-audit', '--no-fund']
+    onlyIf { !file('frontend/node_modules').exists() }
+    inputs.files('frontend/package.json', 'frontend/package-lock.json')
+    outputs.dir('frontend/node_modules')
+}
+
+tasks.register('frontendDist', Exec) {
+    description = 'Builds the Angular UI for the standalone hub (API under /api).'
+    group = 'distribution'
+    dependsOn 'frontendInstall'
+    workingDir = file('frontend')
+    commandLine npxCommand + ['ng', 'build', '--configuration', 'dist']
+    inputs.dir('frontend/src')
+    inputs.files('frontend/angular.json', 'frontend/package.json', 'frontend/tsconfig.app.json')
+    outputs.dir('frontend/dist/prjxp-frontend/browser')
+}
+
+tasks.register('distHub', Sync) {
+    description = 'Assembles the copyable hub program in build/dist/hub.'
+    group = 'distribution'
+    dependsOn ':mcp-server:shadowJar', 'frontendDist'
+    into distHubRoot
+    from(project(':mcp-server').layout.buildDirectory.file('libs/mcp-server-all.jar')) {
+        rename { 'prjxp-hub.jar' }
+    }
+    from('frontend/dist/prjxp-frontend/browser') { into 'frontend/browser' }
+    from('mcp-server/doc') { into 'doc' }
+    from('distribution/application.yaml')
+    from('distribution/start.sh')
+    from('distribution/start.cmd')
+    from('.env.example')
+    from('language-packs') { include '*.jar'; into 'language-packs' }
+    doLast {
+        file("${distHubRoot.get().asFile}/start.sh").setExecutable(true)
+    }
+}
+
+tasks.register('distHubZip', Zip) {
+    description = 'Packages build/dist/hub as a versioned zip.'
+    group = 'distribution'
+    dependsOn 'distHub'
+    archiveFileName = "prjxp-hub-${distHubVersion}.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist')
+    from(distHubRoot) { into "prjxp-hub-${distHubVersion}" }
+}

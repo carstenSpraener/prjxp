@@ -2,6 +2,18 @@
   <label>Embedding type<select formControlName="type"><option value="OLLAMA">Ollama</option><option value="OPEN_AI">OpenAI</option></select></label>
   <label>API base URL<input formControlName="apiBaseURL" placeholder="http://localhost:11434"></label>
   <label>Model name<input formControlName="modelName"></label>
+  <div class="model-discovery">
+    <button type="button" (click)="requestDiscovery()" [disabled]="!canDiscover">Modelle laden</button>
+    @if (discovering) { <p aria-live="polite">Modelle werden geladen…</p> }
+    @if (discoverError) { <p role="alert">{{ discoverError }}</p> }
+    @if (models.length) {
+      <label>Gefundene Modelle
+        <select [value]="form.controls.modelName.value ?? ''" (change)="selectModel($event)">
+          @for (model of models; track model) { <option [value]="model">{{ model }}</option> }
+        </select>
+      </label>
+    }
+  </div>
   <label>API key<input type="password" autocomplete="new-password" formControlName="apiKey"></label>
   <p>HTTP(S) oder ENV-Referenz. ******** / ENV behalten Secrets; leer löscht. OpenAI benötigt je nach Anbieter einen API-Key.</p>
   <label>Dimensions override<input type="number" min="1" step="1" formControlName="dimensions"></label>
