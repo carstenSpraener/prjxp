@@ -1,5 +1,7 @@
 package de.spraener.prjxp.mcp.rest;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.mcp.QueryStats;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +11,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+import java.util.Set;
+
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -27,6 +33,29 @@ class SystemHealthControllerTest {
 
     @MockBean
     private QueryStatsCollector queryStatsCollector;
+
+    @MockBean
+    private LanguagePackRegistry languagePackRegistry;
+
+    @Test
+    void listsLanguagePacksGroupedByLanguageAndMarksPlugins() throws Exception {
+        LanguagePack javaChunker = mock(LanguagePack.class);
+        when(javaChunker.language()).thenReturn("java");
+        when(javaChunker.mimeType()).thenReturn("text/x-java-code");
+        LanguagePack typescript = mock(LanguagePack.class);
+        when(typescript.language()).thenReturn("typescript");
+        when(typescript.mimeType()).thenReturn("text/x-typescript");
+        when(languagePackRegistry.all()).thenReturn(List.of(javaChunker, typescript));
+        when(languagePackRegistry.pluginLanguages()).thenReturn(Set.of("typescript"));
+
+        mockMvc.perform(get("/api/system/language-packs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].language").value("java"))
+                .andExpect(jsonPath("$[0].external").value(false))
+                .andExpect(jsonPath("$[1].language").value("typescript"))
+                .andExpect(jsonPath("$[1].external").value(true));
+    }
 
     @Test
     void getSystemHealthReturnsHealthMetrics() throws Exception {

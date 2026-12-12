@@ -1,5 +1,7 @@
 package de.spraener.prjxp.mcp.rest;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.mcp.QueryStats;
 import de.spraener.prjxp.mcp.SystemHealth;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +11,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 
 @RestController
 @RequestMapping("/api/system")
@@ -17,6 +23,7 @@ import java.io.File;
 public class SystemHealthController {
 
     private final QueryStatsCollector queryStatsCollector;
+    private final LanguagePackRegistry languagePacks;
 
     @GetMapping("/health")
     public SystemHealth getSystemHealth() {
@@ -44,5 +51,25 @@ public class SystemHealthController {
     @GetMapping("/query-stats")
     public QueryStats getQueryStats() {
         return queryStatsCollector.getStats();
+    }
+
+    /**
+     * All resolved language packs, grouped by language. Built-in packs are Spring beans
+     * (e.g. Java is split into a chunker and a retriever half); external packs come from
+     * plugin JARs in {@code ./language-packs}. The dashboard uses this to show what the
+     * hub can actually chunk and retrieve.
+     */
+    @GetMapping("/language-packs")
+    public java.util.List<LanguagePackInfo> getLanguagePacks() {
+        Map<String, LanguagePackInfo> byLanguage = new TreeMap<>();
+        for (LanguagePack pack : languagePacks.all()) {
+            String key = pack.language().toLowerCase(Locale.ROOT);
+            boolean external = languagePacks.pluginLanguages().contains(key);
+            byLanguage.merge(key,
+                    new LanguagePackInfo(pack.language(), pack.mimeType(), pack.prose(), external),
+                    (a, b) -> new LanguagePackInfo(a.language(), a.mimeType(),
+                            a.prose() || b.prose(), a.external() || b.external()));
+        }
+        return new ArrayList<>(byLanguage.values());
     }
 }

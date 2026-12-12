@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The single source of truth for all {@link LanguagePack}s at runtime:
@@ -35,6 +36,8 @@ public class LanguagePackRegistry {
 
     private final List<LanguagePack> packs;
     private final Map<String, String> mimeByLanguage;
+    /** Normalized languages provided by an external plugin (not a built-in Spring pack). */
+    private final Set<String> pluginLanguages;
 
     /**
      * Spring wiring: resolves built-in beans + plugin packs, then binds the
@@ -87,6 +90,7 @@ public class LanguagePackRegistry {
             }
         }
         this.packs = List.copyOf(resolved);
+        this.pluginLanguages = Set.copyOf(pluginByLanguage.keySet());
 
         Map<String, String> mimes = new HashMap<>();
         for (LanguagePack pack : resolved) {
@@ -103,6 +107,11 @@ public class LanguagePackRegistry {
     /** Normalized (lower-case) language -> MIME type of the winning pack. */
     public Map<String, String> mimeByLanguage() {
         return mimeByLanguage;
+    }
+
+    /** Normalized languages that are provided by an external plugin pack. */
+    public Set<String> pluginLanguages() {
+        return pluginLanguages;
     }
 
     private static Map<String, List<LanguagePack>> groupByLanguage(List<LanguagePack> packs) {

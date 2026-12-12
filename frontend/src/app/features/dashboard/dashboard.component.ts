@@ -7,6 +7,7 @@ import { DashboardService } from '../../services/dashboard.service';
 import { SystemHealth } from '../../models/system-health.model';
 import { QueryStats } from '../../models/query-stats.model';
 import { ProjectInfo } from '../../models/project-info.model';
+import { LanguagePackInfo } from '../../models/language-pack-info.model';
 import { Observable, catchError, map, of, tap } from 'rxjs';
 import { SetupStatusBannerComponent } from '../../components/setup-status-banner/setup-status-banner.component';
 
@@ -21,6 +22,7 @@ export class DashboardComponent implements OnInit {
   health$ = signal<Observable<SystemHealth>>(of({} as SystemHealth));
   queryStats$ = signal<Observable<QueryStats>>(of({} as QueryStats));
   projects$ = signal<Observable<ProjectInfo[]>>(of([]));
+  languagePacks$ = signal<Observable<LanguagePackInfo[]>>(of([]));
 
   // Dynamic chart data derived from query stats
   queryTimesData = signal<ChartDataPoint[]>([]);
@@ -46,6 +48,11 @@ export class DashboardComponent implements OnInit {
     // Poll so the live-update indicator (and counts) stay fresh without a reload
     this.projects$.set(
       this.dashboardService.pollProjects(10000).pipe(catchError(() => of([])))
+    );
+
+    // Language packs are fixed at startup, so a single fetch is enough.
+    this.languagePacks$.set(
+      this.dashboardService.getLanguagePacks().pipe(catchError(() => of([])))
     );
   }
 

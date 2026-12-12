@@ -22,7 +22,8 @@ describe('DashboardComponent', () => {
       pollHealth: vi.fn().mockReturnValue(of({} as SystemHealth)),
       pollQueryStats: vi.fn().mockReturnValue(of({} as QueryStats)),
       getProjectStats: vi.fn().mockReturnValue(of([])),
-      pollProjects: vi.fn().mockReturnValue(of([] as ProjectInfo[]))
+      pollProjects: vi.fn().mockReturnValue(of([] as ProjectInfo[])),
+      getLanguagePacks: vi.fn().mockReturnValue(of([]))
     };
 
     await TestBed.configureTestingModule({
@@ -99,7 +100,22 @@ describe('DashboardComponent', () => {
 
     // The projects section should exist (even if empty)
     const sections = fixture.nativeElement.querySelectorAll('.dashboard-section');
-    expect(sections.length).toBe(3); // System Health, Query Stats, Projects
+    expect(sections.length).toBe(4); // System Health, Query Stats, Projects, Language Packs
+  });
+
+  it('lists the loaded language packs with their source', () => {
+    const service = TestBed.inject(DashboardService);
+    vi.mocked(service.getLanguagePacks).mockReturnValue(of([
+      {language: 'java', mimeType: 'text/x-java-code', prose: false, external: false},
+      {language: 'typescript', mimeType: 'text/x-typescript', prose: false, external: true}
+    ]));
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Language Packs');
+    expect(text).toContain('typescript');
+    expect(text).toContain('text/x-typescript');
+    expect(text).toContain('plugin');
+    expect(text).toContain('built-in');
   });
 
   it('queryTimesData should have sample data after ngOnInit', () => {

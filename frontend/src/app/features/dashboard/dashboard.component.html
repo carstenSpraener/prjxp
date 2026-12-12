@@ -126,5 +126,44 @@
       </p>
     }
   </section>
+
+  <!-- Section 4: Loaded language packs -->
+  <section class="dashboard-section">
+    <h2 class="text-cyan mb-1">Language Packs</h2>
+    @if (languagePacks$() | async; as packs) {
+      @if (packs.length > 0) {
+        <div class="glass-panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Language</th>
+                <th>MIME type</th>
+                <th>Kind</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (pack of packs; track pack.language) {
+                <tr>
+                  <td class="text-cyan">{{ pack.language }}</td>
+                  <td>{{ pack.mimeType }}</td>
+                  <td>{{ pack.prose ? 'prose' : 'code' }}</td>
+                  <td>{{ pack.external ? 'plugin' : 'built-in' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="text-secondary" style="padding: 2rem; text-align: center;">
+          No language packs loaded.
+        </p>
+      }
+    } @else {
+      <p class="text-secondary" style="padding: 2rem; text-align: center;">
+        Loading language packs...
+      </p>
+    }
+  </section>
 </div>
 <setup-status-banner />

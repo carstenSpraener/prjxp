@@ -4,6 +4,7 @@ import { Observable, interval, startWith, switchMap } from 'rxjs';
 import { SystemHealth } from '../models/system-health.model';
 import { QueryStats } from '../models/query-stats.model';
 import { ProjectInfo } from '../models/project-info.model';
+import { LanguagePackInfo } from '../models/language-pack-info.model';
 import { API_BASE } from '../config/api-config';
 
 @Injectable({ providedIn: 'root' })
@@ -22,6 +23,10 @@ export class DashboardService {
 
   getProjectStats(): Observable<ProjectInfo[]> {
     return this.http.get<ProjectInfo[]>(`${this.baseUrl}/tools/projects`);
+  }
+
+  getLanguagePacks(): Observable<LanguagePackInfo[]> {
+    return this.http.get<LanguagePackInfo[]>(`${this.baseUrl}/system/language-packs`);
   }
 
   pollProjects(intervalMs: number = 10000): Observable<ProjectInfo[]> {
