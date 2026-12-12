@@ -76,7 +76,7 @@ Click **Create Project** to open the editor with a blank form. The form fields c
 |---|---|---|
 | `name` | string | `my-service` |
 | `rootDir` | string | `.` |
-| `chunoWhiteList` | string (comma-separated) | `java,ts` |
+| `chunoWhiteList` | string (comma-separated) | `cs,java,ts` — a new project defaults to every extension the loaded language packs support (`bas,cls,cs,frm,gd,java,tex,ts,vb` with the shipped packs); `java,ts` is the fallback when no pack declares extensions |
 | `tibedBatchSize` | number | `32` |
 | `prompt` | string or null | *(optional)* |
 | `fulltext` | boolean | *(optional)* |

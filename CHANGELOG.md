@@ -8,6 +8,18 @@ versioning.
 
 ### Added
 
+- **Language packs advertise their file extensions.** `LanguagePack#fileExtensions()`
+  (default empty, so older plugin JARs still load) names what a pack can chunk;
+  `LanguagePackRegistry.supportedFileExtensions()` / `defaultChunoWhiteList()` union the
+  built-in and plugin packs. A newly created or GitHub-imported project now starts with
+  `bas,cls,cs,frm,gd,java,tex,ts,vb` instead of the hard-coded `java,ts` — an import of a
+  Godot/C# repository finally indexes its C# and GDScript sources. `java,ts` remains the
+  fallback when no pack declares extensions.
+- **`GET /api/system/language-packs`** plus a **Language Packs** dashboard section: language,
+  MIME type, `code`/`prose` and `built-in`/`plugin` source of every resolved pack.
+- **`syncLanguagePacks` Gradle task**; `distHub` depends on it, so a distribution can no
+  longer ship plugin JARs compiled against an older `prjxp-common` (the packaged JARs were
+  stale and did not contain the new extension API).
 - **Per-project embedding models.** `prjxp.embedding.*` is now only the global default; a
   project's `prjxp.yaml` may declare `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`,
   `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout` and `embeddingQueryPrompt`.
@@ -64,6 +76,20 @@ versioning.
 
 ### Fixed
 
+- **DocPipe no longer leaves a project stuck in `DOCPIPE`.** If a `.dp` stereotype has no
+  configured chat model — or its `providerUrl` still contains an unresolved `${...}`
+  placeholder — the hub skips documentation generation with one clear warning and the
+  project still reaches `READY`/`COMPLETE`. Previously every document failed individually
+  and the project never left the documentation phase. `KIChatProvider` now fails fast with
+  an actionable message instead of a `URISyntaxException` deep inside the HTTP client.
+- **GitHub clone/update sends the PAT as HTTP Basic (`x-access-token:<PAT>`).** GitHub
+  rejects `Authorization: Bearer` for git-over-HTTP; the token still travels out-of-band in
+  `http.extraheader` and is persisted only encrypted.
+- **The GitHub import dialog fired a second, blank request.** Its output was named `submit`,
+  which collides with the native form submit event: the parent handler ran twice, the second
+  time with a plain `Event` (no URL), so the server answered `400 Repository URL is required`
+  while the first request had already started the clone. The output is now
+  `importRequested`, with a regression test.
 - **Filtered vector search could return zero hits on the shared index.** A
   `BooleanQuery(kNN MUST, filter FILTER)` collects the globally nearest `k` vectors first and
   drops the non-matching ones afterwards. On a 122k-vector multi-project index those `k` can all

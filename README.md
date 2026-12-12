@@ -38,7 +38,10 @@ and the retrieval side (a `GoldenRetriever`). Built-in packs (Java) are
 Spring beans inside the engine modules; **TypeScript, Visual Basic, C# and GDScript are
 external packs (plugin JARs)** that are loaded at startup from `./language-packs` into isolating
 class loaders and become visible to chunking, retrieval and the grep language filter
-alike. The
+alike. A pack also declares its chunkable file extensions
+(`LanguagePack#fileExtensions()`); the host unions them and uses that as the default
+`chunoWhiteList` for new and GitHub-imported projects (`bas,cls,cs,frm,gd,java,tex,ts,vb`
+with the shipped packs). The
 `lp-csharp` module is the reference implementation: a C# pack shipped as a standalone
 plugin JAR (own class loader, private ANTLR runtime, no host classes bundled).
 All four plugin packs (`lp-csharp`, `lp-gdscript`, `lp-visualbasic`,
@@ -278,6 +281,10 @@ setup is unaffected.
 ./gradlew distHub        # -> build/dist/hub/
 ./gradlew distHubZip     # -> build/dist/prjxp-hub-<version>.zip
 ```
+
+`distHub` depends on `syncLanguagePacks`, which rebuilds the five plugin JARs against the
+current `prjxp-common` and refreshes `./language-packs` first — a distribution can therefore
+never ship plugin JARs that predate a host-API change (e.g. `LanguagePack#fileExtensions()`).
 
 The result contains the fat JAR, the production Angular build, the in-app docs,
 the language-pack plugin JARs and the start scripts:

@@ -81,9 +81,26 @@ The component polls the backend every **10 000 ms** (`pollProjects(10000)`) so t
 - While the first poll is in flight: **"Loading projects"**
 - If the poll returns an empty list or fails: **"No projects found"**
 
+## Language Packs Table
+
+Below the project table, the Dashboard lists the **resolved language packs** (`LanguagePackRegistry`):
+every built-in pack plus every plugin JAR loaded from `./language-packs`, grouped by language.
+The data comes from `GET /api/system/language-packs`. Because the set is fixed at startup,
+it is fetched **once** (no polling); failures degrade to an empty list.
+
+| Column | Description |
+|--------|-------------|
+| Language | Normalized identifier (e.g. `java`, `csharp`, `mathematics`) |
+| MIME type | MIME the pack stamps on its chunks (e.g. `text/x-csharp-code`) |
+| Kind | `code`, or `prose` for documentation corpora such as `mathematics` |
+| Source | `built-in` (Spring bean in the host) or `plugin` (external JAR) |
+
+If no pack resolves, the section shows **"No language packs loaded."**; while the single
+request is in flight it shows **"Loading language packs..."**.
+
 ## Polling and Error Handling
 
-All three data sources are wrapped in RxJS `Observable`s stored as Angular signals. The `ngOnInit` lifecycle hook subscribes to each:
+All four data sources are wrapped in RxJS `Observable`s stored as Angular signals. The `ngOnInit` lifecycle hook subscribes to each:
 
 ```ts
 this.health$.set(
@@ -140,10 +157,15 @@ The Dashboard imports `SetupStatusBannerComponent` and renders it at the top of 
 │  ┌───────────────────────────────────────────────┐ │
 │  │ <table>  (one <tr> per project)              │ │
 │  └───────────────────────────────────────────────┘ │
+├─────────────────────────────────────────────────────┤
+│  .dashboard-section  –  Language Packs             │
+│  ┌───────────────────────────────────────────────┐ │
+│  │ <table>  (Language/MIME/Kind/Source)          │ │
+│  └───────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────┘
 ```
 
-All three sections are always present in the DOM; their inner content transitions between loading, populated, and empty states as polling data arrives.
+All four sections are always present in the DOM; their inner content transitions between loading, populated, and empty states as data arrives (the language packs are loaded once, the other three are polled).
 
 _This document was generated with Doc|Pipe._
 

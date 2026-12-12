@@ -8,6 +8,7 @@ Every endpoint returns JSON unless noted otherwise. The API is versioned under `
 |-------|-----------|---------|
 | Tools | `/api/tools` | Vector search, health check, project discovery |
 | Projects | `/api/projects` | Project lifecycle, imports, reindexing, statistics |
+| System | `/api/system` | Health, query statistics and the loaded language packs |
 | Docs | `/api/docs` | Generated documentation tree, content, and assets |
 
 ---
@@ -85,7 +86,7 @@ Content-Type: application/json
 | `name` | string | **yes** | Project identifier (used as directory name under the hub projects root). |
 | `kind` | string | **yes** | Project kind enum value (e.g. `SNAPSHOT`, `LIVE`). |
 | `rootDir` | string | no | Absolute path to the source tree. |
-| `chunoWhiteList` | string | no | Comma-separated file extensions to include (e.g. `"java,ts"`). |
+| `chunoWhiteList` | string | no | Comma-separated file extensions to include. Omitted/blank = the union of all loaded language packs' extensions (e.g. `"bas,cls,cs,frm,gd,java,tex,ts,vb"`); `"java,ts"` only when no pack declares extensions. |
 | `tibedBatchSize` | int | no | Batch size for the embedding pipeline. |
 | `fulltext` | boolean | no | Enable full-text indexing. |
 
@@ -193,10 +194,10 @@ Content-Type: application/json
 | `url` | string | **yes** | Git clone URL (HTTPS or SSH). |
 | `token` | string | no | Personal access token for private repositories. |
 
-The clone runs asynchronously. The project appears with status `IMPORTING`, then transitions to `READY`.
+The clone runs asynchronously. The project appears with status `IMPORTING`, then transitions to `READY`. The generated `prjxp.yaml` pre-fills `chunoWhiteList` with every extension the loaded language packs support (see `GET /api/system/language-packs`), so an import indexes C#/GDScript/TypeScript files as well — not just `java,ts`.
 
 **Response:** `202 Accepted`.
-**Errors:** `400 Bad Request` if `url` is null or blank.
+**Errors:** `400 Bad Request` if `url` is null or blank; the JSON body carries `{"message": "Repository URL is required"}`. A request for an already-cloned repository is idempotent (the clone is skipped).
 
 ### Update a GitHub project
 
@@ -348,6 +349,57 @@ Returns detailed index statistics for a single project.
 **Errors:** `404` if the project is not found.
 
 ---
+
+## System (`/api/system`)
+
+### Get system health
+
+```
+GET /api/system/health
+```
+
+Returns `SystemHealth` (CPU approximation, JVM heap used/total, free/total disk space).
+
+### Query statistics
+
+```
+GET /api/system/query-stats
+```
+
+Returns the collected `QueryStats` (search volume and timings).
+
+### List language packs
+
+```
+GET /api/system/language-packs
+```
+
+The resolved `LanguagePackRegistry` view, grouped by language. Built-in packs are Spring
+beans (Java is split into a chunker and a retriever half); external packs come from the
+plugin JARs in `./language-packs`. The hub dashboard renders this list.
+
+**Response:** `200 OK` — `LanguagePackInfo[]`
+
+```json
+[
+  {"language": "csharp",      "mimeType": "text/x-csharp-code",     "prose": false, "external": true},
+  {"language": "gdscript",    "mimeType": "text/x-gdscript-code",   "prose": false, "external": true},
+  {"language": "java",        "mimeType": "text/x-java-code",       "prose": false, "external": false},
+  {"language": "mathematics", "mimeType": "text/x-mathematics",     "prose": true,  "external": true},
+  {"language": "typescript",  "mimeType": "text/x-typescript-code", "prose": false, "external": true},
+  {"language": "visualbasic", "mimeType": "text/x-visual-basic-code","prose": false,"external": true}
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `language` | Normalized language identifier. |
+| `mimeType` | MIME type the pack stamps on its chunks; it decides whether chunks are code or prose for the `sourceType` filter. |
+| `prose` | `true` for documentation corpora (e.g. `mathematics`), `false` for code. |
+| `external` | `true` when an external plugin JAR provides the pack. |
+
+The extensions a pack contributes to a new project's `chunoWhiteList` are declared by
+`LanguagePack#fileExtensions()`; they are not part of this response.
 
 ## Documentation (`/api/docs`)
 

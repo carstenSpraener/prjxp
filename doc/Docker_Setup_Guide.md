@@ -66,7 +66,7 @@ prjxp:
     - name: my-project
       rootDir: ${PRJXP_ROOT_DIR:/app-source}   # Docker mount point (don't change)
       jsonlFile: "px-chunks.jsonl"              # Output from chunking
-      chunoWhiteList: "java,ts"                 # File types to chunk (comma-separated)
+      chunoWhiteList: "cs,java,ts"              # File types to chunk (comma-separated; defaults to all supported)
       tibedBatchSize: 50                        # Chunks per embedding batch
       tibedResetStore: true                     # Reset index on re-embed
 
@@ -342,7 +342,7 @@ Notes:
 - **Re-import:** dropping an archive with an existing project name replaces it — old index data is wiped and the new archive is processed from scratch.
 - **Failed archives** are renamed to `*.tar.failed` (not retried); delete them once fixed.
 - **Restart:** on hub startup, projects whose chunks are already in the index come up `ready` immediately; others re-run the pipeline.
-- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default `java,ts`), `tibedBatchSize` (default 32).
+- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default: the union of all loaded language packs' extensions, e.g. `bas,cls,cs,frm,gd,java,tex,ts,vb`; fallback `java,ts`), `tibedBatchSize` (default 32).
 
 ### Live Projects (prjxp.yaml Marker)
 

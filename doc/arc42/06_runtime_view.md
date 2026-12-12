@@ -199,6 +199,23 @@ query. MCP servers are configured globally in `PrjXPConfig.mcpServers[]` with `t
 `url`, and optional `defaultProject`. The tool loop is transparent to docpipe — the outer
 contract remains `String chat(String)`.
 
+**Hub-side variant (in-process).** The hub runs DocPipe **after** a finished root pipeline
+run, on the same `prjxp-pipeline` thread, when the project has `.dp/` configuration:
+
+1. **Preflight** — `DocPipePipelineListener` collects the stereotypes of all jobs and asks
+   `KIChatProvider.unavailabilityReason(...)` for each. If any is missing or its
+   `providerUrl`/`modelName` still contains an unresolved `${...}` placeholder, DocPipe is
+   skipped with one `WARN` and the project keeps its `READY`/`COMPLETE` state (no `DOCPIPE`
+   phase, no per-document failures).
+2. **Run** — otherwise the status switches to `DOCPIPE`, `DocPipeRunner.runForProject`
+   executes the tasks (manifest always written), and failures are non-fatal.
+3. **Retrigger** — if a manifest exists, a document-embedding retrigger chunks the generated
+   markdown (`md` added to a *copy* of the whitelist), does a file-scoped reset via
+   `docpipe_generated` and embeds additively; the code index stays searchable throughout.
+
+The DocPipe CLI exit-code contract (`SEVERE` → exit 1) is not used in the hub: there the
+listener owns the outcome and the project must not be left in a failed documentation phase.
+
 ## 6.7 Scenario: Code Graph Build during Chunking
 
 The graph is a by-product of the chunking run — no extra pass, no extra process.

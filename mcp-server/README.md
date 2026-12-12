@@ -383,7 +383,7 @@ Each project directory contains a `prjxp.yaml` (or `prjxp.yml`) marker file:
 name: my-project
 rootDir: .
 jsonlFile: px-chunks.jsonl
-chunoWhiteList: java,ts
+chunoWhiteList: java,ts   # default: all extensions supported by the loaded packs (e.g. bas,cls,cs,frm,gd,java,tex,ts,vb)
 excludeDirNames: node_modules,.git
 sourceDirNames: src
 tibedBatchSize: 32

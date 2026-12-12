@@ -163,7 +163,11 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   identity check) and a broken plugin is rejected without blocking the others. The
   `LanguagePackRegistry` is the single resolved view (plugin wins over built-in on
   language conflict) consumed by chunking (`LanguagePackBroker`), retrieval
-  (`RetrieverRegistry`) and the grep language filter alike. Plugins are mounted at
+  (`RetrieverRegistry`) and the grep language filter alike. Every pack also advertises
+  its chunkable extensions (`LanguagePack#fileExtensions()`, default empty for binary
+  compatibility), and the registry unions them into `defaultChunoWhiteList()` — the
+  value a newly created or imported project starts with, so "supported by a pack" and
+  "chunked by default" no longer drift apart. Plugins are mounted at
   runtime in Docker, never baked into the image; no hot reload (restart picks up
   changes); the host closes the class loaders on shutdown.
 - **Consequences:** (+) "add a language" = one pack, or one JAR drop for third parties —
@@ -282,3 +286,25 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   auditable; (−) whole-chunk equality only — a shared paragraph *inside* otherwise unique
   chunks is not removed (line-level filtering is a possible follow-up); (−) cluster counts are
   not a stable success metric, because removing nodes re-partitions the graph.
+
+## D21 — DocPipe in the hub is opt-in and model-gated
+
+- **Context:** the hub runs DocPipe after a finished root pipeline for every project with a
+  `.dp/` directory. On an imported third-party project whose `.dp` files reference stereotypes
+  the operator never configured (and whose `providerUrl` still contained `${LM_STUDIO_URL}`),
+  every document failed individually; the project was then stuck in the `DOCPIPE` phase and
+  never reached `READY`, even though the code index was complete and searchable.
+- **Decision:** the hub treats documentation generation as an **optional** stage. Before it
+  starts, `DocPipePipelineListener` resolves every stereotype of every job through
+  `KIChatProvider.unavailabilityReason(...)`. If any model is missing or any placeholder is
+  unresolved, the stage is skipped with a single warning that names the stereotypes and the
+  reason; no `DOCPIPE` status is written, and the normal terminal status applies. `KIChatProvider`
+  itself fails fast on unresolved placeholders so the message is actionable instead of a
+  `URISyntaxException` deep inside an HTTP client. A run that does start stays non-fatal:
+  partial failures are summarised, the manifest is always written and whatever was generated is
+  embedded.
+- **Consequences:** (+) a project without a documentation model still becomes `READY` and
+  searchable; (+) one clear message instead of N per-document stack traces; (+) the same
+  preflight protects the DocPipe CLI path (`unavailabilityReason` is public API); (−) a
+  misconfigured project silently gets no generated documentation — the warning in the hub log
+  is the only signal (a project-level warning surface in the UI is deferred).

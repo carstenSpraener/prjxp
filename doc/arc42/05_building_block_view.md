@@ -108,9 +108,9 @@ flowchart LR
         DAP["PxChunkDaoProvider<br/>register/unregister   get(name)"]
     end
     subgraph language ["language (host API for plugins)"]
-        LP["LanguagePack<br/>language() mimeType()<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() fileViewProvider()<br/>codeGraph() ?<br/>bind(PxChunkDaoProvider)"]
+        LP["LanguagePack<br/>language() mimeType()<br/>fileExtensions() ?<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() fileViewProvider()<br/>codeGraph() ?<br/>bind(PxChunkDaoProvider)"]
         LPP["LanguagePackProvider<br/>(SPI, no-arg create())"]
-        LPR["LanguagePackRegistry<br/>built-in + plugin packs<br/>mimeByLanguage()"]
+        LPR["LanguagePackRegistry<br/>built-in + plugin packs<br/>mimeByLanguage()<br/>supportedFileExtensions()<br/>defaultChunoWhiteList()"]
         LPL["LanguagePackPluginLoader<br/>one PluginClassLoader per JAR<br/>parent-first: prjxp + slf4j"]
         LBI["LanguagePackBootstrapInitializer<br/>(spring.factories, pre-Bean)"]
     end
@@ -141,7 +141,15 @@ Key interfaces:
 - `KIChatProvider.getByStereotype(...)` — docpipe selects LLMs by stereotype (e.g.
   `javadoc`); the MCP client manager decorates chats with external MCP tools via
   `McPEnablingKIChatDecorator` (supports **stdio** and **Streamable HTTP** transports,
-  injects system prompt with `defaultProject` context).
+  injects system prompt with `defaultProject` context). `unavailabilityReason(stereotype)`
+  explains *why* a stereotype cannot be served (no model, or an unresolved `${...}`
+  placeholder); `getByName`/`getByStereotype` fail fast with that message instead of
+  producing a broken URL at request time.
+- `LanguagePack#fileExtensions()` — the file extensions a pack can chunk (without the dot,
+  e.g. `Set.of("cs")`). `LanguagePackRegistry.supportedFileExtensions()` unions them over
+  built-ins and plugins; `defaultChunoWhiteList()` is the comma-separated form used to
+  pre-fill the `chunoWhiteList` of a newly created or GitHub-imported project (the old
+  hard-coded `java,ts` remains only as a fallback when no pack declares extensions).
 
 ### 5.2.2 chunk-norris
 
@@ -348,6 +356,15 @@ flowchart LR
   boundary from the language packs: a MIME type is code exactly when a pack claims it,
   everything else is prose. A fixed list here hid whole documentation projects from
   `sourceType=docs` (`text/plain` was "code") and had to be edited per new document format.
+- `DocPipePipelineListener` runs documentation generation after a finished root run when the
+  project has `.dp/` configuration. Before it starts it checks every required stereotype
+  against `KIChatProvider.unavailabilityReason(...)`: a missing chat model (or an unresolved
+  `${...}` placeholder) skips DocPipe with **one** warning, leaves the reindex status alone
+  and lets the project reach `READY`/`COMPLETE` — previously every document failed and the
+  project stayed in the `DOCPIPE` phase.
+- `GithubImporter` / `HubProjectsController` pre-fill a new project's `chunoWhiteList` from
+  `LanguagePackRegistry.defaultChunoWhiteList()`, so an import indexes every file type the
+  host can actually chunk instead of only `java,ts`.
 
 ### 5.2.7 docpipe
 
@@ -382,6 +399,11 @@ flowchart LR
     CCS --> prompt & LLM & io
 ```
 
+`runForProject(ProjectDefinition)` is the hub entry point: unlike the CLI `run(cfg)` it never
+calls `System.exit`, always writes the manifest (partial results included) and reports
+failures as a `DocPipeRunException`. The hub's `DocPipePipelineListener` owns the outcome and
+gates the run on model availability (see 5.2.6 and D21).
+
 ### 5.2.8 External language packs (C#, GDScript, Visual Basic, TypeScript)
 
 All four external packs follow the same **plugin** pattern: a standalone Gradle build
@@ -400,11 +422,16 @@ bundled copy would break class identity and the plugin is rejected at load).
 | **Visual Basic** (`lp-visualbasic`) | `lp-visualbasic-plugin.jar` | `VisualBasicCodeChunker` — line/regex-based | `VisualBasicCodeGraphBuilder` (line/regex-based) | case-insensitive member matching; overload suffix ids (`.overloadN`); `graph_node` on `classFrame` + `method` chunks |
 | **TypeScript** (`lp-typescript`) | `lp-typescript-plugin.jar` | `TypeScriptCodeChunker` — regex-based (shared `syntax` scanner) | `TypeScriptCodeGraphBuilder` (line/regex-based) | shared `syntax` package scanner; `graph_node` stamping; 5-stage `CALL` resolution |
 
+Each pack also declares its chunkable extensions via `LanguagePack#fileExtensions()`
+(`cs`; `gd`; `vb`, `bas`, `cls`, `frm`; `ts`). The host unions them with the built-in Java
+pack (`java`) and the prose pack `mathematics` (`tex`) to pre-fill a new project's
+whitelist; the list must be kept in sync with the pack's chunker `matches(...)` predicates.
+
 **C# in detail** (the reference pack):
 
 | Part | Class | Responsibility |
 |---|---|---|
-| Pack | `CSharpLanguagePack` | `language()="csharp"`, `mimeType()="text/x-csharp-code"`, chunker, retriever (+`bind()`), file-view provider, `codeGraph()` |
+| Pack | `CSharpLanguagePack` | `language()="csharp"`, `mimeType()="text/x-csharp-code"`, `fileExtensions()={cs}`, chunker, retriever (+`bind()`), file-view provider, `codeGraph()` |
 | Chunker | `CSharpCodeChunker` | ANTLR walk over the Roslyn-derived `CSharp.g4`; section metadata `csharp_code_section` (`usings`, `typeFrame`, `method`, `constructor`, `field`, `property`, `event`, `indexer`, `enumConstants`, `typeDoc`, `methodDoc`, `rawFile`); stamps `graph_node` on type and member chunks |
 | Id helper | `CSharpMemberIds` | single source of truth for the parameter-list text, so **chunk id and graph node id stay byte-identical** (`Namespace.Type.Method(int a, int b)`) |
 | Graph builder | `CSharpCodeGraphBuilder` | type and method/ctor nodes, `CONTAINS` plus resolved structural edges and precision-first `CALL`; project-wide index (`simpleName → FQNs`, method index, field/property types, first base type, interface set) |
@@ -471,3 +498,9 @@ Single daemon thread `prjxp-pipeline` (FIFO). Per project:
 `register (IMPORTING) → ChunkProcess.executeForProject → scoped reset + EmbeddingService.executeForProject → READY`
 (or `FAILED`). Enqueue is idempotent per name; a re-import *supersedes* the in-flight run.
 On startup, projects whose chunks are already in the index go straight to `READY` (self-heal).
+
+After a root run the same thread invokes the pipeline listeners. `DocPipePipelineListener`
+may append a **document-embedding retrigger** (chunk the manifest's markdown, file-scoped
+reset, additive embed) before the chain ends. It only does so when every required `.dp`
+stereotype has a usable chat model; otherwise DocPipe is skipped non-fatally and the root
+run completes normally.

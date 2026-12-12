@@ -48,6 +48,11 @@ public class CSharpPack implements LanguagePack {
     @Override public String language() { return "csharp"; }
     @Override public String mimeType() { return "text/x-csharp-code"; }
 
+    // Optional but recommended: advertise what this pack can chunk. The host
+    // unions these extensions over all loaded packs and uses the result as the
+    // default chunoWhiteList for new and GitHub-imported projects.
+    @Override public Set<String> fileExtensions() { return Set.of("cs"); }
+
     @Override
     public Stream<PxChunker> findPxChunkers(File f) {
         return Stream.of(new CSharpCodeChunker()).filter(c -> c.matches(f));
@@ -84,6 +89,22 @@ a `TypeScriptFileViewProvider` and a `codeGraph()` override backed by
 `TypeScriptCodeGraphBuilder` (the second regex/line-based graph reference beside
 `lp-gdscript`). The host drives the builder's lifecycle as for all packs; all weighting
 and clustering happens in the host.
+
+### File extensions and the default whitelist
+
+`LanguagePack#fileExtensions()` returns the extensions this pack can chunk, **without the
+leading dot** (e.g. `Set.of("cs")`, or several for VB: `Set.of("vb", "bas", "cls", "frm")`).
+Keep it in sync with the pack's chunker `matches(...)` predicates.
+
+- The host unions the sets of all loaded packs (built-ins + plugins) in
+  `LanguagePackRegistry.supportedFileExtensions()` and joins them in
+  `defaultChunoWhiteList()`.
+- A newly created or GitHub-imported project starts with that value (current packs:
+  `bas,cls,cs,frm,gd,java,tex,ts,vb`). `java,ts` is only the fallback when no pack declares
+  anything — e.g. an old plugin JAR built against an earlier `prjxp-common`.
+- The default is a *suggestion*: a project may always narrow its `chunoWhiteList`.
+- The method has a default implementation returning an empty set, so a plugin that does not
+  implement it still loads and chunks; it simply contributes nothing to the default list.
 
 ## The shared host API
 

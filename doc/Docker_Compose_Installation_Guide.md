@@ -358,7 +358,9 @@ cd /path/to/your-project && touch prjxp.yaml      # or: prjxp.yml
 The hub registers the project and runs chunk + embed from the live tree. It never
 writes into your project (JSONL output goes to `/data/chunks/<name>.jsonl`).
 The marker file doubles as per-project config (`name`, `rootDir`,
-`chunoWhiteList` — default `java,ts` — `tibedBatchSize` — default 32).
+`chunoWhiteList` — omitted = the union of all loaded language packs' extensions,
+e.g. `bas,cls,cs,frm,gd,java,tex,ts,vb`, with `java,ts` only as fallback —
+`tibedBatchSize`, default 32).
 **Remove:** delete the marker file or the directory → deregistered on next poll,
 index data wiped.
 

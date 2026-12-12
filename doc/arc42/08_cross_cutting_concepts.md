@@ -48,8 +48,8 @@ Any other metadata key is stored under `pxchunk_metadata.<key>` in the index.
 
 | Level | File / Source | Scope | Examples |
 |---|---|---|---|
-| 1. Application | `application.yaml` (Spring, prefix `prjxp`) + `.env` (dotenv-java) | whole process | embedding endpoint, Lucene path/dimension, chat models, MCP CORS, hub properties (`prjxp.hub.*`), semantic graph (`prjxp.semanticGraph.gamma/threshold/k/boilerplate-min-files`), **MCP servers** (`prjxp.mcp-servers[]`: `type: "stdio"|"http"`, `url`, `defaultProject`) |
-| 2. Project | `prjxp.yaml` marker (or `projects[]` in application.yaml) | one project | `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default `java,ts`), `tibedBatchSize` (32), `tibedResetStore`, and the embedding overrides `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`, `embeddingQueryPrompt` (`null`/omitted = inherit level 1, `""` = explicitly no query prefix) |
+| 1. Application | `application.yaml` (Spring, prefix `prjxp`) + `.env` (dotenv-java) | whole process | embedding endpoint, Lucene path/dimension, chat models, MCP CORS, hub properties (`prjxp.hub.*`), semantic graph (`prjxp.semanticGraph.gamma/threshold/k/boilerplate-min-files`), **MCP servers** (`prjxp.mcp-servers[]`: `type: "stdio"` or `"http"`, `url`, `defaultProject`) |
+| 2. Project | `prjxp.yaml` marker (or `projects[]` in application.yaml) | one project | `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (comma-separated; a **new** project defaults to the union of all loaded packs' `LanguagePack#fileExtensions()` — e.g. `bas,cls,cs,frm,gd,java,tex,ts,vb` — and falls back to `java,ts` when no pack declares extensions), `tibedBatchSize` (32), `tibedResetStore`, and the embedding overrides `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`, `embeddingQueryPrompt` (`null`/omitted = inherit level 1, `""` = explicitly no query prefix) |
 | 3. Component | `@Value` properties | one component | `prjxp.java.chunksize/overlap`, `prjxp.text.chunksize/minchunksize`, `prjxp.gldrtrvr.maxcontentlength/vector-window/totalcontentlength`, `chunknorris.veto.maxsize`, `prjxp.reader-max-output-chars`, `prjxp.docpipe.maxthreads` |
 
 Fallback: with no project configured, a synthetic **`cwd`** project (rootDir `.`,
@@ -66,7 +66,7 @@ whitelist `java,ts`) is created — the "just works" default.
 | File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/Markdown providers + TS/C#/VB/GDScript via their plugin packs + `GenericFileViewProvider` fallback |
 | Chat model supplier | `ChatModelSupplier` beans (`canProvide`/`provide`) | Ollama, OpenAI-compatible, Gemini, LM Studio, Azure |
 | Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java retriever pack, Markdown retriever, plugin retrievers (incl. `lp-typescript`/`lp-csharp`/`lp-visualbasic`/`lp-gdscript`) |
-| **Language pack** | **`LanguagePack` Spring beans (built-in) + plugin JARs via `LanguagePackProvider` SPI, loaded into isolating class loaders at startup** | Java chunker + retriever packs (built-in), `lp-typescript`/`lp-visualbasic`/`lp-csharp`/`lp-gdscript` (external plugins) |
+| **Language pack** | **`LanguagePack` Spring beans (built-in) + plugin JARs via `LanguagePackProvider` SPI, loaded into isolating class loaders at startup** | Java chunker + retriever packs (built-in), `lp-typescript`/`lp-visualbasic`/`lp-csharp`/`lp-gdscript` (external plugins); `LanguagePack#fileExtensions()` feeds the default `chunoWhiteList` of new projects |
 
 **Rule of thumb:** adding a new language = one `LanguagePack` (chunker side + retriever
 side) — as a Spring bean for built-in languages, or as a **plugin JAR** in
