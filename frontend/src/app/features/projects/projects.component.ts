@@ -232,6 +232,17 @@ export class ProjectsComponent implements OnInit, OnDestroy {
       error: (err: any) => {
         this.dialogStatus.set('error');
         this.dialogMessage.set(err?.error?.message ?? err?.message ?? 'Import request failed');
+        // The server may already have imported the project (e.g. an earlier request or a
+        // duplicate submit). If it is in the list, upgrade to success instead of leaving
+        // a raw HTTP error in the dialog.
+        this.loadProjects();
+        setTimeout(() => {
+          if (this.projects().some(p => p.name === this.projectNameFromUrl(creds.url))) {
+            this.dialogStatus.set('success');
+            this.dialogMessage.set('Projekt ist bereits vorhanden.');
+            setTimeout(() => this.onGithubImportClose(), 1500);
+          }
+        }, 500);
       }
     });
   }
@@ -268,7 +279,9 @@ export class ProjectsComponent implements OnInit, OnDestroy {
    */
   pollGithubOperation(key: string, onDone: (ok: boolean, message: string | null) => void): void {
     this.stopGithubPolling();
-    this.githubPollDeadline = Date.now() + 300_000;
+    // The server-side git clone timeout defaults to 300 s. Poll a little longer so a
+    // slow clone (e.g. apache/lucene) is not reported as a failure while it still runs.
+    this.githubPollDeadline = Date.now() + 360_000;
     this.githubPollTimer = setInterval(() => {
       this.projectService.getGithubOperations().subscribe({
         next: ops => {
@@ -278,7 +291,12 @@ export class ProjectsComponent implements OnInit, OnDestroy {
             onDone(op.status === 'SUCCESS', op.message);
           } else if (Date.now() > this.githubPollDeadline) {
             this.stopGithubPolling();
-            onDone(false, 'Timed out waiting for the GitHub operation');
+            // The clone may still be running. If the project already appeared, the import
+            // is effectively on track; only then is this a warning, not an error.
+            const exists = this.projects().some(p => p.name === this.projectNameFromUrl(key));
+            onDone(exists,
+                exists ? 'Import läuft noch — das Projekt ist bereits in der Liste.'
+                       : 'Der Clone läuft noch. Das Projekt erscheint in der Liste, sobald er fertig ist.');
           }
         },
         error: () => {
@@ -286,6 +304,17 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         }
       });
     }, 2000);
+  }
+
+  /** Mirrors the server's GithubImporter.deriveName so a timeout can look up the project. */
+  private projectNameFromUrl(url: string): string {
+    const trimmed = url.trim();
+    const slash = trimmed.lastIndexOf('/');
+    let name = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+    const colon = name.lastIndexOf(':');
+    if (colon >= 0) name = name.substring(colon + 1);
+    if (name.endsWith('.git')) name = name.substring(0, name.length - 4);
+    return name || 'github';
   }
 
   stopGithubPolling(): void {

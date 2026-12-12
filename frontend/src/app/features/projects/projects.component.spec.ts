@@ -653,10 +653,28 @@ describe('ProjectsComponent', () => {
       const onDone = vi.fn();
       mockService.getGithubOperations.mockReturnValue(of([]));   // the op never resolves
 
-      component.pollGithubOperation('project-a', onDone);
-      vi.advanceTimersByTime(305_000);   // well past the 300 s deadline
+      component.pollGithubOperation('project-x', onDone);   // not in the project list
+      vi.advanceTimersByTime(365_000);   // well past the 360 s deadline
 
-      expect(onDone).toHaveBeenCalledWith(false, 'Timed out waiting for the GitHub operation');
+      expect(onDone).toHaveBeenCalledWith(false,
+        'Der Clone läuft noch. Das Projekt erscheint in der Liste, sobald er fertig ist.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pollGithubOperation() treats a timeout as success when the project already exists', () => {
+    vi.useFakeTimers();
+    try {
+      const onDone = vi.fn();
+      component.projects.set([{name: 'project-a', status: 'IMPORTING'} as any]);
+      mockService.getGithubOperations.mockReturnValue(of([]));
+
+      component.pollGithubOperation('https://github.com/foo/project-a.git', onDone);
+      vi.advanceTimersByTime(365_000);
+
+      expect(onDone).toHaveBeenCalledWith(true,
+        'Import läuft noch — das Projekt ist bereits in der Liste.');
     } finally {
       vi.useRealTimers();
     }

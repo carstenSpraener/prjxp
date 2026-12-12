@@ -161,9 +161,11 @@ public class HubProjectsController {
      * the project appears as IMPORTING then READY. 202 Accepted.
      */
     @PostMapping("/import-github")
-    public ResponseEntity<Void> importGithub(@RequestBody GithubImportRequest request) {
-        if (request.url() == null || request.url().isBlank()) {
-            return ResponseEntity.badRequest().build();
+    public ResponseEntity<?> importGithub(@RequestBody GithubImportRequest request) {
+        if (request == null || request.url() == null || request.url().isBlank()) {
+            log.warn("Rejected GitHub import request: repository URL is missing");
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Repository URL is required"));
         }
         githubImporter.importFromUrlAsync(request.url().trim(), request.token());
         return ResponseEntity.accepted().build();
