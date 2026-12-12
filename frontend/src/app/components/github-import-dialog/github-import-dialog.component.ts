@@ -10,7 +10,13 @@ import { DialogOverlayComponent } from '../dialog-overlay/dialog-overlay.compone
   styleUrl: './github-import-dialog.component.css'
 })
 export class GithubImportDialogComponent {
-  @Output() submit = new EventEmitter<{ url: string; token: string }>();
+  /**
+   * Deliberately NOT named `submit`: that name collides with the native form submit event,
+   * which bubbles from the inner <form> to this host element and would make the parent's
+   * (submit) binding fire a second time with a plain Event (no url) — producing a bogus
+   * "Repository URL is required" error for an import that actually started.
+   */
+  @Output() importRequested = new EventEmitter<{ url: string; token: string }>();
   @Output() close = new EventEmitter<void>();
 
   /** Operation feedback, driven by the parent (the dialog only renders it). */
@@ -28,7 +34,7 @@ export class GithubImportDialogComponent {
 
   onImport(): void {
     if (this.form.valid) {
-      this.submit.emit({
+      this.importRequested.emit({
         url: this.form.get('url')!.value.trim(),
         token: this.form.get('token')!.value.trim()
       });

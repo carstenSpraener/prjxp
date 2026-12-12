@@ -82,7 +82,7 @@
     <github-import-dialog
       [status]="dialogStatus()"
       [message]="dialogMessage()"
-      (submit)="onImportGithub($event)"
+      (importRequested)="onImportGithub($event)"
       (close)="onGithubImportClose()">
     </github-import-dialog>
   }

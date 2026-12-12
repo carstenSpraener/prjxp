@@ -8,6 +8,8 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { ReactiveFormsModule } from '@angular/forms';
+import { By } from '@angular/platform-browser';
+import { GithubImportDialogComponent } from '../../components/github-import-dialog/github-import-dialog.component';
 
 describe('ProjectsComponent', () => {
   let component: ProjectsComponent;
@@ -514,8 +516,32 @@ describe('ProjectsComponent', () => {
     expect(component.showGithubImport()).toBe(true);   // stays open — retryable
   });
 
-  it('onGithubImportClose() should hide the dialog, reset the status and stop the poll', () => {
+  it('onImportGithub() should fire exactly once when the native form submit event bubbles', () => {
     vi.useFakeTimers();
+    try {
+      component.showGithubImport.set(true);
+      fixture.detectChanges();
+
+      const dialogDebug = fixture.debugElement.query(By.directive(GithubImportDialogComponent));
+      const dialog: GithubImportDialogComponent = dialogDebug.componentInstance;
+      dialog.form.patchValue({ url: 'https://github.com/foo/bar.git' });
+      fixture.detectChanges();
+
+      const form = dialogDebug.nativeElement.querySelector('form') as HTMLFormElement;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+
+      // Regression: when the output was named "submit", the native form submit event reached
+      // the parent binding as a second call with a plain Event, so a valid URL produced a
+      // bogus "Repository URL is required" 400 on top of the running import.
+      expect(mockService.importGithub).toHaveBeenCalledTimes(1);
+      expect(mockService.importGithub).toHaveBeenCalledWith('https://github.com/foo/bar.git', '');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('onGithubImportClose() should hide the dialog, reset the status and stop the poll', () => {    vi.useFakeTimers();
     try {
       component.showGithubImport.set(true);
       mockService.getGithubOperations.mockReturnValue(of([]));   // still PENDING
