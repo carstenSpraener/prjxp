@@ -109,6 +109,23 @@ class EmbeddingModelFactoryTest {
     }
 
     @Test
+    void missingApiKeySecretDoesNotBlockStartup() {
+        var factory = new EmbeddingModelFactory(new ConfigSecretResolver(directory.resolve(".env")));
+
+        // Ollama never uses the key — an unresolved placeholder must not prevent startup.
+        var ollama = new PrjXPConfig.EmbeddingConfig();
+        ollama.setType(PrjXPConfig.EmbeddingModelType.OLLAMA);
+        ollama.setApiKey("${UNAVAILABLE_FACTORY_SECRET}");
+        assertThat(factory.create(ollama)).isInstanceOf(CappedEmbeddingModel.class);
+
+        // OpenAI-compatible endpoints get a placeholder so the setup wizard stays reachable.
+        var openAi = new PrjXPConfig.EmbeddingConfig();
+        openAi.setType(PrjXPConfig.EmbeddingModelType.OPEN_AI);
+        openAi.setApiKey("${UNAVAILABLE_FACTORY_SECRET}");
+        assertThat(factory.create(openAi)).isInstanceOf(CappedEmbeddingModel.class);
+    }
+
+    @Test
     void unreadableSecretFileAndInvalidBoundsFailExplicitlyWithoutSecretValues() throws Exception {
         Path env = directory.resolve(".env");
         Files.createDirectory(env);

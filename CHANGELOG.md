@@ -82,6 +82,16 @@ versioning.
 
 ### Fixed
 
+- **A missing optional secret no longer aborts the hub's startup.** The embedding model was
+  built eagerly and resolved `api-key` unconditionally, so an unset `EMBEDDING_API_KEY`
+  (e.g. a fresh clone without `.env`) killed the whole application before the setup wizard
+  could open. Ollama now ignores the key entirely; OpenAI-compatible endpoints log a warning
+  and start with a placeholder, so configuration can always be completed in the UI.
+- **The hub's own MCP endpoint is connected after the web server is up.** Its client was
+  created during bean initialization, before the embedded server accepted requests: every
+  start logged a connection `ERROR` and the MCP tools stayed unavailable for the whole
+  process. `McpClientManager` and `ToolRegistry` now retry pending servers/clients on
+  `ApplicationReadyEvent` (logged as a warning at init, success afterwards).
 - **DocPipe no longer leaves a project stuck in `DOCPIPE`.** If a `.dp` stereotype has no
   configured chat model — or its `providerUrl` still contains an unresolved `${...}`
   placeholder — the hub skips documentation generation with one clear warning and the
