@@ -37,6 +37,7 @@ class SetupContextTest {
                 .withBean(EmbeddingModelFactory.class, () -> mock(EmbeddingModelFactory.class))
                 .withBean(HubProjectRegistry.class, () -> mock(HubProjectRegistry.class))
                 .withBean(PipelineOrchestrator.class, () -> mock(PipelineOrchestrator.class))
+                .withBean(EmbeddingModelDiscoveryService.class, () -> mock(EmbeddingModelDiscoveryService.class))
                 .withBean(ProjectConfigFileParser.class, ProjectConfigFileParser::new)
                 .withUserConfiguration(ConfigurationStore.class, SetupTestEvidenceService.class,
                         SetupPersistenceService.class, HubPropertiesConfiguration.class, HubConfig.class, TokenCipher.class,
