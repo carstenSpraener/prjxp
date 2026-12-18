@@ -1,0 +1,18 @@
+# Opt-in bundled embedding endpoint (CPU, amd64 + arm64).
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.embed.yml up -d
+services:
+  embed:
+    image: ghcr.io/carstenspraener/prjxp-embed:${PRJXP_VERSION:-latest}-cpu
+    container_name: prjxp-embed
+    restart: unless-stopped
+    environment:
+      EMBEDDING_MODELS: ${EMBEDDING_MODELS:-bge-m3,mxbai-embed-large-v1}
+    ports:
+      - "${EMBEDDING_PORT:-8080}:80"
+    networks:
+      - prjxp-network
+
+  hub:
+    environment:
+      EMBEDDING_API_BASE_URL: http://embed/v1

@@ -6,6 +6,10 @@ code-expert service using Docker Compose. After setup you get:
 - **Web UI** — project dashboard at `http://localhost/prjxp/`
 - **MCP server** — code-expert tools for AI clients (opencode, GitHub Copilot, …) at `http://localhost:7007/mcp`
 - **Multi-project hub** — one long-running container that serves any number of projects, added at runtime (tar import or live directories)
+- **Optional bundled embedding endpoint** — the opt-in `prjxp-embed` image serves
+  `bge-m3` and `mxbai-embed-large-v1` on CPU or NVIDIA GPU (see
+  [Optional: bundled embedding container](#optional-bundled-embedding-container)
+  and [docker/embeddings/README.md](../docker/embeddings/README.md))
 
 > The single-project flow (`./prjxp /path/to/project mcp` control script) is documented
 > separately in [Docker_Setup_Guide.md](./Docker_Setup_Guide.md). This guide covers the
@@ -65,6 +69,26 @@ build — Gradle compiles three fat JARs (`chunk-norris`, `tibed`, `mcp-server`)
 the runtime image (`eclipse-temurin:21-jre`) runs them via `entry.sh` in mode
 `hub`.
 
+### Optional: bundled embedding container
+
+The default setup expects an embedding endpoint outside the stack. For a
+self-contained stack, the opt-in override files add an `embed` service
+(`ghcr.io/carstenspraener/prjxp-embed`, serving `bge-m3` and
+`mxbai-embed-large-v1` from port 80 inside `prjxp-network`) and point the hub at
+`http://embed/v1`:
+
+```bash
+# CPU (linux/amd64 + linux/arm64)
+docker compose -f docker-compose.yml -f docker-compose.embed.yml up -d
+
+# NVIDIA GPU (linux/amd64, CUDA >= 12.2, NVIDIA Container Toolkit)
+docker compose -f docker-compose.yml -f docker-compose.embed-gpu.yml up -d
+```
+
+The base `docker-compose.yml` and its default external provider configuration are
+unchanged. Models, aliases, memory/VRAM needs and prompt/threshold presets are in
+[docker/embeddings/README.md](../docker/embeddings/README.md).
+
 ---
 
 ## Prerequisites
@@ -75,6 +99,9 @@ the runtime image (`eclipse-temurin:21-jre`) runs them via `entry.sh` in mode
       - Recommended: **LM Studio** on the host — load `mxbai-embed-large-v1`
         (1024 dimensions) and enable the local server on port **1234**
       - Any other OpenAI-compatible endpoint works (OpenAI, Ollama `/v1`, TEI, …)
+      - Or skip this and use the bundled `prjxp-embed` container via the override
+        files (`docker-compose.embed.yml` / `docker-compose.embed-gpu.yml`, see
+        [Step 3, Option B](#option-b--use-the-bundled-embedding-container))
 - [ ] **A host directory** containing the project(s) you want to index
       (this becomes `PROJECTS_HOME`)
 - [ ] Ports **80** and **7007** free on the host (or choose alternatives via
@@ -115,7 +142,13 @@ You **must** set at least these two values (everything else has working defaults
 The full set of `.env` variables is documented in
 [Environment Variables Reference](#a-env-file-read-by-docker-compose).
 
-### Step 3 — Start your embedding provider (LM Studio example)
+> When using the bundled embed container (Step 3, Option B), `EMBEDDING_API_KEY`
+> is unused (the compose default `dummy` is fine) and the override file pins
+> `EMBEDDING_API_BASE_URL` to `http://embed/v1` regardless of `.env`.
+
+### Step 3 — Start your embedding provider
+
+#### Option A — LM Studio example (default external provider)
 
 1. Open LM Studio → **My Models** → load `mxbai-embed-large-v1`
    (MixedBrew AI, 1024 dimensions).
@@ -130,6 +163,38 @@ The full set of `.env` variables is documented in
 > ⚠️ The model name you use here **must** match `EMBEDDING_MODEL_NAME` in `.env`,
 > and its vector dimension **must** match `LUCENE_VECTOR_DIMENSION`.
 > Changing the model later invalidates all existing index data.
+
+#### Option B — Use the bundled embedding container
+
+The `prjxp-embed` image contains both `bge-m3` and `mxbai-embed-large-v1`
+(1024 dimensions each, weights baked in — no runtime downloads). Pick one
+override file in addition to `docker-compose.yml` whenever you run compose
+(`up`, `pull`, `logs`, `down`):
+
+```bash
+# CPU (amd64 or arm64):
+docker compose -f docker-compose.yml -f docker-compose.embed.yml up -d
+
+# NVIDIA GPU (amd64, CUDA >= 12.2, NVIDIA Container Toolkit):
+docker compose -f docker-compose.yml -f docker-compose.embed-gpu.yml up -d
+```
+
+Both override files add the `embed` service (gateway on host port
+`${EMBEDDING_PORT:-8080}`, network endpoint `http://embed/v1`) and point the hub
+at it. The active models are controlled by `EMBEDDING_MODELS` (default
+`bge-m3,mxbai-embed-large-v1`). Choose the default model in `.env` and align
+prompt/thresholds as described in
+[docker/embeddings/README.md](../docker/embeddings/README.md) — for `bge-m3`
+set `EMBEDDING_MODEL_NAME=bge-m3`, the query prefix to `""` and the thresholds
+to `0.70` / `0.55`; for `mxbai-embed-large-v1` keep the defaults.
+
+Verify:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.embed.yml ps
+curl -s http://localhost:8080/health   # {"status":"ok",...} once both models are loaded
+curl -s http://localhost:8080/v1/models
+```
 
 ### Step 4 — Pull and start
 
@@ -188,7 +253,10 @@ Work through these in order; each one should pass before you move on:
       ```
 - [ ] **Embedding provider reachable from inside the container**
       ```bash
+      # LM Studio / external provider:
       docker compose exec hub curl -s http://host.docker.internal:1234/v1/models | grep mxbai
+      # bundled embed container (add the same -f override files used for `up`):
+      docker compose -f docker-compose.yml -f docker-compose.embed.yml exec hub curl -s http://embed/v1/models
       ```
 - [ ] **A test project becomes `ready`** — add a small project (see
       [Using prjxp → Adding Projects](#adding-projects)) and watch it walk through
@@ -225,7 +293,9 @@ prjxp's configuration is layered. From most to least specific:
 | `PROJECTS_HOME` | `./` (in `.env.docker`) · `./import` (compose fallback, no `.env`) | **Yes** (set a real path) | Host directory bind-mounted to `/import`. The hub scans it for live projects (`prjxp.yaml` markers) and picks up tar archives dropped in. Must be a directory that exists (compose creates it if missing). `./` resolves to the compose file's directory — your cwd when you run `docker compose` from there. Docker Compose does not expand `$(pwd)` in `.env` files. | `PROJECTS_HOME=/Users/me/Projekte` |
 | `EMBEDDING_API_KEY` | `dummy` | **Yes** (for real providers) | API key sent to the embedding endpoint. LM Studio accepts any non-empty value; OpenAI needs a real `sk-…` key. | `EMBEDDING_API_KEY=lm-studio` |
 | `EMBEDDING_API_BASE_URL` | `http://host.docker.internal:1234/v1` | No | OpenAI-compatible base URL of the embedding endpoint, **as seen from inside the containers**. For a provider on the host use `host.docker.internal`; for one in another container use its service name. | `http://host.docker.internal:1234/v1` (LM Studio) · `https://api.openai.com/v1` |
-| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | No | Model name/ID of the embedding model. Must match what your provider serves, and its dimension must equal `LUCENE_VECTOR_DIMENSION`. | `mxbai-embed-large-v1` (1024) · `text-embedding-3-small` (OpenAI, 1536 — then set the dimension too) |
+| `EMBEDDING_MODEL_NAME` | `mxbai-embed-large-v1` | No | Model name/ID of the embedding model. Must match what your provider serves, and its dimension must equal `LUCENE_VECTOR_DIMENSION`. | `mxbai-embed-large-v1` (1024) · `bge-m3` (1024, bundled embed) · `text-embedding-3-small` (OpenAI, 1536 — then set the dimension too) |
+| `EMBEDDING_PORT` | `8080` | No | Host port of the optional bundled `embed` gateway (override files only). | `8080` |
+| `EMBEDDING_MODELS` | `bge-m3,mxbai-embed-large-v1` | No | Comma-separated active models inside the optional `embed` container (override files only). Set one model to save RAM/VRAM. | `bge-m3` |
 | `LUCENE_VECTOR_DIMENSION` | `1024` | No | Vector dimension of the Lucene index. **Must equal your model's output dimension.** Changing it invalidates all existing index data (re-embed everything). | `1024` for mxbai-embed-large-v1 · `1536` for text-embedding-3-small |
 | `HUB_PORT` | `7007` | No | Host port of the MCP endpoint: `http://localhost:${HUB_PORT}/mcp`. | `7007` (default) · `8123` if 7007 is taken |
 | `PRJXP_HUB_URL` | `http://hub:7007` | No | Base URL of the backend **as seen from inside the Docker network** (scheme + service name + port). The frontend's nginx proxies all API calls here at container start. Change it if your backend runs under a different service name or port. | `PRJXP_HUB_URL=http://osb-mcp:8080` |

@@ -1,0 +1,26 @@
+# Opt-in bundled embedding endpoint (NVIDIA GPU, amd64).
+# Requires NVIDIA Container Toolkit and a CUDA >= 12.2 driver.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.embed-gpu.yml up -d
+services:
+  embed:
+    image: ghcr.io/carstenspraener/prjxp-embed:${PRJXP_VERSION:-latest}-cuda
+    container_name: prjxp-embed
+    restart: unless-stopped
+    environment:
+      EMBEDDING_MODELS: ${EMBEDDING_MODELS:-bge-m3,mxbai-embed-large-v1}
+    ports:
+      - "${EMBEDDING_PORT:-8080}:80"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - prjxp-network
+
+  hub:
+    environment:
+      EMBEDDING_API_BASE_URL: http://embed/v1
