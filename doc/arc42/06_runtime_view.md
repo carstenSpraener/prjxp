@@ -118,7 +118,11 @@ a **single FIFO worker** (serialized, never parallel). Re-importing an existing 
 replaces it (old data wiped first). Failed archives are renamed `*.tar.failed` (no retry).
 Each project is embedded with its own resolved embedding profile (`index-meta-<project>.json`
 records the model); the reindex bar is **per phase** — `ENRICHING` restarts at 0 % after the
-import reached 100 %.
+import reached 100 %. During `ENRICHING` the semantic graph asks every `LanguagePack`
+claiming a chunk's MIME whether the chunk is a node (`isSemanticGraphNode`; fallback
+`SourceMimes.DOC_MIMES` only when no pack claims the MIME), drops same-logical-id
+neighbours and boilerplate chunks, keeps only doc↔code edges, then runs Leiden clustering
+and incoming graph-neighbour scoring.
 
 ## 6.4 Scenario: Hub — Live Project via Marker File
 
@@ -248,7 +252,9 @@ sequenceDiagram
 
 **Particularities:** node ids are exactly the chunk ids, which is what makes the
 `graph_node` stamping work; a builder that throws or returns no nodes simply contributes
-nothing (the run continues). Graph artifacts are written next to the JSONL
+nothing (the run continues). Every code pack contributes a builder — Java built-in plus
+C#, GDScript, Visual Basic, TypeScript, COBOL, JCL and PL/I via their plugin JARs loaded
+from `./language-packs`. Graph artifacts are written next to the JSONL
 (`<jsonlBase>.graph.json`), optionally encrypted with the same transfer crypto.
 `mcp-server` reads them lazily via `ProjectGraphStore` and serves the `graphFile` /
 `graphNode` / `graphCluster*` / `graphSearch` tools; `contentLevel=AGGREGATED` collapses

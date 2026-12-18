@@ -2,6 +2,7 @@ package de.spraener.prjxp.lpjcl;
 
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.reader.SourceSkeletonizer;
@@ -9,6 +10,7 @@ import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -59,5 +61,12 @@ public class JclLanguagePack implements LanguagePack {
     @Override
     public Stream<PxChunker> findPxChunkers(File f) {
         return chunker.matches(f) ? Stream.of(chunker) : Stream.empty();
+    }
+
+    @Override
+    public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+        return MIME_TYPE.equals(mimeType)
+                && JclCodeSection.JOB.getName().equals(
+                        metadata.get(PxChunk.metadataFieldKey(JclCodeSection.METADATA_KEY)));
     }
 }

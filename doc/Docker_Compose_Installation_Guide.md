@@ -361,7 +361,7 @@ The hub registers the project and runs chunk + embed from the live tree. It neve
 writes into your project (JSONL output goes to `/data/chunks/<name>.jsonl`).
 The marker file doubles as per-project config (`name`, `rootDir`,
 `chunoWhiteList` — omitted = the union of all loaded language packs' extensions,
-e.g. `bas,cls,cs,frm,gd,java,tex,ts,vb`, with `java,ts` only as fallback —
+e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`, with `java,ts` only as fallback —
 `tibedBatchSize`, default 32).
 **Remove:** delete the marker file or the directory → deregistered on next poll,
 index data wiped.

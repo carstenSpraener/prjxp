@@ -1,6 +1,9 @@
 package de.spraener.prjxp.tibed.semantic;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.PxChunk;
+import de.spraener.prjxp.common.model.SourceMimes;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
 import de.spraener.prjxp.tibed.progress.ProgressListener;
@@ -8,6 +11,7 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
 import org.springframework.stereotype.Component;
 
@@ -28,16 +32,10 @@ import java.util.stream.Collectors;
 
 @Log
 @Component
+@RequiredArgsConstructor
 public class SemanticEdgeBuilder {
 
-    private static final String MIME_KEY = PxChunk.PXCHUNK_MIME_TYPE;
-    private static final String JAVA_SECTION_KEY = PxChunk.PXCHUNK_METADATA + ".java_code_section";
-    private static final String TS_SECTION_KEY = PxChunk.PXCHUNK_METADATA + ".typescript_code_section";
-    private static final String CLASS_FRAME = "classFrame";
-    private static final Set<String> DOC_MIMES =
-            Set.of("text/markdown", "application/pdf", "text/plain");
-    private static final String JAVA_MIME = "text/x-java-code";
-    private static final String TS_MIME = "text/x-typescript-code";
+    private final LanguagePackRegistry registry;
 
     private record Neighbor(String nodeId, double score) {}
 
@@ -46,22 +44,22 @@ public class SemanticEdgeBuilder {
     private static final int MAX_NEIGHBOUR_WINDOW = 1_000;
 
     public List<VectorChunk> selectInputChunks(List<VectorChunk> chunks) {
-        return chunks.stream().filter(this::isLeidenInput).toList();
+        return chunks.stream().filter(this::isSemanticNode).toList();
     }
 
-    private boolean isLeidenInput(VectorChunk chunk) {
-        String mime = chunk.metadata().get(MIME_KEY);
-        if (mime == null) {
+    private boolean isSemanticNode(VectorChunk chunk) {
+        String mime = chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE);
+        if (mime == null || mime.isBlank()) {
             return false;
         }
-        if (DOC_MIMES.contains(mime)) {
-            return true;
+        List<LanguagePack> packs = registry.packsForMime(mime);
+        if (!packs.isEmpty()) {
+            // Ask every pack for this MIME: a language can be split into a chunker half
+            // and a retriever half (Java), and only one of them carries the answer.
+            return packs.stream().anyMatch(p -> p.isSemanticGraphNode(mime, chunk.metadata()));
         }
-        if (JAVA_MIME.equals(mime)) {
-            return CLASS_FRAME.equals(chunk.metadata().get(JAVA_SECTION_KEY));
-        }
-        return TS_MIME.equals(mime)
-                && CLASS_FRAME.equals(chunk.metadata().get(TS_SECTION_KEY));
+        // No pack claims this MIME (Markdown/PDF/plaintext are chunked without a pack).
+        return SourceMimes.DOC_MIMES.contains(mime);
     }
 
     public List<SemanticEdge> buildSemanticEdges(
@@ -91,7 +89,7 @@ public class SemanticEdgeBuilder {
         }
         Map<String, Boolean> isDoc = new HashMap<>();
         for (VectorChunk chunk : input) {
-            isDoc.put(chunk.nodeId(), DOC_MIMES.contains(chunk.metadata().get(MIME_KEY)));
+            isDoc.put(chunk.nodeId(), SourceMimes.DOC_MIMES.contains(chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE)));
         }
 
         Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, unitByNode, config, progress);

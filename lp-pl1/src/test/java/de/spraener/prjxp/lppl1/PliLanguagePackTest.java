@@ -1,6 +1,7 @@
 package de.spraener.prjxp.lppl1;
 
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.reader.SourceSkeletonizer;
@@ -8,6 +9,7 @@ import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -90,5 +92,19 @@ class PliLanguagePackTest {
 
         SourceSkeletonizer skeleton = uut.sourceSkeletonizer().orElseThrow();
         assertThat(skeleton.supports(new File("A.pli"), "pli")).isTrue();
+    }
+
+    @Test
+    void semanticGraphNodeIsProcedureLevelOnly() {
+        assertThat(uut.isSemanticGraphNode(PliLanguagePack.MIME_TYPE, meta("procedure"))).isTrue();
+        assertThat(uut.isSemanticGraphNode(PliLanguagePack.MIME_TYPE, meta("header"))).isFalse();
+        assertThat(uut.isSemanticGraphNode(PliLanguagePack.MIME_TYPE, meta("label"))).isFalse();
+        assertThat(uut.isSemanticGraphNode(PliLanguagePack.MIME_TYPE, meta("rawFile"))).isFalse();
+        assertThat(uut.isSemanticGraphNode(PliLanguagePack.MIME_TYPE, Map.of())).isFalse();
+        assertThat(uut.isSemanticGraphNode("text/x-cobol-code", meta("procedure"))).isFalse();
+    }
+
+    private static Map<String, String> meta(String section) {
+        return Map.of(PxChunk.metadataFieldKey(PliCodeSection.METADATA_KEY), section);
     }
 }

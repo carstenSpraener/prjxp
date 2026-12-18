@@ -7,6 +7,7 @@ import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -77,6 +78,28 @@ public interface LanguagePack {
      */
     default Optional<CodeGraphBuilder> codeGraph() {
         return Optional.empty();
+    }
+
+    /**
+     * True when a chunk of this pack is a node of the semantic graph (the chunk-similarity
+     * graph built in tibed from embedding neighbours).
+     *
+     * <p>This is a per-language granularity decision, not a capability flag: Java and
+     * TypeScript answer {@code true} only for their class frames, COBOL for programs, JCL
+     * for jobs. Member chunks (methods, paragraphs, steps) are deliberately excluded —
+     * they are retrieval targets, not semantic entities.
+     *
+     * <p>Default {@code false} keeps every existing pack — and every plugin compiled
+     * against an older API — working: a pack that declares nothing contributes no
+     * semantic-graph node.
+     *
+     * @param mimeType the chunk's MIME type, as produced by {@link #mimeType()}
+     * @param metadata the chunk's raw metadata map as exposed by the embedding store;
+     *                 keys are the Lucene field names, e.g.
+     *                 {@code pxchunk_metadata.cobol_code_section}
+     */
+    default boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+        return false;
     }
 
     /**

@@ -189,6 +189,27 @@ jacocoTestCoverageVerification {
     }
 }
 
+def buildInfoDir = layout.buildDirectory.dir('generated/build-info')
+def generateBuildInfo = tasks.register('generateBuildInfo') {
+    description = 'Generates META-INF/prjxp-build-info.properties with version and build timestamp.'
+    inputs.files(fileTree('src/main'))
+    inputs.file('build.gradle')
+    inputs.property('version', project.version)
+    outputs.file(buildInfoDir.map { it.file('META-INF/prjxp-build-info.properties') })
+    doLast {
+        def target = buildInfoDir.get().file('META-INF/prjxp-build-info.properties').asFile
+        target.parentFile.mkdirs()
+        target.text = "version=${project.version}\nbuildDate=${java.time.Instant.now().toString()}\n"
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn generateBuildInfo
+    from(buildInfoDir) {
+        include 'META-INF/prjxp-build-info.properties'
+    }
+}
+
 jar {
     manifest {
         attributes(

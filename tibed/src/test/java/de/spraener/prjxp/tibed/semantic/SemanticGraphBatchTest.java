@@ -6,6 +6,7 @@ import de.spraener.prjxp.common.graph.GraphMetadata;
 import de.spraener.prjxp.common.graph.SignatureMetadata;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.SemanticGraphSidecar;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
@@ -58,7 +59,8 @@ class SemanticGraphBatchTest {
         config.getSemanticGraph().setK(10);
         config.getSemanticGraph().setRequireMutual(true);
         batch = new SemanticGraphBatch(
-                new SemanticEdgeBuilder(), new BoilerplateDetector(), new LeidenWeighter(),
+                new SemanticEdgeBuilder(new LanguagePackRegistry(List.of(), List.of())),
+                new BoilerplateDetector(), new LeidenWeighter(),
                 config, new ObjectMapper());
     }
 

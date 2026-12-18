@@ -9,9 +9,12 @@
     <div class="top-bar-right">
       <a class="docs-button" routerLink="/docs" routerLinkActive="active"
          aria-label="Documentation" title="Documentation">?</a>
-      <div class="status-indicator">
+      <div class="status-indicator" [attr.title]="versionTitle() || null">
         <span class="dot" [class.online]="isOnline()"></span>
         {{ isOnline() ? 'Connected' : 'Disconnected' }}
+        @if (versionLabel(); as label) {
+          <span class="version-info">{{ label }}</span>
+        }
       </div>
     </div>
   </header>

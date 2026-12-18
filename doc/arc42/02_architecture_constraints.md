@@ -6,7 +6,7 @@
 |---|---|
 | Language & runtime | **Java 21** (CI: Temurin JDK 21; Docker: `eclipse-temurin:21-jre-jammy`) |
 | Framework | **Spring Boot 3.5.x** — used as *starter dependencies only*; the Spring Boot Gradle plugin is **not** applied in modules (see 2.4) |
-| Build | Gradle multi-project build, version `0.0.1-SNAPSHOT`, group `de.spraener.prjxp` |
+| Build | Gradle multi-project build (core modules), version `0.9.4-SNAPSHOT`, group `de.spraener.prjxp`; the language-pack plugins are standalone Gradle builds (own wrapper, `prjxp-common` from `mavenLocal`) |
 | AI stack | LangChain4j 1.13.x (core, Ollama, OpenAI-compatible, Gemini, MCP client), Spring AI 1.1.x (MCP server WebMVC) |
 | Index engine | Apache Lucene 9.12 (KNN float vectors + full-text) — **the only** storage backend |
 
@@ -23,19 +23,21 @@
 
 ## 2.3 Testing Constraints
 
-- JUnit 5 + Mockito + AssertJ; tests run with `-Djava.awt.headless=false` (set globally in
-  the root `build.gradle`) because PDF/document processing touches AWT.
+- JUnit 5 + Mockito + AssertJ. Tests do **not** force `java.awt.headless`: the JVM
+  auto-detects (headless on CI runners without a display, display on developer machines).
+  Forcing `false` broke AWT/PDFBox rendering tests on headless CI.
 - **JaCoCo coverage ratchets** per module (line covered ratio, verified on `check`):
 
   | Module | Ratchet |
   |---|---|
-  | prjxp-common | 0.50 |
-  | chunk-norris | 0.70 |
-  | tibed | 0.55 |
-  | golden-retriever | 0.35 |
-  | lucene-store | 0.75 |
-  | docpipe | 0.30 |
-  | mcp-server | 0.80 (strict — "DockerHub code lands here") |
+  | prjxp-common | 0.87 |
+  | chunk-norris | 0.95 |
+  | tibed | 0.86 |
+  | golden-retriever | 0.92 |
+  | lucene-store | 0.83 |
+  | docpipe | 0.95 |
+  | mcp-server | 0.86 (strict — "DockerHub code lands here") |
+  | mcp-proxy | 0.85 |
 
   Ratchets may only be **raised** (after legacy code got tested), never lowered.
 - mcp-server tests run with `prjxp.hub.enabled=true` so that the chunk-norris/tibed
@@ -89,7 +91,12 @@ Additional packaging rules:
 ## 2.7 Configuration & Secrets
 
 - Runtime configuration: `application.yaml` (Spring) + `.env` file loaded via
-  **dotenv-java** into system properties before Spring starts (`PrjXPCli.readDotEnv`).
+  **dotenv-java** (`PrjXPCli.readDotEnv`), and registered by
+  `DotEnvEnvironmentPostProcessor` as a `SystemEnvironmentPropertySource` (plus a relaxed
+  dotted source for merged word groupings) below the real environment and above config
+  files. This makes `PRJXP_EMBEDDING_API_BASE_URL`-style keys bind like real environment
+  variables and satisfies `${...}` placeholders; a plain system property would not map to
+  the nested `prjxp.embedding.*` fields.
 - Per-project configuration: `prjxp.yaml` marker file (name, whitelist, batch size, reset).
 - **Never commit real secrets** — `.env.example` is the template; CI injects keys as
   GitHub Actions secrets.

@@ -38,6 +38,17 @@ describe('PrjxpApiService', () => {
     req.flush('pong');
   });
 
+  it('getVersion() should call GET /api/system/version', () => {
+    const mockVersion = { version: '0.9.4-SNAPSHOT', buildDate: '2026-12-18T10:15:30Z' };
+    service.getVersion().subscribe(version => {
+      expect(version).toEqual(mockVersion);
+    });
+
+    const req = httpMock.expectOne('/api/system/version');
+    expect(req.request.method).toBe('GET');
+    req.flush(mockVersion);
+  });
+
   it('getProjects() should call GET /api/tools/projects', () => {
     const mockProjects: ProjectInfo[] = [
       { name: 'test', status: 'READY', lastError: undefined }

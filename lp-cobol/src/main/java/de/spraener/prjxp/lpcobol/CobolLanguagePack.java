@@ -2,6 +2,7 @@ package de.spraener.prjxp.lpcobol;
 
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.reader.SourceSkeletonizer;
@@ -9,6 +10,7 @@ import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -64,5 +66,12 @@ public class CobolLanguagePack implements LanguagePack {
         Stream<PxChunker> bms =
                 bmsChunker.matches(f) ? Stream.of(bmsChunker) : Stream.empty();
         return Stream.concat(code, bms);
+    }
+
+    @Override
+    public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+        return MIME_TYPE.equals(mimeType)
+                && CobolCodeSection.PROGRAM.getName().equals(
+                        metadata.get(PxChunk.metadataFieldKey(CobolCodeSection.METADATA_KEY)));
     }
 }

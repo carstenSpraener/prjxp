@@ -107,6 +107,42 @@ Doc|Pipe will:
 3. Process the tasks in `documents.json`.
 4. Output the generated files to your specified paths.
 
+## MCP Tool Integration (HTTP Transport)
+
+Starting with **LangChain4j MCP 1.21.0-beta31**, Doc|Pipe's LLM can use the prjxp
+MCP server over **Streamable HTTP** to query embedded project information while it
+generates documentation. The LLM autonomously calls tools like `vectorSearch`,
+`grep`, `readFile` and `readBySignature` — transparently inside the existing
+`String chat(String)` contract.
+
+**Configuration:**
+
+```yaml
+prjxp:
+  mcp-servers:
+    - name: "prjxp-search"
+      type: "http"
+      url: "${PRJXP_MCP_URL:http://localhost:7007/mcp}"
+      defaultProject: "prjxp"
+```
+
+**Prompt template usage:**
+
+```handlebars
+{{mcp-project project="prjxp"}}
+
+Create an architecture document. Use the search tools to find the modules
+and their dependencies.
+```
+
+Prompt language is free — the template above is English for consistency, but the
+model answers in whatever language you ask in.
+
+The `McPEnablingKIChatDecorator` wraps the LLM in a LangChain4j `AiServices` agent
+with MCP tools. A system prompt tells the LLM about the available tools and the
+active project name; the `mcp-project` Handlebars helper injects explicit project
+context into prompt templates.
+
 ## Further Reading
 
 For more detailed information, please refer to the following documents:

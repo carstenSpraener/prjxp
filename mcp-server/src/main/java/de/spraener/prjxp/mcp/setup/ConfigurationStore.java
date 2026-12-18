@@ -165,9 +165,7 @@ public class ConfigurationStore {
     }
 
     private void assertWritable(Map<String, Object> before, Map<String, Object> after) throws IOException {
-        Map<String, Object> old = new LinkedHashMap<>(), changed = new LinkedHashMap<>();
-        flatten("", before, old);
-        flatten("", after, changed);
+        Map<String, Object> old = canonicalKeys(before), changed = canonicalKeys(after);
         Set<String> keys = new LinkedHashSet<>(old.keySet());
         keys.addAll(changed.keySet());
         boolean hasEditable = hasEditableSource();
@@ -178,7 +176,8 @@ public class ConfigurationStore {
                 if (!key.startsWith("prjxp.") || key.startsWith("prjxp.setup-state.")
                         || Objects.equals(old.get(key), changed.get(key))) continue;
                 Object override = null;
-                var name = org.springframework.boot.context.properties.source.ConfigurationPropertyName.adapt(key, '.');
+                var name = org.springframework.boot.context.properties.source.ConfigurationPropertyName.adapt(
+                        binderPropertyName(key), '.');
                 for (ConfigurationPropertySource properties : ConfigurationPropertySources.from(source)) {
                     var property = properties.getConfigurationProperty(name);
                     if (property != null) override = property.getValue();
@@ -189,6 +188,37 @@ public class ConfigurationStore {
                 }
             }
         }
+    }
+
+    private static Map<String, Object> canonicalKeys(Map<String, Object> root) {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        flatten("", root, raw);
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        raw.forEach((key, value) -> canonical.merge(SetupData.canonicalProperty(key), value,
+                (left, right) -> Objects.equals(left, right) ? left : right));
+        return canonical;
+    }
+
+    /**
+     * Boot's binder resolves JavaBean properties such as {@code apiBaseURL} under the
+     * dash-less element name ({@code apibaseurl}). Looking up the kebab-case YAML key
+     * instead makes Spring's environment mapper treat the dashes as word separators and
+     * match an OS variable like {@code PRJXP_EMBEDDING_API_BASE_URL} that the binder
+     * itself never applies to that field. The override guard must use the same effective
+     * property names as binding or it blocks saves that actually change nothing.
+     */
+    private static String binderPropertyName(String key) {
+        String[] parts = key.split("\\.", -1);
+        StringBuilder name = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) name.append('.');
+            String part = parts[i];
+            int bracket = part.indexOf('[');
+            String prefix = bracket < 0 ? part : part.substring(0, bracket);
+            String suffix = bracket < 0 ? "" : part.substring(bracket);
+            name.append(prefix.replace("-", "").toLowerCase(Locale.ROOT)).append(suffix);
+        }
+        return name.toString();
     }
 
     private Iterable<PropertySource<?>> propertySources() {

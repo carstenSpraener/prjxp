@@ -2,7 +2,9 @@ package de.spraener.prjxp.mcp.rest;
 
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.mcp.BuildInfoProvider;
 import de.spraener.prjxp.mcp.QueryStats;
+import de.spraener.prjxp.mcp.SystemVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -37,6 +39,9 @@ class SystemHealthControllerTest {
     @MockBean
     private LanguagePackRegistry languagePackRegistry;
 
+    @MockBean
+    private BuildInfoProvider buildInfoProvider;
+
     @Test
     void listsLanguagePacksGroupedByLanguageAndMarksPlugins() throws Exception {
         LanguagePack javaChunker = mock(LanguagePack.class);
@@ -55,6 +60,16 @@ class SystemHealthControllerTest {
                 .andExpect(jsonPath("$[0].external").value(false))
                 .andExpect(jsonPath("$[1].language").value("typescript"))
                 .andExpect(jsonPath("$[1].external").value(true));
+    }
+
+    @Test
+    void getVersionReturnsVersionAndBuildDate() throws Exception {
+        when(buildInfoProvider.version()).thenReturn(new SystemVersion("0.9.4-SNAPSHOT", "2026-12-18T10:15:30Z"));
+
+        mockMvc.perform(get("/api/system/version"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value("0.9.4-SNAPSHOT"))
+                .andExpect(jsonPath("$.buildDate").value("2026-12-18T10:15:30Z"));
     }
 
     @Test

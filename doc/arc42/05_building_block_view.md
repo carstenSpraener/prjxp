@@ -22,6 +22,8 @@ flowchart TB
     LPT[("lp-typescript — external plugin<br/>TypeScriptCodeGraphBuilder<br/>(standalone build, not in root)")]
     LPVB[("lp-visualbasic — external plugin<br/>VisualBasicCodeGraphBuilder<br/>(standalone build, not in root)")]
     LPS[("lp-gdscript — external plugin<br/>GdscriptCodeGraphBuilder<br/>(standalone build, not in root)")]
+    LPLG[("lp-cobol / lp-jcl / lp-pl1 — legacy host packs<br/>code graph + retriever + file view + skeletonizer")]
+    LPM[("lp-mathematics — prose pack<br/>chunker only (.tex)")]
 
     MS --> GR
     MS --> LS
@@ -47,6 +49,11 @@ flowchart TB
     LPS ==>|"compileOnly: host API"| PC
     LPS -.->|"plugin JAR, own class loader"| CN
     LPS -.->|"plugin JAR, own class loader"| MS
+    LPLG ==>|"compileOnly: host API"| PC
+    LPLG -.->|"plugin JAR, own class loader"| CN
+    LPLG -.->|"plugin JAR, own class loader"| MS
+    LPM ==>|"compileOnly: host API"| PC
+    LPM -.->|"plugin JAR, own class loader"| CN
 
     style PC fill:#e8f0fe,stroke:#4285f4
     style LS fill:#fef7e0,stroke:#f9ab00
@@ -60,21 +67,23 @@ as **api** (its DAO types appear in its public signatures). `lp-csharp` is the o
 exception to "in the root build": it is a **standalone Gradle project** that depends on
 `prjxp-common` as a *published Maven artifact* (`compileOnly`) and ships as a plugin JAR
 loaded at runtime into an isolating class loader (see [09](09_design_decisions.md) D15).
-`lp-visualbasic`, `lp-typescript` and `lp-gdscript` follow the same pattern, and all
-four plugin packs additionally ship a `CodeGraphBuilder` that the host's
-`CodeGraphCoordinator` drives for graph-based re-ranking (Leiden clustering) of their
-chunks.
+`lp-visualbasic`, `lp-typescript`, `lp-gdscript`, `lp-cobol`, `lp-jcl`, `lp-pl1` and
+`lp-mathematics` follow the same pattern. Every code pack ships a `CodeGraphBuilder`
+that the host's `CodeGraphCoordinator` drives for graph-based re-ranking (Leiden
+clustering) of their chunks; the three legacy packs (COBOL, JCL, PL/I) additionally ship
+retriever, file view and source skeletonizer. `lp-mathematics` is a prose pack (chunker
+only, `prose() = true`).
 
 ### Contained building blocks (Level 1 black boxes)
 
 | Black box | Purpose / Responsibility | Interface(s) | Quality characteristics |
 |---|---|---|---|
-| **prjxp-common** (`de.spraener.prjxp.common`) | Shared kernel: `PxChunk` model + metadata keys, config binding (`PrjXPConfig`, `ProjectDefinition`, store/chat/MCP references), chat abstraction (`KIChat`, `KIChatProvider` + per-server suppliers: Ollama, OpenAI-compatible, Gemini, LM Studio, Azure), **MCP client infrastructure** (`McpClientManager` with stdio + **Streamable HTTP transport**, `McPEnablingKIChatDecorator` for tool-enabled LLMs with system prompts), store abstractions (`PxChunkDao`, `PxChunkDaoProvider`), **language pack infrastructure** (`LanguagePack`, `LanguagePackProvider`, `LanguagePackRegistry`, `LanguagePackPluginLoader` + `ApplicationContextInitializer` bootstrap, isolating `PluginClassLoader`), **code-graph contract** (`CodeGraphBuilder`, `CodeGraph`, `GraphNode`/`GraphEdge`/`EdgeType`, `GraphMetadata`), transfer crypto (AES-256-GCM/PBKDF2), annotations (`@Chunker`, `@ChunkVeto`, `@Retriever`, `@PreWalk`, `@PostWalkChunker`, `@ChunkNorrisComponent`), capability registry types, reader SPI (`FileViewProvider`), error log service. | Java API (no own process) | Dependency of all modules; keeps the `PxChunk` contract in exactly one place. LangChain4j MCP **1.21.0-beta31** for `StreamableHttpMcpTransport`. |
+| **prjxp-common** (`de.spraener.prjxp.common`) | Shared kernel: `PxChunk` model + metadata keys, config binding (`PrjXPConfig`, `ProjectDefinition`, store/chat/MCP references), **dotenv environment binding** (`DotEnvEnvironmentPostProcessor`), **source MIME sets** (`SourceMimes.DOC_MIMES`), chat abstraction (`KIChat`, `KIChatProvider` + per-server suppliers: Ollama, OpenAI-compatible, Gemini, LM Studio, Azure), **MCP client infrastructure** (`McpClientManager` with stdio + **Streamable HTTP transport** and `ApplicationReadyEvent` retry, `McPEnablingKIChatDecorator` for tool-enabled LLMs with system prompts), store abstractions (`PxChunkDao`, `PxChunkDaoProvider`), **language pack infrastructure** (`LanguagePack` incl. `isSemanticGraphNode`, `LanguagePackProvider`, `LanguagePackRegistry` incl. `packsForMime`, `LanguagePackPluginLoader` + `ApplicationContextInitializer` bootstrap, isolating `PluginClassLoader`), **code-graph contract** (`CodeGraphBuilder`, `CodeGraph`, `GraphNode`/`GraphEdge`/`EdgeType`, `GraphMetadata`), transfer crypto (AES-256-GCM/PBKDF2), annotations (`@Chunker`, `@ChunkVeto`, `@Retriever`, `@PreWalk`, `@PostWalkChunker`, `@ChunkNorrisComponent`), capability registry types, reader SPI (`FileViewProvider`), error log service. | Java API (no own process) | Dependency of all modules; keeps the `PxChunk` contract in exactly one place. LangChain4j MCP **1.21.0-beta31** for `StreamableHttpMcpTransport`. |
 | **chunk-norris** (`de.spraener.prjxp.chuno`) | CLI chunking framework: walks a project tree, applies vetoes, selects & runs chunkers per file (SPI + `LanguagePackBroker` for built-in/plugin packs), writes JSONL (optionally encrypted). Builds the per-run **code graph** from all pack builders (`CodeGraphCoordinator`: per-language weighting, multi-language merge), writes `*.graph.json` + `*.ast-neighbours.json`, and enriches chunks with `graph_node`/`leiden_cluster_id`/`leiden_weight`. | `ChunkNorris` main; `ChunkerBroker` SPI (`META-INF/services/de.spraener.chuno.ChunkerBroker`); `PxChunker`; `@Chunker`/`@PostWalkChunker` discovery; `VetoRegistry`; `LanguagePackBroker`; `CodeGraphCoordinator`. | Parallel file processing; per-file fault isolation (parse errors → empty stream, run continues); graph build never aborts a run. |
 | **lucene-store** (`de.spraener.prjxp.lucene`) | File-based vector + full-text index: `LuceneEmbeddingStore` (LangChain4j `EmbeddingStore`, KNN search, filter-based delete), `LucenePxChunkDao` (project-scoped DAO: vector/full-text/index search, find-by-id/metadata), Spring auto-configuration. | `EmbeddingStore<TextSegment>`, `PxChunkDao`; `LuceneStoreAutoConfiguration`. | Single-writer index; stale-lock recovery; read/write locking. |
 | **tibed** (`de.spraener.prjxp.tibed`) | Batch embedding engine: reads JSONL in batches, embeds via LangChain4j `EmbeddingModel`, writes to the store. Modes: **STORE** (default), **EXPORT** (chunks → `embedding.jsonl` with vectors, encrypted transfer), **IMPORT** (`embedding.jsonl` → store). | `TiBedCliApp` main; `EmbeddingService.executeForProject()` (in-process use by hub). | Incremental embed (`StoreIdChecker` skips existing ids); project-scoped reset; batch size per project. |
 | **golden-retriever** (`de.spraener.prjxp.gldrtrvr`) | RAG engine: `RetrieverRegistry` (merged view over pack-provided + plain `GoldenRetriever` beans), per-language retriever packs (Java) + Markdown retriever; TypeScript via the `lp-typescript` plugin, Visual Basic via the `lp-visualbasic` plugin, chunk ranking services/rankers, prompt sessions with **Forest of Trees** reconstruction, `GRPromptEnrichment` (search + fallback iteration + budgets), per-language `FileViewProvider`s, Javadoc enricher. | `RetrieverRegistry.all()`, `GoldenRetriever` (buildPromptForFindings / retrieveSearchHits), `GRPromptEnrichment.enrich(...)`, `FileViewProvider` beans. | Deterministic context construction; global content budget across retrievers. |
-| **mcp-server** (`de.spraener.prjxp.mcp`) | Runtime: Spring AI MCP server (streamable) with tools `vectorSearch`, `grep`, `readFile`, `readBySignature`, `listProjects` and the **typed-graph tools** `graphFile`, `graphNode`, `graphCluster`, `graphClusterOverview`, `graphSearch`; REST API + OpenAPI; project registry (`HubProjectRegistry`); search capability registry; reader services (language-agnostic `SymbolReaderService`); `LanguagePackRegistry` (plugin packs visible to grep language filter + retrieval); `ProjectGraphStore` + `FileGraphService` (lazy, mtime-invalidated per-project graph, `FULL` and `AGGREGATED` content levels); **hub package** (import poller, tar extractor with security limits, pipeline orchestrator, lifecycle service, projects REST + web UI). | `McpServer` main; MCP endpoint `/mcp`; REST `/prjxp/*`; web UI `/`. | Strictest coverage ratchet (0.80); compatibility filter for legacy MCP protocol versions. |
+| **mcp-server** (`de.spraener.prjxp.mcp`) | Runtime: Spring AI MCP server (streamable) with the search-ladder tools `vectorSearch`, `grep`, `readChunks`, `readFile`, `readBySignature`, `listProjects`, `listFiles`, `listConfig`, the **typed-graph tools** `graphFile`, `graphNode`, `graphCluster`, `graphClusterOverview`, `graphSearch` and the **semantic-graph tools** `semanticGraphOverview`, `semanticGraphCluster`, `semanticGraphNode`; REST API + OpenAPI; project registry (`HubProjectRegistry`); search capability registry; reader services (language-agnostic `SymbolReaderService`); `LanguagePackRegistry` (plugin packs visible to grep language filter + retrieval + default whitelist); `ProjectGraphStore` + `FileGraphService` (lazy, mtime-invalidated per-project graph, `FULL` and `AGGREGATED` content levels); `SemanticGraphService`; setup wizard + embedding model discovery; **hub package** (import poller, tar extractor with security limits, pipeline orchestrator, lifecycle service, projects REST + web UI). | `McpServer` main; MCP endpoint `/mcp`; REST `/prjxp/*`; web UI `/`. | Strictest coverage ratchet (0.86); compatibility filter for legacy MCP protocol versions. |
 | **docpipe** (`de.spraener.prjxp.docpipe`) | Documentation pipeline: reads jobs from `.dp/documents.json`, resolves Handlebars prompt templates via pluggable resolvers (`gr` → golden-retriever enrichment, `source-dump`, `source-skeleton`, `groovy` scripts, `url`, `current-file`, **`mcp-project`** → project context for MCP tool usage), calls LLMs by stereotype, writes output files. The LLM can use **MCP tools over HTTP** (via `McPEnablingKIChatDecorator`) to query the prjxp MCP server (`vectorSearch`, `grep`, `readFile`, `readBySignature`) for embedded project information during content generation. | `DocPipeCliApp` main; `.dp/` job configuration directory. | Parallel task execution (fixed pool, `prjxp.docpipe.maxthreads`); misconfigured jobs degrade to empty job instead of aborting; MCP tool loop runs transparently inside `String chat(String)`. |
 | **oragel** (`de.spraener.prjxp.oragel`, *incubator*) | Experimental interactive CLI: prompt sources + enrichment events, console log listener. Scans `gldrtrvr` beans. | `OragelCliApp` main. | **Not included** in the default `settings.gradle`; experimental, no stability promise. |
 
@@ -108,9 +117,9 @@ flowchart LR
         DAP["PxChunkDaoProvider<br/>register/unregister   get(name)"]
     end
     subgraph language ["language (host API for plugins)"]
-        LP["LanguagePack<br/>language() mimeType()<br/>fileExtensions() ?<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() fileViewProvider()<br/>codeGraph() ?<br/>bind(PxChunkDaoProvider)"]
+        LP["LanguagePack<br/>language() mimeType()<br/>fileExtensions() ?<br/>findPxChunkers() listPostWalkChunkers()<br/>retriever() fileViewProvider()<br/>codeGraph() ?<br/>isSemanticGraphNode(mime, metadata) ?<br/>bind(PxChunkDaoProvider)"]
         LPP["LanguagePackProvider<br/>(SPI, no-arg create())"]
-        LPR["LanguagePackRegistry<br/>built-in + plugin packs<br/>mimeByLanguage()<br/>supportedFileExtensions()<br/>defaultChunoWhiteList()"]
+        LPR["LanguagePackRegistry<br/>built-in + plugin packs<br/>mimeByLanguage() packsForMime()<br/>supportedFileExtensions()<br/>defaultChunoWhiteList()"]
         LPL["LanguagePackPluginLoader<br/>one PluginClassLoader per JAR<br/>parent-first: prjxp + slf4j"]
         LBI["LanguagePackBootstrapInitializer<br/>(spring.factories, pre-Bean)"]
     end
@@ -121,6 +130,7 @@ flowchart LR
     ANN["annotations:<br/>@Chunker @ChunkVeto<br/>@Retriever @PreWalk<br/>@PostWalkChunker<br/>@ChunkNorrisComponent"]
     CAP["capability:<br/>LanguageCapability  <br/>SearchParamDef   IdentifierRules"]
     RDR["reader SPI:<br/>FileViewProvider  <br/>GenericFileViewProvider   ReaderSupport"]
+    SM["SourceMimes<br/>DOC_MIMES (markdown, pdf, plain)"]
     ERR["PxLogService / PxLogMessage<br/>error log + exit-code semantics"]
     SCR["ScriptCompileService<br/>Groovy"]
 
@@ -150,6 +160,14 @@ Key interfaces:
   built-ins and plugins; `defaultChunoWhiteList()` is the comma-separated form used to
   pre-fill the `chunoWhiteList` of a newly created or GitHub-imported project (the old
   hard-coded `java,ts` remains only as a fallback when no pack declares extensions).
+- `LanguagePack#isSemanticGraphNode(mimeType, metadata)` — default `false`; a pack opts
+  its frame-level chunks into the semantic graph (Java/TS `classFrame`, COBOL `program`,
+  JCL `job`, PL/I `procedure`). `LanguagePackRegistry.packsForMime(mime)` returns **all**
+  packs claiming a MIME (Java is split into a chunker half and a retriever half), and
+  `SemanticEdgeBuilder` combines their answers with `anyMatch`.
+- `SourceMimes.DOC_MIMES` — the one central set of prose MIMEs (`text/markdown`,
+  `application/pdf`, `text/plain`); referenced wherever prose is reasoned about without a
+  pack (semantic-graph fallback, doc/code edge filtering).
 
 ### 5.2.2 chunk-norris
 
@@ -159,7 +177,7 @@ flowchart LR
     ARGS["CliArgsParser<br/>+ PrjXPConfig binding"]
     PROC["ChunkProcess<br/>walk   vetoes   dispatch<br/>JSONL writer (± encrypted)<br/>post-walk"]
     FACT["ChunkerFactory<br/>extends AnnotationBasedChunkerBrokerImpl<br/>+ ServiceLoader brokers"]
-    LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs<br/>incl. lp-csharp/lp-gdscript/<br/>lp-visualbasic/lp-typescript)"]
+    LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs:<br/>csharp gdscript visualbasic typescript<br/>cobol jcl pl1 mathematics)"]
     VETO["VetoRegistry<br/>BeanPostProcessor over @ChunkVeto<br/>StandardVetos:<br/>build artifacts   size>1MB<br/>hidden   images   whitelist"]
     subgraph chunkers ["PxChunker implementations"]
         JC["JavaCodeChunker<br/>JavaParser: imports   methods+javadoc<br/>class frames   symbol_* metadata"]
@@ -176,8 +194,8 @@ flowchart LR
 ```
 
 - **Selection logic:** `ChunkerFactory` aggregates its own annotation-discovered chunkers,
-  the `LanguagePackBroker` (built-in + plugin pack chunkers, e.g. C#) and all
-  `ServiceLoader<ChunkerBroker>` registrations; for a file, every matching
+  the `LanguagePackBroker` (built-in + plugin pack chunkers, e.g. C#, TypeScript, COBOL)
+  and all `ServiceLoader<ChunkerBroker>` registrations; for a file, every matching
   chunker (`PxFileType` suffix match via `@Chunker(fileTypes=…)`) runs.
 - **Java unit structure** (mime `text/x-java-code`, section key `java_code_section`):
 
@@ -255,8 +273,13 @@ flowchart LR
   `prjxp.yaml` overrides with the global `prjxp.embedding.*`. Ingest and query paths both resolve
   the same `EmbeddingProfile`, so a project's documents and queries share one vector space.
 - **Semantic graph (`SemanticGraphBatch`)** runs after embedding (`--enrich-only` re-runs it
-  without re-embedding): it kNN-searches each input chunk (docs/PDF/text plus class frames),
-  then Leiden-clusters the edges. Two rules keep the graph useful on finely chunked corpora:
+  without re-embedding): it kNN-searches each input chunk, then Leiden-clusters the edges.
+  **Which chunks are nodes is decided by the language packs**: `SemanticEdgeBuilder` looks
+  up the chunk's MIME in `LanguagePackRegistry` and asks every matching pack's
+  `isSemanticGraphNode(mimeType, metadata)` (frame level per language); only when no pack
+  claims the MIME does it fall back to `SourceMimes.DOC_MIMES`. `tibed` itself holds no
+  language knowledge. The kNN window, threshold, `k`, `requireMutual` and gamma remain
+  host policy. Two rules keep the graph useful on finely chunked corpora:
   edges never connect two parts of the **same logical chunk id** (a document is not its own
   semantic neighbour — otherwise every part's nearest vector is the next part of the same
   file, score 1.0), and the kNN window widens past those parts until `k` cross-document
@@ -267,7 +290,10 @@ flowchart LR
   whitespace-normalized text is identical in at least `prjxp.semanticGraph.boilerplateMinFiles`
   distinct files (default 3; 0 disables) are not part of the graph — they are page preambles
   and generated headers whose near-identical vectors would otherwise dominate the largest
-  clusters (see D20).
+  clusters (see D20). The graph maps **documentation**: only doc↔code edges are kept
+  (code↔code is dropped), so Doc→Code edges let a reader navigate from a document into the
+  code. Code-to-code relations are the job of the code graph; a pure-code corpus
+  intentionally has no semantic graph.
 
 ### 5.2.5 golden-retriever
 
@@ -277,7 +303,7 @@ flowchart LR
         GRE["GRPromptEnrichment<br/>vector search (window 50) →<br/>retriever loop   global budget<br/>fallback iteration (grid 0.05, abort below 0.5)"]
         SP["SearchParams<br/>maxResult   minScore   skeletonsOnly<br/>effectiveMinScore   fallbackRounds"]
     end
-    RR["RetrieverRegistry<br/>pack retrievers (Java + plugins<br/>incl. lp-csharp/lp-gdscript/<br/>lp-visualbasic/lp-typescript)<br/>+ plain beans (Markdown)"]
+    RR["RetrieverRegistry<br/>pack retrievers (Java + plugins:<br/>csharp gdscript visualbasic typescript<br/>cobol jcl pl1)<br/>+ plain beans (Markdown)"]
     subgraph retrievers ["GoldenRetriever implementations"]
         JR["JavaRetriever<br/>combine by id → JavaPromptSession"]
         TRS["TypeScriptRetriever"]
@@ -309,7 +335,7 @@ flowchart LR
 flowchart LR
     MAIN["McpServer<br/>@ComponentScan de.spraener.prjxp"]
     subgraph mcp ["MCP layer (streamable HTTP /mcp)"]
-        TOOL["PrjxpMcpTool<br/>vectorSearch   grep   readFile<br/>readBySignature   listProjects"]
+        TOOL["PrjxpMcpTool<br/>vectorSearch grep readChunks readFile<br/>readBySignature listProjects listFiles listConfig<br/>graph* semanticGraph*"]
         COMPAT["McpCompatibilityFilter<br/>legacy protocol 2025-06-18 rewrite"]
     end
     subgraph rest ["REST layer /prjxp/*"]
@@ -365,6 +391,14 @@ flowchart LR
 - `GithubImporter` / `HubProjectsController` pre-fill a new project's `chunoWhiteList` from
   `LanguagePackRegistry.defaultChunoWhiteList()`, so an import indexes every file type the
   host can actually chunk instead of only `java,ts`.
+- **Setup & lifecycle:** the setup wizard (`SetupController`, `SetupPersistenceService`)
+  persists `application.yaml` / `.env` (GitHub PAT in `.env` only, referenced via
+  `${PRJXP_HUB_GITHUB_PAT}`), discovers embedding models through
+  `EmbeddingModelDiscoveryService` (Ollama `/api/tags`, OpenAI-compatible `/v1/models`),
+  and can restart the hub (`HubRestartService` / `HubLifecycleController`) so saved values
+  take effect. `DistUiController` serves the bundled Angular UI under `/prjxp/**` only when
+  `--prjxp.ui.dist-dir` is set (distHub distribution); Docker serves the UI via the
+  `prjxp-frontend` container.
 
 ### 5.2.7 docpipe
 
@@ -404,9 +438,9 @@ calls `System.exit`, always writes the manifest (partial results included) and r
 failures as a `DocPipeRunException`. The hub's `DocPipePipelineListener` owns the outcome and
 gates the run on model availability (see 5.2.6 and D21).
 
-### 5.2.8 External language packs (C#, GDScript, Visual Basic, TypeScript)
+### 5.2.8 External language packs
 
-All four external packs follow the same **plugin** pattern: a standalone Gradle build
+All eight external packs follow the same **plugin** pattern: a standalone Gradle build
 (not part of the root build) against `prjxp-common` (published to Maven local,
 `compileOnly`) that ships one fat JAR (`lp-<x>-plugin.jar`) into `./language-packs`. Each
 pack is loaded into an isolating class loader and provides everything the host contract
@@ -420,12 +454,25 @@ bundled copy would break class identity and the plugin is rejected at load).
 | **C#** (`lp-csharp`) | `lp-csharp-plugin.jar` | `CSharpCodeChunker` — ANTLR walk over the Roslyn-derived `CSharp.g4` | `CSharpCodeGraphBuilder` (AST-based) | `csharp_code_section` metadata; symbol metadata; `graph_node` on type + member chunks; `CSharpMemberIds` keeps chunk id == node id |
 | **GDScript** (`lp-gdscript`) | `lp-gdscript-plugin.jar` | `GdscriptCodeChunker` — line/indentation-based (shared `GdscriptStructureScanner`) | `GdscriptCodeGraphBuilder` (line-based) | `header`/`fields`/`func`/`funcDoc`/`misc` sections; `graph_node` on `header` + `func` chunks |
 | **Visual Basic** (`lp-visualbasic`) | `lp-visualbasic-plugin.jar` | `VisualBasicCodeChunker` — line/regex-based | `VisualBasicCodeGraphBuilder` (line/regex-based) | case-insensitive member matching; overload suffix ids (`.overloadN`); `graph_node` on `classFrame` + `method` chunks |
-| **TypeScript** (`lp-typescript`) | `lp-typescript-plugin.jar` | `TypeScriptCodeChunker` — regex-based (shared `syntax` scanner) | `TypeScriptCodeGraphBuilder` (line/regex-based) | shared `syntax` package scanner; `graph_node` stamping; 5-stage `CALL` resolution |
+| **TypeScript** (`lp-typescript`) | `lp-typescript-plugin.jar` | `TypeScriptCodeChunker` — regex-based (shared `syntax` scanner) | `TypeScriptCodeGraphBuilder` (line/regex-based) | shared `syntax` package scanner; `graph_node` stamping; 5-stage `CALL` resolution; semantic node = `classFrame` |
+| **COBOL** (`lp-cobol`) | `lp-cobol-plugin.jar` | `CobolCodeChunker` — fixed/free reader, structure scanner; programs, paragraphs, records, copybooks, CICS BMS mapsets (`.bms`) | `CobolCodeGraphBuilder` | static, precision-first `CALL`/`XCTL`/`LINK` resolution (literal, single-literal `MOVE`, JCL `SET`); retriever, file view, skeletonizer; semantic node = `program` |
+| **JCL** (`lp-jcl`) | `lp-jcl-plugin.jar` | `JclCodeChunker` — continuation and label-less statements; job/step units | `JclCodeGraphBuilder` | symbolic `SET` resolution in the job/proc scope; retriever, file view, skeletonizer; semantic node = `job` |
+| **PL/I** (`lp-pl1`) | `lp-pl1-plugin.jar` | `PliCodeChunker` — statement reader (block comments, `*PROCESS`), nested procedures/labels | `PliCodeGraphBuilder` | retriever, file view, skeletonizer; semantic node = `procedure` |
+| **Mathematics** (`lp-mathematics`) | `lp-mathematics-plugin.jar` | prose chunker for `.tex` | — (prose pack, `prose() = true`) | chunker only; kept on the documentation side of `sourceType=code\|docs` |
 
 Each pack also declares its chunkable extensions via `LanguagePack#fileExtensions()`
-(`cs`; `gd`; `vb`, `bas`, `cls`, `frm`; `ts`). The host unions them with the built-in Java
-pack (`java`) and the prose pack `mathematics` (`tex`) to pre-fill a new project's
-whitelist; the list must be kept in sync with the pack's chunker `matches(...)` predicates.
+(`cs`; `gd`; `vb`, `bas`, `cls`, `frm`; `ts`; `cbl`, `cob`, `cpy`, `bms`; `jcl`, `prc`,
+`proc`; `pli`, `pl1`; `tex`). The host unions them with the built-in Java pack (`java`)
+to pre-fill a new project's whitelist (current full list:
+`bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`); the list must be
+kept in sync with the pack's chunker `matches(...)` predicates.
+
+**Semantic graph participation:** every code pack overrides
+`isSemanticGraphNode(mimeType, metadata)` and selects only its frame-level section
+(see § 5.2.4 and the plug-in guide); the default is `false` so a new pack must opt in
+deliberately. **Resolution limits (COBOL/JCL):** symbol targets are resolved statically
+from literals, a single-literal `MOVE` of the same identifier, or a literal JCL `SET` in
+the same job/proc scope; dynamic program dispatch produces no edge.
 
 **C# in detail** (the reference pack):
 

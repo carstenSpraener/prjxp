@@ -4,10 +4,35 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
-## [Unreleased]
+## [0.10.0] — 2026-12-18
 
 ### Added
 
+- **`GET /api/system/version`** returns the hub build version and build timestamp from
+  `META-INF/prjxp-build-info.properties` (written by the new Gradle
+  `generateBuildInfo` task). The top bar shows the version and build date next to the
+  **Connected** indicator.
+- **Legacy host language packs: COBOL, JCL and PL/I.** Three new standalone plugin builds
+  (`lp-cobol`, `lp-jcl`, `lp-pl1`) ship the full capability set — chunker, code graph,
+  retriever, file view and source skeletonizer — plus the root `buildLp*Plugin` tasks and
+  the `buildLegacyPacks` aggregate. COBOL covers fixed/free sources, programs, paragraphs,
+  records, copybooks and CICS BMS mapsets with static precision-first `CALL`/`XCTL`/`LINK`
+  resolution; JCL covers continuations, label-less statements and symbolic `SET`
+  resolution; PL/I covers block comments, `*PROCESS`, nested procedures and labels.
+- **Mathematics language pack (`lp-mathematics`).** A standalone prose pack for LaTeX and
+  Markdown mathematical texts: it chunks at proof structure (`Definition`, `Satz`,
+  `Theorem`, `Lemma`, `Korollar`, `Beweis`) and never splits display-math blocks. `.tex` is
+  claimed always, `.md` only opt-in via `prjxp.lp.mathematics.markdown`; the pack ships as
+  `lp-mathematics-plugin.jar` in `./language-packs`.
+- **Semantic-graph node selection moved into the LanguagePacks.**
+  `LanguagePack#isSemanticGraphNode(mimeType, metadata)` (default `false`, so older
+  plugin JARs keep loading and contribute no node) replaces tibed's hard-coded
+  Java/TypeScript MIME and section checks. `LanguagePackRegistry.packsForMime(mime)`
+  returns every pack claiming a MIME and the builder combines their answers with
+  `anyMatch`; the prose fallback (`SourceMimes.DOC_MIMES`) applies only when no pack
+  claims the MIME. Each code pack selects its frame level (Java/TypeScript `classFrame`,
+  COBOL `program`, JCL `job`, PL/I `procedure`); kNN/Leiden settings remain host
+  configuration. `tibed` now holds no language knowledge.
 - **Language packs advertise their file extensions.** `LanguagePack#fileExtensions()`
   (default empty, so older plugin JARs still load) names what a pack can chunk;
   `LanguagePackRegistry.supportedFileExtensions()` / `defaultChunoWhiteList()` union the
@@ -82,6 +107,21 @@ versioning.
 
 ### Fixed
 
+- **The setup wizard no longer reports a false `CONFIG_OVERRIDDEN` when saving an**
+  **embedding configuration whose file still uses camelCase aliases (`apiBaseURL`, …).**
+  Two false positives are fixed: alias-normalized keys are compared under their canonical
+  name (including nested segments such as `chatModels`), and the override guard now looks
+  up deployment sources with the binder's dash-less property names (`apibaseurl`) instead
+  of the kebab-case YAML key. The latter previously matched an OS variable like
+  `PRJXP_EMBEDDING_API_BASE_URL` that the binder itself ignores, blocking saves even when
+  the effective value did not change. A genuinely different deployment override still
+  returns `CONFIG_OVERRIDDEN`.
+- **`.env` entries bind like real environment variables.** `DotEnvEnvironmentPostProcessor`
+  registers the dotenv entries as a `SystemEnvironmentPropertySource` plus a relaxed dotted
+  source (below the real environment, above config files), so names such as
+  `PRJXP_EMBEDDING_API_BASE_URL` and `${...}` placeholders resolve as expected. The tibed
+  classpath default no longer hardcodes an embedding endpoint; it reads
+  `EMBEDDING_API_BASE_URL` / `_MODEL_NAME` / `_API_KEY` from the environment.
 - **A missing optional secret no longer aborts the hub's startup.** The embedding model was
   built eagerly and resolved `api-key` unconditionally, so an unset `EMBEDDING_API_KEY`
   (e.g. a fresh clone without `.env`) killed the whole application before the setup wizard
@@ -122,6 +162,16 @@ versioning.
   a scrolling body, a sticky action bar and a styled `fieldset`.
 - **The embedding-model placeholder was a hardcoded model id.** It now comes from the global
   embedding configuration, and unchecking "use global" prefills the currently inherited model.
+
+### Documentation
+
+- **README restructured around purpose and quick start.** The root `README.md` now leads
+  with what makes prjxp different, what it is for (and what it is not) and the shortest path
+  to a running instance (`docker compose` + setup wizard, with the single-project script and
+  `distHub` as alternatives). The module essays and mascot images moved into new module
+  READMEs — `chunk-norris`, `tibed`, `golden-retriever`, `prjxp-common`, `lucene-store`
+  and `mcp-proxy` — and the docpipe MCP integration moved into `docpipe/README.md`;
+  the root only keeps the hub overview image and links the module documentation.
 
 ### Breaking
 

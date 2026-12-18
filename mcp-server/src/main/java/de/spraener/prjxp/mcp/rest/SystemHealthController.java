@@ -2,8 +2,10 @@ package de.spraener.prjxp.mcp.rest;
 
 import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.mcp.BuildInfoProvider;
 import de.spraener.prjxp.mcp.QueryStats;
 import de.spraener.prjxp.mcp.SystemHealth;
+import de.spraener.prjxp.mcp.SystemVersion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +26,7 @@ public class SystemHealthController {
 
     private final QueryStatsCollector queryStatsCollector;
     private final LanguagePackRegistry languagePacks;
+    private final BuildInfoProvider buildInfoProvider;
 
     @GetMapping("/health")
     public SystemHealth getSystemHealth() {
@@ -46,6 +49,12 @@ public class SystemHealthController {
             totalDiskSpace,
             0 // TODO: track active connections via Servlet filter
         );
+    }
+
+    /** Hub build version and build timestamp for the UI's connected indicator. */
+    @GetMapping("/version")
+    public SystemVersion getVersion() {
+        return buildInfoProvider.version();
     }
 
     @GetMapping("/query-stats")

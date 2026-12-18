@@ -1,9 +1,11 @@
 package de.spraener.prjxp.lpjcl;
 
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,5 +67,19 @@ class JclLanguagePackTest {
         assertThat(pack.findPxChunkers(new File("Foo.prc"))).hasSize(1);
         assertThat(pack.findPxChunkers(new File("Foo.proc"))).hasSize(1);
         assertThat(pack.findPxChunkers(new File("Foo.java"))).isEmpty();
+    }
+
+    @Test
+    void semanticGraphNodeIsJobLevelOnly() {
+        assertThat(pack.isSemanticGraphNode(JclLanguagePack.MIME_TYPE, meta("job"))).isTrue();
+        assertThat(pack.isSemanticGraphNode(JclLanguagePack.MIME_TYPE, meta("step"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(JclLanguagePack.MIME_TYPE, meta("proc"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(JclLanguagePack.MIME_TYPE, meta("procStep"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(JclLanguagePack.MIME_TYPE, Map.of())).isFalse();
+        assertThat(pack.isSemanticGraphNode("text/x-cobol-code", meta("job"))).isFalse();
+    }
+
+    private static Map<String, String> meta(String section) {
+        return Map.of(PxChunk.metadataFieldKey(JclCodeSection.METADATA_KEY), section);
     }
 }

@@ -43,7 +43,7 @@ flowchart LR
 
 | Interface | Direction | Description |
 |---|---|---|
-| MCP tools (`/mcp`, streamable HTTP) | AI client → prjxp | `vectorSearch` (semantic discovery), `grep` (exact full-text), `readFile` / `readBySignature` (complete source views), `listProjects`. |
+| MCP tools (`/mcp`, streamable HTTP) | AI client → prjxp | Discovery (`listProjects`, `vectorSearch`, `grep`, `listFiles`, `listConfig`), reading (`readChunks`, `readFile`, `readBySignature`), code graph (`graphFile`, `graphNode`, `graphSearch`, `graphCluster`, `graphClusterOverview`) and semantic graph (`semanticGraphOverview`, `semanticGraphCluster`, `semanticGraphNode`). |
 | REST API (`/prjxp/tools/*`, `/prjxp/projects*`) | humans/scripts → prjxp | Same capabilities as plain HTTP (ping, context, vectorSearch, grep, byIndex, meta-search-params) plus hub project lifecycle (list/delete/reindex). |
 | Web UI (`/`) | humans → prjxp | Hub project list with lifecycle status (static `index.html` + vanilla JS). |
 | Embedding API (OpenAI-compatible `/v1/embeddings`, Ollama) | prjxp → external | Batched embedding of chunk content. |
@@ -93,6 +93,8 @@ flowchart LR
 | "Ask the project expert" | MCP `vectorSearch` → Lucene KNN search + golden-retriever enrichment |
 | "Find this exact string" | MCP `grep` → Lucene full-text (`TermQuery`) over chunk content + metadata filters |
 | "Show me the whole file / method" | MCP `readFile`/`readBySignature` → index reconstruction via per-language `FileViewProvider`s |
+| "What is this wired to?" | MCP `graph*` → typed code graph built by pack `CodeGraphBuilder`s |
+| "What belongs together across docs and code?" | MCP `semanticGraph*` → semantic graph built in tibed (kNN + Leiden) |
 | "Index my project" | chunk-norris (walk + vetoes + chunkers → JSONL) then tibed (embed → Lucene) |
 | "Add a project to the hub" | tar drop into `/import` or `prjxp.yaml` marker in a live dir → in-process pipeline |
 
@@ -101,14 +103,16 @@ flowchart LR
 ### In scope
 
 - **Code languages:** Java (full: methods, javadoc, class frames, symbol metadata — the
-  only built-in code pack), TypeScript (via the external `lp-typescript` plugin pack:
-  class frames, imports, methods, JSDoc; no `symbol_*` metadata, but a code graph),
-  Visual Basic (via the external `lp-visualbasic` plugin
-  pack: code sections + file views; no `symbol_*` metadata yet, but a code graph),
-  C# (via the external `lp-csharp` plugin pack: type frames, methods, XML docs,
-  symbol metadata **and a code graph** — loaded from a plugin JAR, not compiled into the
-  host), GDScript (separate plugin pack: header/fields/func sections; symbol metadata,
-  and a code graph).
+  only built-in code pack), TypeScript (`lp-typescript`: class frames, imports, methods,
+  JSDoc; no `symbol_*` metadata, but a code graph), Visual Basic (`lp-visualbasic`: code
+  sections + file views; no `symbol_*` metadata yet, but a code graph), C# (`lp-csharp`:
+  type frames, methods, XML docs, symbol metadata and a code graph), GDScript
+  (`lp-gdscript`: header/fields/func sections, symbol metadata and a code graph), and the
+  legacy host languages COBOL (`lp-cobol`: programs, paragraphs, records, copybooks, CICS
+  BMS mapsets, code graph), JCL (`lp-jcl`: jobs/steps, symbolic SET resolution, code
+  graph) and PL/I (`lp-pl1`: nested procedures/labels, code graph) — all external packs
+  loaded from plugin JARs. Mathematics (`lp-mathematics`, `.tex`) is a prose pack
+  (chunker only).
 - **Document formats:** Markdown, plain text, PDF (chapter chunking + Tika conversion),
   DOCX/DOC, HTML, RTF — via the doc-conversion router (agents per format).
 - **Interfaces:** MCP streamable HTTP, REST API, CLI (`chunk`/`embed` modes), hub web UI.

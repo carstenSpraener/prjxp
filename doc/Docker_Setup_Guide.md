@@ -294,7 +294,7 @@ server on 7007) and mounts:
 | named volume `prjxp-projects` → `/projects` | Extracted project directories (persistent) |
 | named volume `prjxp-github` → `/github` | Cloned GitHub projects (persistent) |
 | named volume `prjxp-hub-data` → `/data` | Shared Lucene index (persistent) |
-| `./language-packs` → `/app-source/language-packs` | External Language Pack plugin JARs (e.g. `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-typescript-plugin.jar`) — loaded at startup, never baked into the image |
+| `./language-packs` → `/app-source/language-packs` | External Language Pack plugin JARs (e.g. `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-typescript-plugin.jar`, `lp-mathematics-plugin.jar`, `lp-cobol-plugin.jar`, `lp-jcl-plugin.jar`, `lp-pl1-plugin.jar`) — loaded at startup, never baked into the image |
 
 The hub uses the Lucene index unconditionally (no store-type switch since the
 LuceneOnlyStorage cleanup). All projects share one index; chunks are stamped
@@ -342,7 +342,7 @@ Notes:
 - **Re-import:** dropping an archive with an existing project name replaces it — old index data is wiped and the new archive is processed from scratch.
 - **Failed archives** are renamed to `*.tar.failed` (not retried); delete them once fixed.
 - **Restart:** on hub startup, projects whose chunks are already in the index come up `ready` immediately; others re-run the pipeline.
-- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default: the union of all loaded language packs' extensions, e.g. `bas,cls,cs,frm,gd,java,tex,ts,vb`; fallback `java,ts`), `tibedBatchSize` (default 32).
+- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default: the union of all loaded language packs' extensions, e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`; fallback `java,ts`), `tibedBatchSize` (default 32).
 
 ### Live Projects (prjxp.yaml Marker)
 

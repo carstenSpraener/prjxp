@@ -2,6 +2,7 @@ package de.spraener.prjxp.lptypescript;
 
 import de.spraener.prjxp.common.language.CodeGraphBuilder;
 import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
@@ -9,6 +10,7 @@ import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 import de.spraener.prjxp.lptypescript.graph.TypeScriptCodeGraphBuilder;
 
 import java.io.File;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -36,6 +38,13 @@ public class TypeScriptLanguagePack implements LanguagePack {
     @Override public Optional<GoldenRetriever> retriever() { return Optional.of(retriever); }
     @Override public Optional<CodeGraphBuilder> codeGraph() { return Optional.of(codeGraphBuilder); }
     @Override public Optional<FileViewProvider> fileViewProvider() { return Optional.of(fileViewProvider); }
+
+    @Override
+    public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+        return TypeScriptCodeChunker.TYPESCRIPT_CODE_MIME_TYPE.equals(mimeType)
+                && TypeScriptCodeSection.CLASS_FRAME.getName().equals(
+                        metadata.get(PxChunk.metadataFieldKey(TypeScriptCodeChunker.MDKEY_CODESECTION)));
+    }
 
     @Override public void bind(PxChunkDaoProvider chunkDaoProvider) {
         this.retriever = new TypeScriptRetriever(chunkDaoProvider);

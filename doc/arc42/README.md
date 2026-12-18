@@ -9,9 +9,10 @@ Dr. Peter Hruschka, Dr. Gernot Starke and contributors. See <https://arc42.org>.
 | | |
 |---|---|
 | **Document** | prjxp — An AI toolset to provide an expert for a software project |
-| **Version** | 1.4 |
+| **Version** | 1.5 |
 | **Date** | December 2026 |
 | **Status** | Draft (generated from the code base, manually maintained since) |
+| **Last sync** | Legacy packs (COBOL/JCL/PL/I), semantic-graph opt-in, dotenv binding, GHCR/distHub |
 
 ## Table of Contents
 

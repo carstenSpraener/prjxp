@@ -12,11 +12,11 @@ prjxp solves this with a pipeline of five cooperating modules:
 
 | Module | Role in the task |
 |---|---|
-| **chunk-norris** | Decomposes source code and documents into structured `PxChunk`s (Java (built-in), TS/VB/C#/GDScript (Plugins), conversion agents for PDF/DOCX/HTML/RTF/TXT) and writes them as **JSONL**. |
+| **chunk-norris** | Decomposes source code and documents into structured `PxChunk`s (Java (built-in), TS/VB/C#/GDScript/Mathematics/COBOL/JCL/PL/I (plugin JARs), conversion agents for PDF/DOCX/HTML/RTF/TXT) and writes them as **JSONL**. |
 | **lucene-store** | Self-contained, file-based vector + full-text index (Lucene 9.12) implementing the LangChain4j `EmbeddingStore` and the prjxp `PxChunkDao`. |
 | **tibed** | Batch embedding engine: reads the JSONL, calls an external embedding model (OpenAI-compatible or Ollama), writes vectors + metadata into the Lucene index. Supports incremental re-embedding and an encrypted export/import mode for offline embedding on another machine. |
 | **golden-retriever** | The RAG engine: turns raw search hits into high-quality LLM context via structural reconstruction ("Forest of Trees"), ranking, veto/validator filters and content budgets. Also provides per-language *file view* readers that reconstruct complete source files from the index. |
-| **mcp-server** | Exposes the knowledge: MCP tools (`vectorSearch`, `grep`, `readFile`, `readBySignature`, `listProjects`) over streamable HTTP, a REST API, and — in **hub mode** — a multi-project runtime with import watcher, lifecycle management and web UI. |
+| **mcp-server** | Exposes the knowledge: MCP tools for the three-level ladder (`vectorSearch`, `grep`, `readFile`, `readBySignature`, `readChunks`, `listProjects`, `listFiles`, `listConfig`) plus code-graph (`graph*`) and semantic-graph (`semanticGraph*`) navigation over streamable HTTP, a REST API, and — in **hub mode** — a multi-project runtime with import watcher, lifecycle management and web UI. |
 | **docpipe** *(optional)* | Generates project documentation (e.g. Javadoc-style Markdown) by combining Handlebars prompt templates, prjxp's own retrieval and an LLM. |
 | **prjxp-common** | Shared kernel: the `PxChunk` data model, configuration binding (`PrjXPConfig`), chat abstraction (`KIChat` + provider suppliers), store abstractions, transfer crypto, annotations and utilities used by all other modules. |
 

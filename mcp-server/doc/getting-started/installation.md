@@ -26,7 +26,7 @@ Before starting the stack, ensure the following are available on the host:
   PRJXP_HUB_GITHUB_TOKEN_KEY=your-encryption-passphrase
   ```
 
-- **Optional – Language Pack plugin JARs:** Place external language-pack JARs (e.g., `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`) in a `./language-packs` directory next to your `docker-compose.yml`. They are loaded at startup and are never baked into the image.
+- **Optional – Language Pack plugin JARs:** Place external language-pack JARs (`lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-typescript-plugin.jar`, `lp-mathematics-plugin.jar`, `lp-cobol-plugin.jar`, `lp-jcl-plugin.jar`, `lp-pl1-plugin.jar`) in a `./language-packs` directory next to your `docker-compose.yml`. They are loaded at startup and are never baked into the image.
 
 - **Optional – Custom documentation:** To serve your own docs in the in-app browser without rebuilding the image, prepare a directory (e.g., DocPipe output) that you will bind-mount onto `/app/doc` (see the volume section below).
 

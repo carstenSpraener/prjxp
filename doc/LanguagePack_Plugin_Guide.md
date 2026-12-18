@@ -184,6 +184,44 @@ The graph only becomes useful if the host can tie nodes to chunks:
    implementations are Spring beans in the host, not plugin contributions — a plugin
    cannot extend `byIndex` filters today (see arc42 TD-11).
 
+### Semantic graph participation
+
+The host builds a **semantic graph** independently of the code graph: chunks become
+nodes, embedding-neighbour similarities become edges (kNN, threshold, `requireMutual`),
+and Leiden assigns `semantic_cluster_id`. The kNN/Leiden policy is host configuration;
+a pack only answers one question:
+
+```java
+@Override
+public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+    return "text/x-cobol-code".equals(mimeType)
+            && CobolCodeSection.PROGRAM.getName().equals(
+                    metadata.get(PxChunk.metadataFieldKey(CobolCodeSection.METADATA_KEY)));
+}
+```
+
+- **Default `false`.** A pack that does not override this method contributes **no**
+  semantic-graph node. This is the default trap: a new code pack is invisible to the
+  semantic graph until it opts in.
+- **Granularity is the pack's decision.** Choose the *frame* level — a unit that deserves
+  its own semantic profile (Java/TypeScript `classFrame`, COBOL `program`, JCL `job`,
+  PL/I `procedure`). Members (methods, paragraphs, steps) stay retrieval targets, not
+  semantic entities.
+- **Metadata keys are Lucene field names**, e.g. `pxchunk_metadata.cobol_code_section`.
+  Use `PxChunk.metadataFieldKey("...")` instead of hard-coding the prefix.
+- **No knobs in the pack.** `threshold`, `k`, `gamma` and `requireMutual` are host
+  configuration (`PrjXPConfig.SemanticGraphConfig`); a pack that knows them would
+  duplicate policy.
+- **Doc formats need no pack.** Markdown/PDF/plaintext are chunked without a
+  `LanguagePack`; the host falls back to `SourceMimes.DOC_MIMES` when no pack claims the
+  MIME.
+
+> **Why code↔code edges are absent:** the semantic graph maps *documentation*. Edges are
+> kept only between doc and code nodes (`SemanticEdgeBuilder` drops code↔code edges);
+> code-to-code relations belong to the separate code graph. A corpus consisting solely of
+> code therefore selects nodes but forms no clusters — by design, not as a threshold
+> problem. Doc→code edges exist to navigate from documentation into the code.
+
 ## Delegation rule
 
 Each plugin JAR gets its own isolating class loader with this delegation:

@@ -1,5 +1,8 @@
 package de.spraener.prjxp.tibed.semantic;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.chuno.language.JavaChunkerPack;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
@@ -41,7 +44,21 @@ class SemanticEdgeBuilderTest {
     @BeforeEach
     void setUp() {
         store = new LuceneEmbeddingStore(tempDir.resolve("index"), 3);
-        builder = new SemanticEdgeBuilder();
+        builder = new SemanticEdgeBuilder(selectionRegistry());
+    }
+
+    /** Registry with the Java pack plus a TypeScript stand-in (lp-typescript is not on this classpath). */
+    private static LanguagePackRegistry selectionRegistry() {
+        LanguagePack javaPack = new JavaChunkerPack(null, null, null);
+        LanguagePack tsPack = new LanguagePack() {
+            @Override public String language() { return "typescript"; }
+            @Override public String mimeType() { return "text/x-typescript-code"; }
+            @Override public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+                return "text/x-typescript-code".equals(mimeType)
+                        && "classFrame".equals(metadata.get(TS_SECTION_KEY));
+            }
+        };
+        return new LanguagePackRegistry(List.of(javaPack, tsPack), List.of());
     }
 
     @AfterEach

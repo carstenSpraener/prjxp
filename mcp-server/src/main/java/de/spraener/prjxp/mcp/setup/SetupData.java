@@ -25,6 +25,30 @@ final class SetupData {
         return value;
     }
 
+    /**
+     * Canonical kebab-case form of a flattened property key. Existing files may use the
+     * camelCase alias on any path segment ({@code apiBaseURL}, {@code chatModels},
+     * {@code modelName}, …); renaming such keys to their canonical spelling is not a
+     * configuration change and must not be mistaken for an override conflict by
+     * {@link ConfigurationStore#assertWritable}.
+     */
+    static String canonicalProperty(String key) {
+        String[] parts = key.split("\\.", -1);
+        StringBuilder canonical = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) canonical.append('.');
+            String part = parts[i];
+            int bracket = part.indexOf('[');
+            String name = bracket < 0 ? part : part.substring(0, bracket);
+            String suffix = bracket < 0 ? "" : part.substring(bracket);
+            String kebab = name.replaceAll("([a-z0-9])([A-Z])", "$1-$2")
+                    .replaceAll("([A-Z]+)([A-Z][a-z])", "$1-$2")
+                    .toLowerCase(Locale.ROOT);
+            canonical.append(kebab).append(suffix);
+        }
+        return canonical.toString();
+    }
+
     static List<String> aliases(String key) {
         StringBuilder camel = new StringBuilder();
         boolean upper = false;

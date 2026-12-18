@@ -139,3 +139,15 @@
 }
 .docs-button:hover { color: var(--accent-cyan); border-color: var(--accent-cyan); }
 .docs-button.active { color: var(--accent-cyan); border-color: var(--accent-cyan); box-shadow: 0 0 8px rgba(0, 245, 255, 0.25); }
+
+
+/* Hub build version next to the connection status */
+.version-info {
+  margin-left: 0.25rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--border-color);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}

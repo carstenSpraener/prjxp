@@ -230,7 +230,7 @@ docker compose up -d hub
 
 ### Language Pack plugins
 
-Drop plugin JARs (e.g. `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`) into the `./language-packs` directory on the host. They are loaded at hub startup from `/app-source/language-packs` and are never baked into the image.
+Drop plugin JARs (e.g. `lp-typescript-plugin.jar`, `lp-visualbasic-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-mathematics-plugin.jar`, `lp-cobol-plugin.jar`, `lp-jcl-plugin.jar`, `lp-pl1-plugin.jar`) into the `./language-packs` directory on the host. They are loaded at hub startup from `/app-source/language-packs` and are never baked into the image.
 
 ## Reverse Proxy
 

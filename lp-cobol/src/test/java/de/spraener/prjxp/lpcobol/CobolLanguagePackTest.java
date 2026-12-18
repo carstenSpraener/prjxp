@@ -1,9 +1,11 @@
 package de.spraener.prjxp.lpcobol;
 
+import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -67,5 +69,20 @@ class CobolLanguagePackTest {
         assertThat(pack.findPxChunkers(new File("Foo.cpy"))).hasSize(1);
         assertThat(pack.findPxChunkers(new File("Foo.bms"))).hasSize(1);
         assertThat(pack.findPxChunkers(new File("Foo.java"))).isEmpty();
+    }
+
+    @Test
+    void semanticGraphNodeIsProgramLevelOnly() {
+        assertThat(pack.isSemanticGraphNode("text/x-cobol-code", meta("program"))).isTrue();
+        assertThat(pack.isSemanticGraphNode(CobolLanguagePack.MIME_TYPE, meta("paragraph"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(CobolLanguagePack.MIME_TYPE, meta("record"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(CobolLanguagePack.MIME_TYPE, meta("copybookRecord"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(CobolLanguagePack.MIME_TYPE, meta("bmsMap"))).isFalse();
+        assertThat(pack.isSemanticGraphNode(CobolLanguagePack.MIME_TYPE, Map.of())).isFalse();
+        assertThat(pack.isSemanticGraphNode("text/x-jcl-code", meta("program"))).isFalse();
+    }
+
+    private static Map<String, String> meta(String section) {
+        return Map.of(PxChunk.metadataFieldKey(CobolCodeSection.METADATA_KEY), section);
     }
 }

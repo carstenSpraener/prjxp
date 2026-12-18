@@ -123,8 +123,9 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
 ## D13 — JaCoCo coverage ratchets (never lowered)
 
 - **Context:** legacy modules had uneven test coverage; regressions were silent.
-- **Decision:** per-module line-coverage minimums enforced on `check` (0.30–0.80);
-  ratchets may only move up, after legacy code gets tested.
+- **Decision:** per-module line-coverage minimums enforced on `check` (currently
+  0.83–0.95 across the core modules and `mcp-proxy`); ratchets may only move up, after
+  legacy code gets tested.
 - **Consequences:** (+) coverage can only improve; (−) initial ratchets sit below the
   measured state to avoid blocking work.
 
@@ -152,8 +153,8 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   a multi-module change, and third parties could not add languages without forking.
 - **Decision:** introduce `LanguagePack` (prjxp-common) as the single unit bundling one
   language's chunker side + retriever side + MIME. Built-in packs (Java) are
-  Spring beans in the engine modules; **TypeScript, VB, C# and GDScript are external
-  packs (plugin JARs)** in
+  Spring beans in the engine modules; **TypeScript, VB, C#, GDScript, COBOL, JCL, PL/I and
+  prose Mathematics are external packs (plugin JARs)** in
   `./language-packs`, each loaded into its own isolating class loader
   (`LanguagePackPluginLoader`, registered pre-Bean via `ApplicationContextInitializer`
   from `spring.factories`). Delegation rule: **parent-first** for `de.spraener.prjxp.**`
@@ -201,8 +202,8 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   a shared id helper per pack, e.g. `CSharpMemberIds`); (−) graph quality is
   language-dependent and uneven (parse recovery, dynamic typing); (−) the `graph*` tools
   are only meaningful for languages that ship a builder — today Java, C#, GDScript,
-   Visual Basic and TypeScript; languages without a builder (Markdown) get no `graph*`
-   support — their packs ship no `codeGraph()`.
+   Visual Basic, TypeScript, COBOL, JCL and PL/I; prose languages without a builder
+   (Markdown, Mathematics) get no `graph*` support — their packs ship no `codeGraph()`.
    *(Superseded for TypeScript by D17.)*
 
 ## D17 — TypeScript code graph: hand-written line scanner, shared model, no IMPORT edges
@@ -308,3 +309,29 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   preflight protects the DocPipe CLI path (`unavailabilityReason` is public API); (−) a
   misconfigured project silently gets no generated documentation — the warning in the hub log
   is the only signal (a project-level warning surface in the UI is deferred).
+
+## D22 — Semantic-graph node selection is a LanguagePack decision, opt-in by default
+
+- **Context:** `SemanticEdgeBuilder` in tibed previously hard-coded which chunks are
+  semantic-graph nodes: a MIME whitelist plus section checks for Java and TypeScript
+  (`classFrame`). Adding COBOL, JCL or PL/I would have required editing tibed — the
+  storage/enrichment engine — for every new language, duplicating language knowledge in the
+  host. Also, Java is split across two packs with the same MIME (chunker half + retriever
+  half), so "look up the one pack for a MIME" would have been order-dependent.
+- **Decision:** `LanguagePack#isSemanticGraphNode(String mimeType, Map<String,String>
+  metadata)` answers the per-chunk question; its default is `false` (a pack and every older
+  plugin compiled against the previous API contributes no node). `LanguagePackRegistry`
+  indexes packs by MIME and exposes `packsForMime(mime)` as a **list**; the builder asks
+  every matching pack and combines the answers with `anyMatch`. Only when no pack claims a
+  MIME does the host fall back to `SourceMimes.DOC_MIMES` (markdown, PDF, plain text —
+  chunked without a pack). Each code pack selects its frame level (Java/TS `classFrame`,
+  COBOL `program`, JCL `job`, PL/I `procedure`); member chunks stay retrieval targets.
+  Metadata keys arrive as raw Lucene field names (`pxchunk_metadata.<key>`), produced via
+  `PxChunk.metadataFieldKey(...)`. kNN window, threshold, `k`, `requireMutual` and gamma
+  remain host configuration (`prjxp.semanticGraph.*`), never pack settings.
+- **Consequences:** (+) tibed holds no language knowledge; a new code pack opts into the
+  semantic graph by overriding one method; (+) older plugin JARs keep loading and simply
+  contribute no nodes (safe default); (+) one shared `SourceMimes` set removes duplicated
+  MIME literals; (−) a new pack that forgets the override is silently absent from the
+  semantic graph — documented as the default trap in the plug-in guide and pinned by
+  golden tests per pack.

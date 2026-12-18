@@ -2,425 +2,224 @@
 
 [![prjxp MCP server](https://glama.ai/mcp/servers/carstenSpraener/prjxp/badges/score.svg)](https://glama.ai/mcp/servers/carstenSpraener/prjxp)
 
-An AI toolset to provide an expert for a Software Project
+**Knowledge means knowing where it lives.**
 
-_More detailed architectural documentation is in the [arc42 README.md](doc/arc42/README.md)_
+prjxp gives LLM coding assistants precise knowledge about *your* project —
+progressive disclosure over context flooding: compact pointers first, graph
+neighbours second, exact source last. No subgraph dumping, no LLM in the index
+path.
 
-## Disclaimer:
+🌐 [Homepage](https://prjxp.spraener.de) · 📊 [Benchmarks](https://prjxp.spraener.de/benchmarks/overview.html) · 💻 [GitHub](https://github.com/carstenSpraener/prjxp) · 🏗 [Architecture (arc42)](doc/arc42/README.md)
 
-$$\{ \langle M \rangle \mid \mathcal{P}(L(M)) = \text{true} \} \text{ is undecidable.}$$
+## 🔍 What makes prjxp different
 
-## 🏗 Modules Overview
+A classic RAG pipeline decides *before* the prompt what is relevant and pours the
+result into the context window — the agent has to live with that guess. prjxp
+inverts the decision: it hands the agent a map and lets it decide *while* it
+explores how much context it actually needs.
 
-### 📦 Chunk-Norris
+The MCP server exposes that as a three-level ladder:
 
-![Gemini_Generated_Image_ufkk1aufkk1aufkk.jpg](doc/images/Gemini_Generated_Image_ufkk1aufkk1aufkk.jpg)
+1. **Pointers — `vectorSearch`, `readChunks`.** Compact references: project, chunk
+   ID, file, score, plus TF-IDF / c-TF-IDF keywords that tell the agent what a hit
+   is about before it reads a single line. Only the chosen IDs are materialised.
+2. **Graph — `graphSearch`, `graphCluster`.** Climb to callers, implementations,
+   AST neighbours or the macro context of a Leiden cluster — on demand.
+3. **Source — `readFile`, `readBySignature`.** Escalate to the complete source of
+   a file, class or method, reconstructed exactly from the structured index.
 
-**Chunk-Norris** is a high-performance chunking framework designed to decompose
-text into structured `PxChunks`. It is built with extensibility at its core,
-allowing you to add specialized chunking logic without modifying the core
-library.
+### Why not just RAG?
 
-#### Data Output: JSONL
+| | Classic RAG | prjxp |
+|---|---|---|
+| Context decision | made once, before the prompt | made by the agent, step by step |
+| Prompt content | retrieved text and subgraphs | pointers that resolve to text |
+| Context window | grows with corpus and graph | grows only with the question |
+| Index path | often LLM-based extraction | deterministic, zero LLM calls |
 
-Chunk-Norris processes documents and outputs the resulting chunks in **JSONL (
-JSON Lines)** format. This ensures:
+The result is a context window that stays small while the answer stays exact:
+the agent reads a signature when a signature is enough, and the full method only
+when it truly has to.
 
-* **Streamability:** Large documents can be processed and read line-by-line.
-* **Compatibility:** Each line is a valid JSON object (`PxChunk`), making it
-  easy to pipe the output into other tools or databases.
+### Example: one question, four calls
 
-#### Extensibility
+A typical session against a small Java project. Every numbered step is a tool
+call the LLM made over MCP; the `→` lines are a shortened view of the result.
 
-**Language Packs** are the primary way to add a programming language: a `LanguagePack`
-bundles everything prjxp needs for one language — the chunking side (files → `PxChunk`s)
-and the retrieval side (a `GoldenRetriever`). Built-in packs (Java) are
-Spring beans inside the engine modules; **TypeScript, Visual Basic, C# and GDScript are
-external packs (plugin JARs)** that are loaded at startup from `./language-packs` into isolating
-class loaders and become visible to chunking, retrieval and the grep language filter
-alike. A pack also declares its chunkable file extensions
-(`LanguagePack#fileExtensions()`); the host unions them and uses that as the default
-`chunoWhiteList` for new and GitHub-imported projects (`bas,cls,cs,frm,gd,java,tex,ts,vb`
-with the shipped packs). The
-`lp-csharp` module is the reference implementation: a C# pack shipped as a standalone
-plugin JAR (own class loader, private ANTLR runtime, no host classes bundled).
-All four plugin packs (`lp-csharp`, `lp-gdscript`, `lp-visualbasic`,
-`lp-typescript`) are code-graph-capable: they ship a `CodeGraphBuilder` that the host
-drives for graph-based re-ranking (Leiden clustering) of their chunks.
+```text
+User: how are login sessions created?
 
-For finer-grained chunking extensions, Chunk-Norris also leverages the classic
-**Java ServiceLoader mechanism**:
+1) vectorSearch(userQuestion="session token creation", project="shop", maxResults=3)
+   → 3 pointers, ~90 tokens
+     AuthService.java:112#1   score 0.91  "...creates a session token after..."
+     SessionToken.java:14#1   score 0.84  "...token value, expiry..."
+     AuthController.java:38#1 score 0.79  "...POST /login..."
 
-1. **Implement the Broker:** Inherit from `AnnotationBasedChunkerBrokerImpl` to
-   define your custom loading logic.
-2. **Annotate Methods:** Within your code, mark the actual chunking methods with
-   the `@Chunker` annotation.
-3. **Register the Service:** Add your factory class to the service
-   configuration file in `META-INF/services/de.spraener.chuno.ChunkerBroker`.
-4. **Automatic Integration:** Once the JAR is present, Chunk-Norris
-   automatically discovers and integrates your new capabilities.
+2) readChunks(project="shop", ids="AuthService.java:112#1")
+   → class frame + field/method signatures, ~400 tokens
+     class AuthService { LoginRepository repo; SessionToken createSession(...) }
 
-👉 Full plugin contract: [doc/LanguagePack_Plugin_Guide.md](doc/LanguagePack_Plugin_Guide.md)
+3) graphSearch(question="createSession", project="shop", mode="bfs", depth=1)
+   → typed neighbours, ~150 tokens
+     AuthController.login → CALL → AuthService.createSession
+     AuthService.createSession → FIELD → LoginRepository
 
-#### Intelligent Selection Logic
+4) readBySignature(method="createSession",
+                   container="de.spraener.shop.auth.AuthService",
+                   project="shop", maxBodies=1)
+   → javadoc + the complete method body, ~250 tokens
 
-You don't need to manually select a chunker. Chunk-Norris automatically
-identifies the best tool for the job:
+Answer: three sentences about login, one code reference, no guessing.
+Context read: ~900 tokens. A "dump the subgraph" pipeline sends 40–90k.
+```
 
-* It scans all registered `ChunkerFactories` at runtime.
-* For any given file type, it selects the Chunker that declares the **highest
-  Priority** for that specific format.
+The agent never asked prjxp "give me everything about auth". It asked four
+narrow questions, each answered with the next rung of the ladder — and it stops
+climbing as soon as the answer is certain.
 
----
+### The tools on the ladder
 
-### 📦 Tibed
+All 16 MCP tools, grouped by what they answer. Every tool is project-scoped and
+respects a token budget; nothing returns an unbounded result.
 
-![Gemini_Generated_Image_hcv7uahcv7uahcv7.jpg](doc/images/Gemini_Generated_Image_hcv7uahcv7uahcv7.jpg)
-**Tibed** is a batch-oriented embedding engine that serves as the bridge between
-raw chunks and searchable vectors.
+| Rung | Tools | Use it for |
+|---|---|---|
+| Discover | `listProjects`, `vectorSearch`, `grep`, `listFiles`, `listConfig` | *Where is this?* — concept, identifier, file path, configuration key |
+| Read | `readChunks`, `readFile`, `readBySignature` | *What exactly does it say?* — a chunk, a file range, one symbol |
+| Code graph | `graphFile`, `graphNode`, `graphSearch`, `graphCluster`, `graphClusterOverview` | *What is it wired to?* — imports, inheritance, calls, clusters |
+| Semantic graph | `semanticGraphOverview`, `semanticGraphCluster`, `semanticGraphNode` | *What belongs together?* — docs and code across community boundaries |
 
-* **Input:** It consumes the **JSONL** output generated by Chunk-Norris.
-* **Metadata Persistence:** Tibed processes each entry as a `PxChunk`. All
-  attributes and metadata associated with the chunks are automatically mapped
-  and stored within **Lucene**.
-* **Compatibility:** By preserving the structured metadata, Tibed ensures that
-  the data remains fully compatible with the retrieval logic of *
-  *Golden-Retriever**.
-* **Per-project models:** every project is embedded with the model its
-  `prjxp.yaml` declares (default: the global `prjxp.embedding` model), and the
-  model is recorded with the index. If a project is reconfigured for a different
-  model, the hub blocks its search until it is fully reindexed — a project's
-  documents and queries always share one vector space.
+The intended path is one tool per rung, not one tool that returns everything. The
+full generated reference lives in [mcp-server](mcp-server/README.md).
 
-### 📦 Golden-Retriever
+## 🎯 What it is for — and what it is not
 
-![Gemini_Generated_Image_pfnodopfnodopfno.jpg](doc/images/Gemini_Generated_Image_pfnodopfnodopfno.jpg)
+**prjxp is built for**
 
-**Golden-Retriever** serves as the core RAG (Retrieval-Augmented Generation)
-engine. Unlike simple vector-search tools, it implements a sophisticated
-enrichment and filtering pipeline to ensure high-quality context for the LLM.
+- grown codebases that outgrow a single prompt: many modules, several repos, a hub;
+- legacy languages (COBOL, PL/I, JCL, Visual Basic, plus C#, TypeScript and
+  GDScript) where structural cues matter more than trendy tooling;
+- **context dilution as the risk, not the window size:** long prompts padded with
+  irrelevant code or whole subgraphs invite *lost in the middle* and hallucination
+  even in large windows — focused excerpts keep attention on the code that matters;
+- **local and resource-constrained setups:** for local models or tight
+  token/latency budgets, every superfluous token costs speed, memory or quality;
+- answers that must cite real source instead of a plausible summary.
 
-#### Specialized JavaCodeRetriever
+**prjxp is not meant for**
 
-Retrievers are provided **per language** through Language Packs (Java built-in;
-TypeScript via the `lp-typescript` plugin, Visual Basic via the `lp-visualbasic` plugin,
-C# via the `lp-csharp` plugin, GDScript via the `lp-gdscript` plugin). At its heart, the module
-features a specialized `JavaCodeRetriever` designed for
-technical analysis:
+- a project small enough to hold in one or two files;
+- exact-string lookups where you already know the file — plain `grep` and file
+  reading are faster and simpler;
+- raw content search without structure: there is no graph, no chunk contract, no
+  ladder to climb.
 
-* **Context Enrichment:** When a `PxChunk` with the mime-type `text/x-java-code`
-  is matched, the retriever reconstructs an abstract description of the affected
-  class.
-* **Data Synthesis:** It merges retrieved chunks with additional data from the
-  database into a meaningful **Context Enrichment**, while intelligently
-  deduplicating overlapping information.
+prjxp does not replace the file system — it is what the agent uses once reading
+everything has become the expensive option.
 
-#### Forest of Trees & Veto System
+## 🚀 Quick Start
 
-To handle complex queries where multiple vector hits might refer to different
-parts of a system, Golden-Retriever manages a **"Forest of Trees"**:
+The shortest path to a running instance is Docker Compose. You need:
 
-* **Tree Management:** Since multiple hits can result in several distinct
-  logical structures (trees), the module manages them collectively as a forest.
-* **Granular Enrichment:** For each individual tree, a specific Context
-  Enrichment is generated.
-* **Veto Mechanism:** To maintain high data quality, each enrichment is passed
-  through a **Veto System**. This allows specialized filters to reject "noise"
-  or irrelevant trees before they reach the LLM, ensuring only precise and
-  relevant information is used for final generation.
-
-### 📦 prjxp-common
-
-![Gemini_Generated_Image_1yo3qp1yo3qp1yo3.jpg](doc/images/Gemini_Generated_Image_1yo3qp1yo3qp1yo3.jpg)
-The **prjxp-common** module provides the foundational data structures and
-utilities shared across the entire ecosystem. Its primary purpose is to maintain
-data integrity and structural relationships between chunks.
-
-#### The PxChunk Core
-
-The central entity is the `PxChunk`, which is much more than a simple text
-fragment. It is designed for structural reconstruction:
-
-* **Logical Identity:** Chunks belonging to the same logical unit (e.g., a
-  single long method) share the same **ID**. This allows **Golden-Retriever** to
-  perfectly reconstruct the original source code, even if it was split across
-  multiple entries.
-* **Hierarchical Metadata:** By utilizing metadata fields like `parent`, the
-  system can reconstruct complex tree structures from flat database hits.
-* **Vector References:** Each `PxChunk` can store a `reference` (e.g., Fully
-  Qualified Class Name and method signature). This provides the vectorization
-  process with the necessary context regarding where the chunk logically belongs
-  in the codebase.
-
-#### Structural Utilities
-
-The module includes essential utilities to handle the lifecycle of these chunks:
-
-* **Decomposition:** Tools to split long text blocks into a sequence of
-  `PxChunks` while maintaining their logical links.
-* **Recomposition:** Logic to merge a list of `PxChunks` with the same ID back
-  into a coherent, original text block.
-
-### 📦 mcp-server
-
-The runtime: a Spring AI **MCP server** (streamable HTTP) exposing the three-level
-search ladder (`vectorSearch`, `grep`, `readFile`, `readBySignature`, …) plus a REST
-API and a web UI. In **hub mode** it hosts the whole pipeline in-process (chunk-norris
-+ tibed as beans) and serves any number of projects from one shared, project-stamped
-Lucene index.
-
-### 📦 lucene-store
-
-The file-based **Lucene** index: vector (KNN) + full-text + index search in one
-place, exposed as a Spring auto-configuration. Single-writer, project-scoped queries.
-
-### 📦 docpipe
-
-The documentation pipeline: `.dp/documents.json` jobs → Handlebars prompt templates
-(resolvers: `gr` enrichment, `source-dump`, `groovy`, `mcp-project`, …) → LLM → output
-files. The LLM can call the prjxp MCP tools over HTTP while generating.
-
-### 📦 lp-csharp *(standalone)*
-
-The **C# Language Pack** plugin: a standalone Gradle project (not part of the root
-build) that bundles a C# parser (ANTLR), a structural chunker and a retriever as a
-loadable plugin JAR (`lp-csharp-plugin.jar`). It depends on `prjxp-common` from the
-local Maven repository and is loaded by the host into its own class loader at startup.
-
-### 📦 lp-gdscript *(standalone)*
-
-The **GDScript Language Pack** plugin: a standalone Gradle project (not part of the
-root build) that bundles a line/indentation-based chunker, a retriever, a file-view
-provider and a code graph as a loadable plugin JAR (`lp-gdscript-plugin.jar`). It
-depends on `prjxp-common` from the local Maven repository and is loaded by the host
-into its own class loader at startup.
-
-### 📦 lp-visualbasic *(standalone)*
-
-The **Visual Basic Language Pack** plugin: a standalone Gradle project (not part of the
-root build) that bundles a line/regex-based chunker, a retriever, a file-view provider
-and a code graph as a loadable plugin JAR (`lp-visualbasic-plugin.jar`). It depends on
-`prjxp-common` from the local Maven repository and is loaded by the host into its own
-class loader at startup.
-
-### 📦 lp-typescript *(standalone)*
-
-The **TypeScript Language Pack** plugin: a standalone Gradle project (not part of the
-root build) that bundles a regex-based chunker, a retriever, a file-view provider and a
-code graph as a loadable plugin JAR (`lp-typescript-plugin.jar`). It depends on
-`prjxp-common` from the local Maven repository and is loaded by the host into its own
-class loader at startup.
-
----
-
-## 🚀 Deployment
-
-prjxp ships as a single Docker image. Embeddings run against an external
-OpenAI-compatible endpoint (LM Studio, OpenAI, AOAI, Ollama, TEI, …) — the
-application never runs neural inference itself.
-
-Prebuilt multi-arch images (`linux/amd64`, `linux/arm64`) are published to the
-GitHub Container Registry on every release tag (`v*`):
+- **Docker** with Compose;
+- an **OpenAI-compatible embedding endpoint** (LM Studio, Ollama, TEI, OpenAI,
+  AOAI, …) — prjxp never runs neural inference itself;
+- a chat model is only needed for the optional hub chat and documentation features.
 
 ```bash
+git clone https://github.com/carstenSpraener/prjxp.git
+cd prjxp
+cp .env.example .env         # set EMBEDDING_API_BASE_URL / EMBEDDING_MODEL_NAME if needed
 docker compose pull && docker compose up -d
 ```
 
+Then open the **setup wizard** at <http://localhost/prjxp/> and point it at your
+embedding endpoint. The **MCP server** is available at
+<http://localhost:7007/mcp>; register that URL in your MCP client (opencode,
+GitHub Copilot, Kiro, …). Projects can be imported as a tar archive, by GitHub URL
+or as mounted live directories — see
+[doc/Docker_Compose_Installation_Guide.md](doc/Docker_Compose_Installation_Guide.md).
+
 Pin a release with `PRJXP_VERSION=v0.9.0` in `.env` (default: `latest`). Without
-registry access the compose file still supports local builds via
-`docker compose build`.
+registry access, `docker compose build` builds the images locally.
 
-Two deployment modes are available:
+### Other ways to start
 
-### Single Project — one container per project
-
-The `./prjxp` control script manages the full pipeline (chunk → embed → hub)
-for one project:
+**Single project with the control script** — one container per project, chunk,
+embed and serve in one command (needs the embedding endpoint in `.env`):
 
 ```bash
-./prjxp /path/to/your-project mcp    # chunk + embed + hub — serves the MCP server on :7007
+./prjxp /path/to/your-project mcp    # chunk + embed + hub — MCP on :7007
 ```
 
-👉 Full setup: [doc/Docker_Setup_Guide.md](doc/Docker_Setup_Guide.md)
+👉 [doc/Docker_Setup_Guide.md](doc/Docker_Setup_Guide.md)
 
-### Multi-Project Hub — one container, many projects
-
-A long-running hub serves **any number of projects added at runtime**.
-Drop a tar archive into the import directory — it is extracted, registered,
-chunked and embedded automatically (in-process):
-
-```bash
-docker compose up -d hub                        # starts the hub on :7008
-tar czf import/my-project.tar my-project/       # triggers the import
-```
-
-Alternatively, mount a directory of live projects and drop a `prjxp.yaml` marker
-into any project — it is embedded in place (no tar needed) and refreshed with
-`POST /prjxp/projects/{name}/reindex`. A `.prjxp-exclude` marker file has the
-opposite effect: it makes the hub ignore that directory (and its whole subtree)
-entirely — handy for pruning huge non-project folders (e.g. old VCS branches)
-out of the recursive scan. **Tip:** mount the narrowest possible directory as
-`./import` — a broad mount (e.g. an entire projects drive) forces every poll to
-recursively walk *all* sibling repos, which can make discovery take minutes or
-longer; `prjxp.hub.scan-max-depth` caps this as a safety net.
-
-Projects appear in the web UI (`http://localhost:7008/`) with their lifecycle
-status — `importing → chunking → embedding → ready` — and are only searchable
-once ready. The reindex bar additionally reports an `enriching` phase (semantic
-graph + signatures) between the index swap and `ready`. Remove a project with
-`DELETE /prjxp/projects/{name}`.
-
-👉 Details: [doc/Docker_Setup_Guide.md — Multi-Project Hub](doc/Docker_Setup_Guide.md#multi-project-hub-one-container-many-projects)
-
-### Standalone Distribution (no Docker)
-
-`distHub` packages the hub and the web UI as a copyable program. The Docker
-setup is unaffected.
+**Standalone distribution (no Docker)** — Java 21 required:
 
 ```bash
 ./gradlew distHub        # -> build/dist/hub/
 ./gradlew distHubZip     # -> build/dist/prjxp-hub-<version>.zip
+cd build/dist/hub && ./start.sh      # UI: http://localhost:7007/prjxp/
 ```
 
-`distHub` depends on `syncLanguagePacks`, which rebuilds the five plugin JARs against the
-current `prjxp-common` and refreshes `./language-packs` first — a distribution can therefore
-never ship plugin JARs that predate a host-API change (e.g. `LanguagePack#fileExtensions()`).
+The hub serves the UI itself under `/prjxp/`. `application.yaml` and `.env` live
+next to the JAR and are writable, so the setup wizard persists its values there.
+`distHub` also rebuilds the plugin JARs into `language-packs/` and bundles the
+production Angular build and the in-app docs.
 
-The result contains the fat JAR, the production Angular build, the in-app docs,
-the language-pack plugin JARs and the start scripts:
+## 🏗 How it works
 
-```
-build/dist/hub/
-  prjxp-hub.jar
-  frontend/browser/
-  doc/
-  language-packs/
-  application.yaml
-  .env.example
-  start.sh
-  start.cmd
-```
+![prjxp hub overview](doc/images/Overview.png)
 
-Start it with the generated script (Java 21 required):
+One hub container serves any number of projects from one shared, project-stamped
+Lucene index:
 
-```bash
-cd build/dist/hub
-./start.sh                       # UI: http://localhost:7007/prjxp/
-SERVER_PORT=7010 ./start.sh      # parallel instance on another port
-```
+1. **[Chunk-Norris](chunk-norris/README.md)** decomposes sources and documents into
+   structured `PxChunk`s and writes JSONL.
+2. **[Tibed](tibed/README.md)** embeds each project with the model its `prjxp.yaml`
+   declares, stores the chunks with all metadata, and builds the semantic graph and
+   signature index.
+3. **[Golden-Retriever](golden-retriever/README.md)** turns store hits into the
+   progressive-disclosure ladder: ranking, dual-graph enrichment, context budgets.
+4. **[mcp-server](mcp-server/README.md)** hosts the pipeline in hub mode and exposes
+   the MCP tools, the REST API and the web UI.
 
-The hub serves the UI itself under `/prjxp/`; the scripts pass
-`--prjxp.ui.dist-dir`, so the static assets are read from `frontend/browser`.
-Without that property (i.e. in the Docker stack) the hub does not serve the UI.
-`application.yaml` and `.env` live next to the JAR and are writable, so the
-setup wizard persists its values there; relative paths (Lucene index, imports)
-resolve against the distribution directory. The default embedding endpoint is
-the local OpenAI-compatible `http://localhost:11434/v1` and can be changed in
-the wizard or via the variables in `.env.example`.
+Supporting modules: **[prjxp-common](prjxp-common/README.md)** (shared `PxChunk`
+model and language-pack contract), **[lucene-store](lucene-store/README.md)**
+(vector + full-text index), **[docpipe](docpipe/README.md)** (LLM documentation
+pipeline), **[mcp-proxy](mcp-proxy/README.md)** (stdio → HTTP bridge for agents
+that require HTTPS) and the **[frontend](frontend/README.md)** (Angular dashboard).
 
-`distHub` runs `npm ci` automatically when `frontend/node_modules` is missing.
+## 🧩 Language Packs
+
+A `LanguagePack` bundles everything prjxp needs for one language: chunker,
+retriever, file extensions, and — where supported — a code graph that feeds
+Leiden-based re-ranking. Java is built in as Spring beans; every other language
+ships as an **external pack (plugin JAR)** in [`./language-packs`](language-packs)
+and is loaded at startup into isolating class loaders. That directory is the source
+of truth: a dropped-in pack is available without a code change, and a pack also
+declares the file extensions used as the default whitelist for new projects.
+
+Available packs: [C#](lp-csharp/README.md), [GDScript](lp-gdscript/README.md),
+[Visual Basic](lp-visualbasic/README.md),
+[TypeScript](lp-typescript/README.md),
+[Mathematics](lp-mathematics/README.md), [COBOL](lp-cobol/README.md),
+[JCL](lp-jcl/README.md) and [PL/I](lp-pl1/README.md).
+
+👉 Full plugin contract: [doc/LanguagePack_Plugin_Guide.md](doc/LanguagePack_Plugin_Guide.md)
+
+## 📚 Where to go next
+
+| Topic | Where |
+|---|---|
+| Deployment, hub operations, environment | [Docker Compose Guide](doc/Docker_Compose_Installation_Guide.md) · [Docker Setup Guide](doc/Docker_Setup_Guide.md) |
+| MCP tools and REST API | [mcp-server/README.md](mcp-server/README.md) |
+| Architecture and design decisions | [doc/arc42/README.md](doc/arc42/README.md) |
+| Writing a language pack | [doc/LanguagePack_Plugin_Guide.md](doc/LanguagePack_Plugin_Guide.md) |
+| Benchmarks and comparison with classic RAG | [Benchmarks](https://prjxp.spraener.de/benchmarks/overview.html) · [doc/comparison](doc/comparison) |
 
 ---
 
-## 🤠 Fun Fact: The Documentation Paradox
-
-You might notice that **prjxp** has absolutely zero manual Javadoc. This is a
-deliberate architectural decision.
-
-> "Chunk Norris doesn't need documentation. Chunk Norris **is** the source of
-> it!"
-
-**Chunk-Norris now documents itself.** By utilizing its own specialized
-`JavaCodeRetriever` and enrichment pipeline, the framework generates its own
-technical documentation. It doesn't just process code; it understands its own
-soul.
-
-![Gemini_Generated_Image_5ur0bs5ur0bs5ur0.jpg](doc/images/Gemini_Generated_Image_5ur0bs5ur0bs5ur0.jpg)
-**Documentation is a generation task, not a manual one.**
-
----
-
-## 🔌 MCP Tool Integration for docpipe (HTTP Transport)
-
-Starting with **LangChain4j MCP 1.21.0-beta31**, docpipe's LLM can use the prjxp MCP
-server over **Streamable HTTP** to query embedded project information during documentation
-generation. The LLM autonomously calls tools like `vectorSearch`, `grep`, `readFile`, and
-`readBySignature` — all transparently inside the existing `String chat(String)` contract.
-
-**Configuration:**
-```yaml
-prjxp:
-  mcp-servers:
-    - name: "prjxp-search"
-      type: "http"
-      url: "${PRJXP_MCP_URL:http://localhost:7007/mcp}"
-      defaultProject: "prjxp"
-```
-
-**Prompt template usage:**
-```handlebars
-{{mcp-project project="prjxp"}}
-
-Erstelle eine Architektur-Dokumentation. Nutze die Suchwerkzeuge, um
-Informationen über die Module und ihre Abhängigkeiten zu finden.
-```
-
-The `McPEnablingKIChatDecorator` wraps the LLM in a LangChain4j `AiServices` agent with
-MCP tools. A system prompt tells the LLM about available tools and the active project name.
-The `mcp-project` Handlebars helper injects explicit project context into prompt templates.
-
----
-
-## 🌉 MCP Proxy — stdio → streamable-http Bridge
-
-Some AI agents (e.g. **Kiro**) require **HTTPS** for streamable-http transport and
-reject self-signed certificates. The **mcp-proxy** module solves this by running as a
-plain Java process that bridges **stdio** (what the agent expects) to **streamable-http**
-(what the mcp-server provides).
-
-### Architecture
-
-```
-Agent (stdio) ──stdin/stdout──> java -jar mcp-proxy-all.jar ──HTTP──> http://localhost:7007/mcp
-```
-
-The proxy is a **transparent JSON-RPC relay**: it reads newline-delimited messages from
-stdin, forwards them as HTTP POST to the upstream MCP server, and relays responses back
-to stdout. All logs go to stderr only.
-
-### Usage
-
-```bash
-java -jar mcp-proxy/build/libs/mcp-proxy-all.jar \
-  --server-url http://localhost:7007/mcp \
-  [--timeout-seconds 300]
-```
-
-### Agent Configuration (Kiro example)
-
-```json
-{
-  "mcpServers": {
-    "prjxp": {
-      "command": "java",
-      "args": [
-        "-jar", "/path/to/mcp-proxy-all.jar",
-        "--server-url", "http://localhost:7007/mcp"
-      ]
-    }
-  }
-}
-```
-
-### Build
-
-```bash
-./gradlew :mcp-proxy:shadowJar   # produces mcp-proxy-all.jar
-```
-
-The proxy is a **plain Java** application — no Spring Boot, no web server.
-Startup time < 200 ms, JAR size ~2–3 MB.
-
----
-_This README was generated with Gemini – based on code documented by
-Chunk-Norris._
+> **Disclaimer, in passing:** $\{ \langle M \rangle \mid \mathcal{P}(L(M)) = \text{true} \}$
+> is undecidable. prjxp therefore never claims to decide what your program does —
+> it only knows where to look.
