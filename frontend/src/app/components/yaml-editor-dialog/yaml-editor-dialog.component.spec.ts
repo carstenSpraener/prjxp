@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { YamlEditorDialogComponent } from './yaml-editor-dialog.component';
 import { ProjectInfo } from '../../models/project-info.model';
 import { PrjxpYamlConfig, DEFAULT_YAML_CONFIG } from '../../models/prjxp-yaml-config.model';
+import { GlobalsService } from '../../services/globals.service';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
 
 describe('YamlEditorDialogComponent', () => {
@@ -14,9 +16,17 @@ describe('YamlEditorDialogComponent', () => {
     kind: 'LIVE'
   };
 
+  // Stub for the global embedding config; the component only reads `modelName` from it.
+  const mockGlobalsService = {
+    getEmbeddingConfig: () => of({ modelName: 'global-model-x' })
+  } as unknown as GlobalsService;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [YamlEditorDialogComponent]
+      imports: [YamlEditorDialogComponent],
+      providers: [
+        { provide: GlobalsService, useValue: mockGlobalsService }
+      ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(YamlEditorDialogComponent);
@@ -236,5 +246,129 @@ describe('YamlEditorDialogComponent', () => {
 
     const emittedConfig: PrjxpYamlConfig = saveSpy.mock.calls[0][0];
     expect(emittedConfig.embedDependencies).toBe(false);
+  });
+
+  // ------------------------------------------------------------------ embedding profile
+
+  it('a project without a declared model uses the global embedding configuration', () => {
+    component.projectToEdit = mockProject;
+
+    expect(component.form.get('useGlobalEmbedding')?.value).toBe(true);
+    expect(component.form.get('embeddingModel')?.disabled).toBe(true);
+  });
+
+  it('a project with a declared model enables the embedding fields', () => {
+    component.projectToEdit = {
+      ...mockProject,
+      embeddingModelDeclared: 'text-embedding-bge-m3',
+      embeddingDimensionDeclared: 1024,
+      embeddingQueryPromptDeclared: ''
+    };
+
+    expect(component.form.get('useGlobalEmbedding')?.value).toBe(false);
+    expect(component.form.get('embeddingModel')?.disabled).toBe(false);
+    expect(component.form.get('embeddingModel')?.value).toBe('text-embedding-bge-m3');
+    // "" is a real value and must not fall back to a global prompt
+    expect(component.form.get('embeddingQueryPrompt')?.value).toBe('');
+  });
+
+  it('switching to "use global" emits no embedding fields at all', () => {
+    component.projectToEdit = { ...mockProject, embeddingModelDeclared: 'own-model' };
+    const saveSpy = vi.fn();
+    component.save.subscribe(saveSpy);
+
+    component.form.patchValue({ useGlobalEmbedding: true });
+    component.onSave();
+
+    const emitted: PrjxpYamlConfig = saveSpy.mock.calls[0][0];
+    expect(emitted.embeddingModel).toBeUndefined();
+    expect(emitted.embeddingQueryPrompt).toBeUndefined();
+  });
+
+  it('a declared profile is emitted including the empty query prompt', () => {
+    component.projectToEdit = mockProject;
+    const saveSpy = vi.fn();
+    component.save.subscribe(saveSpy);
+
+    component.form.patchValue({
+      useGlobalEmbedding: false,
+      embeddingModel: 'text-embedding-bge-m3',
+      embeddingType: 'OPEN_AI',
+      embeddingDimension: 1024,
+      embeddingQueryPrompt: ''
+    });
+    component.onSave();
+
+    const emitted: PrjxpYamlConfig = saveSpy.mock.calls[0][0];
+    expect(emitted.embeddingModel).toBe('text-embedding-bge-m3');
+    expect(emitted.embeddingDimension).toBe(1024);
+    expect(emitted.embeddingQueryPrompt).toBe('');
+  });
+
+  it('a declared model is required when the global configuration is not used', () => {
+    component.projectToEdit = mockProject;
+
+    component.form.patchValue({ useGlobalEmbedding: false });
+    component.form.patchValue({ embeddingModel: '' });
+    expect(component.form.get('embeddingModel')?.valid).toBe(false);
+
+    component.form.patchValue({ embeddingModel: 'some-model' });
+    expect(component.form.get('embeddingModel')?.valid).toBe(true);
+  });
+
+  it('reports a dimension that cannot fit the shared index', () => {
+    component.indexDimension = 1024;
+    component.projectToEdit = mockProject;
+
+    component.form.patchValue({ useGlobalEmbedding: false, embeddingModel: 'm', embeddingDimension: 768 });
+    expect(component.dimensionMismatch()).toBe(true);
+
+    component.form.patchValue({ embeddingDimension: 1024 });
+    expect(component.dimensionMismatch()).toBe(false);
+  });
+
+  // ------------------------------------------------------------------ poll re-patch guard (Bug 1)
+
+  it('re-polling the same project must not revert unsaved user edits', () => {
+    component.projectToEdit = { ...mockProject };   // useGlobal=true, embeddingModel=''
+    // the user unchecks "use global" → embeddingModel is prefilled from the global model
+    component.form.get('useGlobalEmbedding')?.setValue(false);
+    expect(component.form.get('useGlobalEmbedding')?.value).toBe(false);
+    expect(component.form.get('embeddingModel')?.value).toBe('global-model-x');
+
+    // a NEW object with the SAME name arrives (the 10 s poll) — must be ignored
+    component.projectToEdit = { ...mockProject, embeddingCount: 999 };
+    expect(component.form.get('useGlobalEmbedding')?.value).toBe(false);
+    expect(component.form.get('embeddingModel')?.value).toBe('global-model-x');
+  });
+
+  it('a different project name re-patches the form', () => {
+    component.projectToEdit = { ...mockProject };   // name 'existing-project'
+    component.form.get('useGlobalEmbedding')?.setValue(false);
+    expect(component.form.get('embeddingModel')?.value).toBe('global-model-x');
+
+    component.projectToEdit = {
+      name: 'other-project', status: 'READY', kind: 'LIVE',
+      embeddingModelDeclared: 'other-model'
+    };
+    expect(component.form.get('name')?.value).toBe('other-project');
+    expect(component.form.get('embeddingModel')?.value).toBe('other-model');
+    expect(component.form.get('useGlobalEmbedding')?.value).toBe(false);
+  });
+
+  // ------------------------------------------------------------------ global embedding model (Bug 2)
+
+  it('the model placeholder reflects the global embedding model', () => {
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('#embeddingModel');
+    expect(input.getAttribute('placeholder')).toBe('global-model-x');
+  });
+
+  it('unchecking useGlobalEmbedding prefills an empty embeddingModel from the global model', () => {
+    component.projectToEdit = { ...mockProject };   // useGlobal=true, embeddingModel=''
+    expect(component.form.get('embeddingModel')?.value).toBe('');
+
+    component.form.get('useGlobalEmbedding')?.setValue(false);
+    expect(component.form.get('embeddingModel')?.value).toBe('global-model-x');
   });
 });

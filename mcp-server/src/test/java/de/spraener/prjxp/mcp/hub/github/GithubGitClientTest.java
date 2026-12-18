@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -138,8 +140,10 @@ class GithubGitClientTest {
 
         clientWith(fakeGit, 30).clone(URL, targetDir, "ghp_secret123");
 
+        String basic = Base64.getEncoder().encodeToString(
+                "x-access-token:ghp_secret123".getBytes(StandardCharsets.UTF_8));
         assertThat(logLines(logFile)).containsExactly(
-                "-c http.extraheader=Authorization: Bearer ghp_secret123 clone --depth 1 -- " + URL + " " + targetDir);
+                "-c http.extraheader=Authorization: Basic " + basic + " clone --depth 1 -- " + URL + " " + targetDir);
     }
 
     @Test
@@ -174,8 +178,10 @@ class GithubGitClientTest {
 
         clientWith(fakeGit, 30).pull(dir, "ghp_secret123");
 
+        String basic = Base64.getEncoder().encodeToString(
+                "x-access-token:ghp_secret123".getBytes(StandardCharsets.UTF_8));
         assertThat(logLines(logFile)).containsExactly(
-                "-c http.extraheader=Authorization: Bearer ghp_secret123 -C " + dir + " pull --ff-only");
+                "-c http.extraheader=Authorization: Basic " + basic + " -C " + dir + " pull --ff-only");
     }
 
     @Test

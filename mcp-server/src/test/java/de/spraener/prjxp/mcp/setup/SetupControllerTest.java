@@ -19,6 +19,7 @@ class SetupControllerTest {
     @TempDir Path directory;
     SetupPersistenceService persistence;
     SetupModelTestService tests;
+    EmbeddingModelDiscoveryService discovery;
     MockMvc mvc;
 
     @BeforeEach
@@ -30,7 +31,8 @@ class SetupControllerTest {
         when(supplier.canProvide(any())).thenReturn(true);
         persistence = spy(new SetupPersistenceService(store, new SetupTestEvidenceService(), List.of(supplier)));
         tests = mock(SetupModelTestService.class);
-        mvc = MockMvcBuilders.standaloneSetup(new SetupController(persistence, tests))
+        discovery = mock(EmbeddingModelDiscoveryService.class);
+        mvc = MockMvcBuilders.standaloneSetup(new SetupController(persistence, tests, discovery))
                 .setControllerAdvice(new SetupExceptionAdvice()).build();
     }
 
@@ -42,6 +44,21 @@ class SetupControllerTest {
                 .andExpect(jsonPath("$.embedding.apiKey").value("********"))
                 .andExpect(jsonPath("$.status.configVersion").isString());
         verifyNoInteractions(tests);
+    }
+
+    @Test
+    void listsEmbeddingModelsWithoutTouchingTheSavedConfiguration() throws Exception {
+        when(discovery.list("OLLAMA", "http://localhost:11434"))
+                .thenReturn(new EmbeddingModelCatalog("OLLAMA", "http://localhost:11434", List.of("a", "b")));
+        mvc.perform(get("/api/setup/embedding-models")
+                        .param("type", "OLLAMA").param("apiBaseURL", "http://localhost:11434"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("OLLAMA"))
+                .andExpect(jsonPath("$.models[0]").value("a"))
+                .andExpect(jsonPath("$.models[1]").value("b"));
+        mvc.perform(get("/api/setup/embedding-models").param("type", "OLLAMA"))
+                .andExpect(status().isBadRequest());
+        verify(discovery).list("OLLAMA", "http://localhost:11434");
     }
 
     @Test

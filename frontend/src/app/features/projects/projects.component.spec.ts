@@ -8,6 +8,8 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { ReactiveFormsModule } from '@angular/forms';
+import { By } from '@angular/platform-browser';
+import { GithubImportDialogComponent } from '../../components/github-import-dialog/github-import-dialog.component';
 
 describe('ProjectsComponent', () => {
   let component: ProjectsComponent;
@@ -211,6 +213,7 @@ describe('ProjectsComponent', () => {
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'CHUNKING' })).toBe(true);
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'EMBEDDING' })).toBe(true);
     expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'IMPORTING' })).toBe(true);
+    expect(component.isReindexActive({ name: 'x', status: 'READY', reindexStatus: 'ENRICHING' })).toBe(true);
   });
 
   it('isReindexActive() should return false for idle/finished statuses', () => {
@@ -234,6 +237,32 @@ describe('ProjectsComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.project-item .progress-bar-fill')).toBeNull();
+  });
+
+  it('reindexPhaseLabel() should return the label for each active phase', () => {
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'CHUNKING' })).toBe('Creating chunks…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'EMBEDDING' })).toBe('Creating embeddings…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'IMPORTING' })).toBe('Importing into index…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'ENRICHING' })).toBe('Building semantic graph…');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'DOCPIPE' })).toBe('Generating documentation…');
+  });
+
+  it('reindexPhaseLabel() should return an empty string for inactive statuses', () => {
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'IDLE' })).toBe('');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY', reindexStatus: 'COMPLETE' })).toBe('');
+    expect(component.reindexPhaseLabel({ name: 'x', status: 'READY' })).toBe('');
+  });
+
+  it('should render the phase label in the list for an ENRICHING project', () => {
+    component.projects.set([{ name: 'project-a', status: 'READY', reindexStatus: 'ENRICHING', reindexProgress: 42 }]);
+    fixture.detectChanges();
+
+    const phase = fixture.nativeElement.querySelector('.project-item .progress-phase');
+    expect(phase).not.toBeNull();
+    expect(phase.textContent).toBe('Building semantic graph…');
+    // the percentage text stays
+    const fill = fixture.nativeElement.querySelector('.project-item .progress-bar-fill');
+    expect(fill.style.width).toBe('42%');
   });
 
   it('loadProjects() should resume polling for projects with an active reindex', () => {
@@ -358,6 +387,53 @@ describe('ProjectsComponent', () => {
     );
   });
 
+  // ------------------------------------------------------------------ embedding profile
+
+  it('onYamlSave() sends the whole embedding profile when a model is declared', () => {
+    const config: PrjxpYamlConfig = {
+      name: 'project-a',
+      embeddingModel: 'text-embedding-bge-m3',
+      embeddingType: 'OPEN_AI',
+      embeddingDimension: 1024,
+      embeddingQueryPrompt: ''
+    };
+
+    component.onYamlSave(config);
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({
+        embeddingModel: 'text-embedding-bge-m3',
+        embeddingType: 'OPEN_AI',
+        embeddingDimension: 1024,
+        embeddingQueryPrompt: ''
+      })
+    );
+  });
+
+  it('onYamlSave() sends no embedding fields when the project inherits the global model', () => {
+    const config: PrjxpYamlConfig = { name: 'project-b' };
+
+    component.onYamlSave(config);
+
+    const payload = mockService.updateProject.mock.calls.at(-1)[1];
+    expect('embeddingModel' in payload).toBe(false);
+    expect('embeddingQueryPrompt' in payload).toBe(false);
+  });
+
+  it('onYamlSave() drops an existing override when switched back to the global model', () => {
+    component.projects.set([
+      { name: 'project-a', status: 'READY', embeddingModelDeclared: 'own-model' }
+    ]);
+
+    component.onYamlSave({ name: 'project-a' });
+
+    expect(mockService.updateProject).toHaveBeenCalledWith(
+      'project-a',
+      expect.objectContaining({ embeddingModel: '' })
+    );
+  });
+
   // ------------------------------------------------------------------ GitHub import / update flow (Phase 04)
 
   it('onImportGithubClick() should open the import dialog', () => {
@@ -440,8 +516,32 @@ describe('ProjectsComponent', () => {
     expect(component.showGithubImport()).toBe(true);   // stays open — retryable
   });
 
-  it('onGithubImportClose() should hide the dialog, reset the status and stop the poll', () => {
+  it('onImportGithub() should fire exactly once when the native form submit event bubbles', () => {
     vi.useFakeTimers();
+    try {
+      component.showGithubImport.set(true);
+      fixture.detectChanges();
+
+      const dialogDebug = fixture.debugElement.query(By.directive(GithubImportDialogComponent));
+      const dialog: GithubImportDialogComponent = dialogDebug.componentInstance;
+      dialog.form.patchValue({ url: 'https://github.com/foo/bar.git' });
+      fixture.detectChanges();
+
+      const form = dialogDebug.nativeElement.querySelector('form') as HTMLFormElement;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+
+      // Regression: when the output was named "submit", the native form submit event reached
+      // the parent binding as a second call with a plain Event, so a valid URL produced a
+      // bogus "Repository URL is required" 400 on top of the running import.
+      expect(mockService.importGithub).toHaveBeenCalledTimes(1);
+      expect(mockService.importGithub).toHaveBeenCalledWith('https://github.com/foo/bar.git', '');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('onGithubImportClose() should hide the dialog, reset the status and stop the poll', () => {    vi.useFakeTimers();
     try {
       component.showGithubImport.set(true);
       mockService.getGithubOperations.mockReturnValue(of([]));   // still PENDING
@@ -579,10 +679,28 @@ describe('ProjectsComponent', () => {
       const onDone = vi.fn();
       mockService.getGithubOperations.mockReturnValue(of([]));   // the op never resolves
 
-      component.pollGithubOperation('project-a', onDone);
-      vi.advanceTimersByTime(305_000);   // well past the 300 s deadline
+      component.pollGithubOperation('project-x', onDone);   // not in the project list
+      vi.advanceTimersByTime(365_000);   // well past the 360 s deadline
 
-      expect(onDone).toHaveBeenCalledWith(false, 'Timed out waiting for the GitHub operation');
+      expect(onDone).toHaveBeenCalledWith(false,
+        'Der Clone läuft noch. Das Projekt erscheint in der Liste, sobald er fertig ist.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pollGithubOperation() treats a timeout as success when the project already exists', () => {
+    vi.useFakeTimers();
+    try {
+      const onDone = vi.fn();
+      component.projects.set([{name: 'project-a', status: 'IMPORTING'} as any]);
+      mockService.getGithubOperations.mockReturnValue(of([]));
+
+      component.pollGithubOperation('https://github.com/foo/project-a.git', onDone);
+      vi.advanceTimersByTime(365_000);
+
+      expect(onDone).toHaveBeenCalledWith(true,
+        'Import läuft noch — das Projekt ist bereits in der Liste.');
     } finally {
       vi.useRealTimers();
     }

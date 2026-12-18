@@ -1,5 +1,0 @@
-name: prjxp
-chunoWhiteList: java,ts,md,html
-excludeDirNames: node_modules,.git,.svn,.hg,vendor,dist,coverage,.idea,.vscode,__pycache__,target,build,bin,obj,debug,release,.prjxp-data
-sourceDirNames: src
-tibedBatchSize: 500

@@ -167,6 +167,7 @@ public class ChunkProcess {
                     String relPath = toProjectRelativePath(rootPath, chunk.getFile());
                     chunk.setFile(relPath);
                     rebaseIdToProjectPath(chunk, relPath, p.getFileName().toString());
+                    rebaseGraphNodeToProjectPath(chunk, relPath, p.getFileName().toString());
                     enrichWithLeiden(chunk, graphNodes);
                     String graphNode = chunk.getMetadata().get(GraphMetadata.GRAPH_NODE);
                     if (graphNode != null && !graphNode.isBlank()) {
@@ -219,6 +220,24 @@ public class ChunkProcess {
             chunk.setId(relPath);
         } else if (id.startsWith(basename)) {
             chunk.setId(relPath + id.substring(basename.length()));
+        }
+    }
+
+    /**
+     * Rebases the {@code graph_node} metadata with the same rule as {@link #rebaseIdToProjectPath}
+     * so that, for files without a {@code class_name}, the graph node id (project-relative path)
+     * matches the rebased chunk id. A {@code class_name}-based graph_node is left untouched.
+     */
+    private void rebaseGraphNodeToProjectPath(PxChunk chunk, String relPath, String basename) {
+        String graphNode = chunk.getMetadata().get(GraphMetadata.GRAPH_NODE);
+        if (graphNode == null || graphNode.isBlank() || relPath == null || relPath.isBlank()
+                || basename == null || basename.isBlank()) {
+            return;
+        }
+        if (graphNode.equals(basename)) {
+            chunk.getMetadata().put(GraphMetadata.GRAPH_NODE, relPath);
+        } else if (graphNode.startsWith(basename)) {
+            chunk.getMetadata().put(GraphMetadata.GRAPH_NODE, relPath + graphNode.substring(basename.length()));
         }
     }
 

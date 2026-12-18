@@ -1,6 +1,8 @@
 package de.spraener.prjxp.mcp.hub.github;
 
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.mcp.hub.HubProperties;
 import de.spraener.prjxp.mcp.hub.HubProjectRegistry;
 import de.spraener.prjxp.mcp.hub.PipelineOrchestrator;
@@ -137,6 +139,28 @@ class GithubImporterTest {
     }
 
     @Test
+    void importPrefillsWhitelistWithAllSupportedLanguagePackExtensions() throws Exception {
+        when(registry.entry("bar")).thenReturn(Optional.empty());
+        GithubImporter importer = importerWith(writeFakeGit("git-ok", false));
+        importer.setLanguagePackRegistry(new LanguagePackRegistry(
+                List.of(pack("java", "java")),
+                List.of(pack("csharp", "cs"), pack("gdscript", "gd"), pack("typescript", "ts"))));
+
+        importer.importFromUrl("https://github.com/foo/bar");
+
+        ProjectDefinition def = configParser.parse(Path.of(props.getGithubRoot(), "bar"), "bar");
+        assertThat(def.getChunoWhiteList()).isEqualTo("cs,gd,java,ts");
+    }
+
+    private static LanguagePack pack(String language, String extension) {
+        return new LanguagePack() {
+            @Override public String language() { return language; }
+            @Override public String mimeType() { return "text/x-" + language; }
+            @Override public java.util.Set<String> fileExtensions() { return java.util.Set.of(extension); }
+        };
+    }
+
+    @Test
     void importFromUrlThrowsWhenAlreadyRegisteredWithoutPopulatedClone() throws Exception {
         // Phase 09: an entry exists but the clone dir is NOT populated — the old contract re-ran the
         // old project via reloadDefinition; the new contract rejects the import (the clone dir would
@@ -246,7 +270,12 @@ class GithubImporterTest {
         assertThat(yaml).contains("gitToken:");
         assertThat(yaml).contains("v1:");
         assertThat(yaml).doesNotContain("ghp_secret123");   // the plaintext token is NEVER persisted
-        assertThat(Files.readString(logFile)).contains("http.extraheader=Authorization: Bearer ghp_secret123");
+        // GitHub rejects Bearer for git HTTP; the PAT travels as Basic x-access-token:<PAT>
+        // (base64) — never as the raw token on the command line.
+        assertThat(Files.readString(logFile))
+                .contains("http.extraheader=Authorization: Basic ")
+                .doesNotContain("Authorization: Bearer")
+                .doesNotContain("ghp_secret123");
     }
 
     @Test

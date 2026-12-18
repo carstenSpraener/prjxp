@@ -1,5 +1,8 @@
 package de.spraener.prjxp.docpipe.prompt;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.common.reader.SourceSkeletonizer;
 import de.spraener.prjxp.docpipe.model.DPContentCreation;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -12,6 +15,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -20,6 +25,45 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class SourceSkeletonResolverTest {
+
+    /**
+     * Test double standing in for a real language skeletonizer: supports the "vb" ending and
+     * drops lines containing "Return " or "SELECT" (implementation details).
+     */
+    static final class StubVbSkeletonizer implements SourceSkeletonizer {
+        @Override
+        public boolean supports(File f, String ending) {
+            return "vb".equalsIgnoreCase(ending);
+        }
+
+        @Override
+        public String skeletonize(File f) throws Exception {
+            return Files.readString(f.toPath(), StandardCharsets.UTF_8)
+                    .lines().filter(l -> !l.contains("Return ") && !l.contains("SELECT"))
+                    .collect(Collectors.joining("\n", "", "\n"));
+        }
+    }
+
+    /** Skeletonizer that emits a fixed marker, used to prove pack-vs-bean precedence. */
+    static final class MarkerSkeletonizer implements SourceSkeletonizer {
+        private final String marker;
+        private final String ending;
+
+        MarkerSkeletonizer(String marker, String ending) {
+            this.marker = marker;
+            this.ending = ending;
+        }
+
+        @Override
+        public boolean supports(File f, String e) {
+            return ending.equalsIgnoreCase(e);
+        }
+
+        @Override
+        public String skeletonize(File f) {
+            return marker + "\n";
+        }
+    }
 
     @TempDir
     Path tempDir;
@@ -52,7 +96,7 @@ class SourceSkeletonResolverTest {
     }
 
     @Test
-    void sourceSkeletonCreatesVisualBasicSkeletonWithoutImplementationDetails() throws Exception {
+    void sourceSkeletonCreatesSkeletonDroppingImplementationLines() throws Exception {
         Path srcDir = Files.createDirectories(tempDir.resolve("src"));
         Files.writeString(srcDir.resolve("CustomerService.vb"), """
                 Imports System
@@ -75,7 +119,7 @@ class SourceSkeletonResolverTest {
                 """, StandardCharsets.UTF_8);
 
         PromptResolvingService service = new PromptResolvingService(
-                List.of(new SourceSkeletonResolver(List.of(new VisualBasicSourceSkeletonizer()))),
+                List.of(new SourceSkeletonResolver(List.of(new StubVbSkeletonizer()))),
                 null
         );
         DPContentCreation dpcc = new DPContentCreation();
@@ -93,8 +137,7 @@ class SourceSkeletonResolverTest {
                 .contains("End Sub")
                 .contains("End Class")
                 .doesNotContain("SELECT * FROM CUSTOMER")
-                .doesNotContain("Return id.ToString()")
-                .doesNotContain("counter = 0");
+                .doesNotContain("Return id.ToString()");
     }
 
     @Test
@@ -106,7 +149,7 @@ class SourceSkeletonResolverTest {
                 """, StandardCharsets.UTF_8);
 
         PromptResolvingService service = new PromptResolvingService(
-                List.of(new SourceSkeletonResolver(List.of(new VisualBasicSourceSkeletonizer()))),
+                List.of(new SourceSkeletonResolver(List.of(new StubVbSkeletonizer()))),
                 null
         );
         DPContentCreation dpcc = new DPContentCreation();
@@ -158,7 +201,7 @@ class SourceSkeletonResolverTest {
         Files.setPosixFilePermissions(unreadable, EnumSet.noneOf(PosixFilePermission.class));
 
         PromptResolvingService service = new PromptResolvingService(
-                List.of(new SourceSkeletonResolver(List.of(new VisualBasicSourceSkeletonizer()))),
+                List.of(new SourceSkeletonResolver(List.of(new StubVbSkeletonizer()))),
                 null
         );
         DPContentCreation dpcc = new DPContentCreation();
@@ -168,6 +211,87 @@ class SourceSkeletonResolverTest {
         assertThat(resolved)
                 .contains("<!-- no skeletonizer for")
                 .doesNotContain("TOP SECRET CONTENT");
+    }
+
+    @Test
+    void sourceSkeletonUsesPackProvidedSkeletonizer() throws Exception {
+        Path srcDir = Files.createDirectories(tempDir.resolve("src"));
+        Files.writeString(srcDir.resolve("CustomerService.vb"), """
+                Imports System
+
+                Public Class CustomerService
+                    Public Function LoadCustomer(id As Integer) As String
+                        Dim secretSql = "SELECT * FROM CUSTOMER"
+                        Return id.ToString()
+                    End Function
+                End Class
+                """, StandardCharsets.UTF_8);
+
+        LanguagePack pack = new LanguagePack() {
+            @Override
+            public String language() {
+                return "visualbasic";
+            }
+
+            @Override
+            public String mimeType() {
+                return "text/x-visual-basic-code";
+            }
+
+            @Override
+            public Optional<SourceSkeletonizer> sourceSkeletonizer() {
+                return Optional.of(new StubVbSkeletonizer());
+            }
+        };
+        SourceSkeletonResolver resolver = new SourceSkeletonResolver(List.of(), new LanguagePackRegistry(List.of(pack), List.of()));
+
+        PromptResolvingService service = new PromptResolvingService(List.of(resolver), null);
+        DPContentCreation dpcc = new DPContentCreation();
+
+        String resolved = service.resolve(dpcc, "{{src-skeleton \"src\" ending=\"vb\"}}", tempDir.toFile());
+
+        assertThat(resolved)
+                .contains("```vb")
+                .contains("Imports System")
+                .contains("Public Function LoadCustomer(id As Integer) As String")
+                .doesNotContain("SELECT * FROM CUSTOMER")
+                .doesNotContain("Return id.ToString()");
+    }
+
+    @Test
+    void packProvidedSkeletonizerWinsOverBeanProvidedOne() throws Exception {
+        Path srcDir = Files.createDirectories(tempDir.resolve("src"));
+        Files.writeString(srcDir.resolve("CustomerService.vb"), "body");
+
+        LanguagePack pack = new LanguagePack() {
+            @Override
+            public String language() {
+                return "visualbasic";
+            }
+
+            @Override
+            public String mimeType() {
+                return "text/x-visual-basic-code";
+            }
+
+            @Override
+            public Optional<SourceSkeletonizer> sourceSkeletonizer() {
+                return Optional.of(new MarkerSkeletonizer("PACK-WINS", "vb"));
+            }
+        };
+        SourceSkeletonResolver resolver = new SourceSkeletonResolver(
+                List.of(new MarkerSkeletonizer("BEAN-WINS", "vb")),
+                new LanguagePackRegistry(List.of(pack), List.of())
+        );
+
+        PromptResolvingService service = new PromptResolvingService(List.of(resolver), null);
+        DPContentCreation dpcc = new DPContentCreation();
+
+        String resolved = service.resolve(dpcc, "{{src-skeleton \"src\" ending=\"vb\"}}", tempDir.toFile());
+
+        assertThat(resolved)
+                .contains("PACK-WINS")
+                .doesNotContain("BEAN-WINS");
     }
 
     @Test

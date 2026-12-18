@@ -377,14 +377,38 @@ public class GRPromptEnrichment {
     private List<ScoredChunk> vectorHits(PxChunkDao chunkDao, String prompt, int maxResults, double minScore,
                                          Map<String, String> vectorFilters, int retrievalWindow) {
         try {
-            return chunkDao.searchVector(prompt, vectorFilters, retrievalWindow).stream()
-                    .filter(sc -> sc.score() >= minScore)
-                    .toList();
+            int window = Math.max(retrievalWindow, maxResults);
+            // Fine-grained text chunks share one chunk id per file, so a handful of long
+            // documents can consume the whole window and no other file ever surfaces
+            // (46 hits, 2 files shown). Widen until enough DISTINCT chunk ids are covered.
+            int maxWindow = Math.max(window, Math.max(400, maxResults * 40));
+            while (true) {
+                List<ScoredChunk> raw = chunkDao.searchVector(prompt, vectorFilters, window);
+                List<ScoredChunk> hits = raw.stream()
+                        .filter(sc -> sc.score() >= minScore)
+                        .toList();
+                if (distinctChunkIds(hits) >= maxResults || raw.size() < window || window >= maxWindow) {
+                    return hits;
+                }
+                window = Math.min(maxWindow, window * 2);
+            }
         } catch (UnsupportedOperationException ignore) {
             return chunkDao.findRelevant(prompt, maxResults, minScore).stream()
                     .map(c -> new ScoredChunk(c, 1.0))
                     .toList();
         }
+    }
+
+    /** Distinct chunk ids (= distinct files/symbols for the shared-id text chunks). */
+    private static int distinctChunkIds(List<ScoredChunk> chunks) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (ScoredChunk sc : chunks) {
+            PxChunk chunk = sc.chunk();
+            if (chunk != null && chunk.getId() != null) {
+                ids.add(chunk.getId());
+            }
+        }
+        return ids.size();
     }
 
     private static List<RankedItem> items(List<ScoredChunk> chunks) {
@@ -439,23 +463,28 @@ public class GRPromptEnrichment {
         return maxChunksPerFile > 0 ? capChunksPerFile(fileCapped, maxChunksPerFile) : fileCapped;
     }
 
-    /** Keeps at most {@code maxFiles} distinct files (ranked by best chunk score) but never splits a file. */
+    /**
+     * Keeps at most {@code maxFiles} distinct files, chosen in <em>fusion order</em> (the order the
+     * list arrives in), but never splits a file.
+     * <p>
+     * The selection must not use {@code score}: the two channels live on non-comparable scales
+     * (cosine 0..1, BM25 unbounded), so a raw-score sort would always fill the slots with BM25
+     * hits and drop the better-ranked semantic ones.
+     */
     private static List<ScoredChunk> capFiles(List<ScoredChunk> chunks, int maxFiles) {
         if (maxFiles <= 0 || chunks.isEmpty()) {
             return chunks;
         }
-        Map<String, Double> bestScoreByFile = new LinkedHashMap<>();
+        Set<String> kept = new LinkedHashSet<>();
         for (ScoredChunk sc : chunks) {
-            bestScoreByFile.merge(fileKey(sc), sc.score(), Math::max);
+            String key = fileKey(sc);
+            if (kept.contains(key) || kept.size() < maxFiles) {
+                kept.add(key);
+            }
         }
-        if (bestScoreByFile.size() <= maxFiles) {
+        if (kept.size() >= chunks.stream().map(GRPromptEnrichment::fileKey).distinct().count()) {
             return chunks;
         }
-        Set<String> kept = bestScoreByFile.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                .limit(maxFiles)
-                .map(Map.Entry::getKey)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
         return chunks.stream().filter(sc -> kept.contains(fileKey(sc))).toList();
     }
 

@@ -9,6 +9,20 @@ export interface PrjxpYamlConfig {
   prompt?: string | null;   // optional standing instructions, supports ${ENV} placeholders
   fulltext?: boolean;       // default false, lossless fulltext copy for readFile
   embedDependencies?: boolean;  // default false, resolve & embed build dependencies as libraries
+  // Project-specific embedding profile. null = inherit the global prjxp.embedding block.
+  embeddingModel?: string | null;
+  embeddingType?: 'OLLAMA' | 'OPEN_AI' | null;
+  embeddingApiBaseURL?: string | null;
+  embeddingApiKey?: string | null;
+  embeddingDimension?: number | null;
+  embeddingTimeout?: number | null;
+  /** null = inherit the global prompt, "" = explicitly no prefix (bge-m3, e5). */
+  embeddingQueryPrompt?: string | null;
+}
+
+/** UI-only flag: true = the project inherits the global embedding configuration. */
+export interface PrjxpYamlConfigForm extends PrjxpYamlConfig {
+  useGlobalEmbedding?: boolean;
 }
 
 export const DEFAULT_YAML_CONFIG: Omit<PrjxpYamlConfig, 'name'> = {
@@ -20,7 +34,14 @@ export const DEFAULT_YAML_CONFIG: Omit<PrjxpYamlConfig, 'name'> = {
   tibedResetStore: false,
   prompt: null,
   fulltext: false,
-  embedDependencies: false
+  embedDependencies: false,
+  embeddingModel: null,
+  embeddingType: null,
+  embeddingApiBaseURL: null,
+  embeddingApiKey: null,
+  embeddingDimension: null,
+  embeddingTimeout: null,
+  embeddingQueryPrompt: null
 };
 
 export interface ProjectUpdateRequest {
@@ -30,6 +51,13 @@ export interface ProjectUpdateRequest {
   prompt?: string | null;
   fulltext?: boolean;
   embedDependencies?: boolean;
+  embeddingModel?: string | null;
+  embeddingType?: 'OLLAMA' | 'OPEN_AI' | null;
+  embeddingApiBaseURL?: string | null;
+  embeddingApiKey?: string | null;
+  embeddingDimension?: number | null;
+  embeddingTimeout?: number | null;
+  embeddingQueryPrompt?: string | null;
 }
 
 export interface ProjectStats {
@@ -48,4 +76,11 @@ export interface ProjectCreateRequest {
   chunoWhiteList?: string;
   tibedBatchSize?: number;
   fulltext?: boolean;
+  embeddingModel?: string | null;
+  embeddingType?: 'OLLAMA' | 'OPEN_AI' | null;
+  embeddingApiBaseURL?: string | null;
+  embeddingApiKey?: string | null;
+  embeddingDimension?: number | null;
+  embeddingTimeout?: number | null;
+  embeddingQueryPrompt?: string | null;
 }

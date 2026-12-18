@@ -85,6 +85,50 @@ tasks.register('stageLpGdscriptPlugin', Copy) {
     into lpGdscriptStageDir
 }
 
+// ---------------------------------------------------------------------------
+// Visual Basic Language Pack E2E: stage the lp-visualbasic plugin fat JAR
+// (built by the root-level :buildLpVisualbasicPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpVisualbasicJar = new File(rootProject.projectDir, 'lp-visualbasic/build/libs/lp-visualbasic-plugin.jar')
+def lpVisualbasicStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpVisualbasicPlugin', Copy) {
+    dependsOn ':buildLpVisualbasicPlugin'
+    from lpVisualbasicJar
+    into lpVisualbasicStageDir
+}
+
+// ---------------------------------------------------------------------------
+// TypeScript Language Pack E2E: stage the lp-typescript plugin fat JAR
+// (built by the root-level :buildLpTypescriptPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpTypescriptJar = new File(rootProject.projectDir, 'lp-typescript/build/libs/lp-typescript-plugin.jar')
+def lpTypescriptStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpTypescriptPlugin', Copy) {
+    dependsOn ':buildLpTypescriptPlugin'
+    from lpTypescriptJar
+    into lpTypescriptStageDir
+}
+
+// ---------------------------------------------------------------------------
+// Mathematics Language Pack E2E: stage the lp-mathematics plugin fat JAR
+// (built by the root-level :buildLpMathematicsPlugin task) so the host tests can
+// load it via prjxp.language-packs.dir. lp-mathematics is the first PROSE pack:
+// the E2E test asserts it is loaded AND that sourceType=code|docs keeps its MIME
+// on the documentation side.
+// ---------------------------------------------------------------------------
+def lpMathematicsJar = new File(rootProject.projectDir, 'lp-mathematics/build/libs/lp-mathematics-plugin.jar')
+def lpMathematicsStageDir = layout.buildDirectory.dir('language-packs')
+
+tasks.register('stageLpMathematicsPlugin', Copy) {
+    dependsOn ':buildLpMathematicsPlugin'
+    from lpMathematicsJar
+    into lpMathematicsStageDir
+}
+
 test {
     // Phase 01 (DockerHub): chunk-norris/tibed sind jetzt auf der Classpath — ihre CLI-Runner
     // sind an prjxp.hub.enabled=false gebunden und duerfen in Hub-Tests nicht feuern.
@@ -99,6 +143,17 @@ test {
     // (the property is only consumed by that test, via @DynamicPropertySource).
     dependsOn 'stageLpGdscriptPlugin'
     systemProperty 'prjxp.gdscript.e2e.pluginDir', lpGdscriptStageDir.get().asFile.absolutePath
+    // Phase 05: the Visual Basic E2E test loads the staged lp-visualbasic plugin JAR
+    // (the property is only consumed by that test, via @DynamicPropertySource).
+    dependsOn 'stageLpVisualbasicPlugin'
+    systemProperty 'prjxp.visualbasic.e2e.pluginDir', lpVisualbasicStageDir.get().asFile.absolutePath
+    // Phase 05: the TypeScript E2E test loads the staged lp-typescript plugin JAR
+    // (the property is only consumed by that test, via @DynamicPropertySource).
+    dependsOn 'stageLpTypescriptPlugin'
+    systemProperty 'prjxp.typescript.e2e.pluginDir', lpTypescriptStageDir.get().asFile.absolutePath
+    // Phase 05: the Mathematics E2E test loads the staged lp-mathematics plugin JAR.
+    dependsOn 'stageLpMathematicsPlugin'
+    systemProperty 'prjxp.mathematics.e2e.pluginDir', lpMathematicsStageDir.get().asFile.absolutePath
 }
 
 jacocoTestCoverageVerification {
@@ -131,6 +186,27 @@ jacocoTestCoverageVerification {
                 minimum = 0.80
             }
         }
+    }
+}
+
+def buildInfoDir = layout.buildDirectory.dir('generated/build-info')
+def generateBuildInfo = tasks.register('generateBuildInfo') {
+    description = 'Generates META-INF/prjxp-build-info.properties with version and build timestamp.'
+    inputs.files(fileTree('src/main'))
+    inputs.file('build.gradle')
+    inputs.property('version', project.version)
+    outputs.file(buildInfoDir.map { it.file('META-INF/prjxp-build-info.properties') })
+    doLast {
+        def target = buildInfoDir.get().file('META-INF/prjxp-build-info.properties').asFile
+        target.parentFile.mkdirs()
+        target.text = "version=${project.version}\nbuildDate=${java.time.Instant.now().toString()}\n"
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn generateBuildInfo
+    from(buildInfoDir) {
+        include 'META-INF/prjxp-build-info.properties'
     }
 }
 

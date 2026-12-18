@@ -52,6 +52,13 @@ public class GraphSearchService {
 
     private final ProjectRegistry projectRegistry;
     private final ProjectGraphStore graphStore;
+    private final GraphAvailability graphAvailability;
+
+    /** The reason for an unavailable graph, with a stable fallback if the classifier is absent. */
+    private String unavailableReason(String project) {
+        String reason = graphAvailability == null ? null : graphAvailability.unavailableReason(project);
+        return reason == null || reason.isBlank() ? GraphAvailability.GENERIC_MESSAGE : reason;
+    }
 
     public GraphSearchView search(String project, String question, String mode, int depth,
                                   int tokenBudget, Set<EdgeType> contextFilter, int maxSeeds) {
@@ -65,7 +72,7 @@ public class GraphSearchService {
         }
         CodeGraph graph = graphStore.graphFor(project).orElse(null);
         if (graph == null) {
-            return GraphSearchView.unavailable("Graph nicht verfügbar, bitte reindexieren");
+            return GraphSearchView.unavailable(unavailableReason(project));
         }
         List<String> terms = tokenize(question);
         if (terms.isEmpty()) {

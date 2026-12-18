@@ -121,6 +121,12 @@ public class PrjXPConfig {
          * and Lucene's SearcherManager is thread-safe, so the speedup is near-linear.
          */
         private int parallelism = 0;
+        /**
+         * Chunks whose whitespace-normalized text is identical in at least this many distinct
+         * files are boilerplate (page preambles, generated headers) and are excluded from the
+         * semantic graph. 0 disables the suppression.
+         */
+        private int boilerplateMinFiles = 3;
     }
 
     /**

@@ -56,6 +56,7 @@ public class PrjxpToolService {
     private final ConfigCatalogService configCatalogService;
     private final QueryStatsCollector queryStats;
     private final SearchResultCache searchCache;
+    private final SourceTypeFilter sourceTypeFilter;
 
     /** Phase 03: the cached vector-search result — the rendered text plus the hit count for the query stats. */
     record ToolSearchResult(String text, int resultCount) {}
@@ -80,9 +81,16 @@ public class PrjxpToolService {
     @Value("${prjxp.mcp.vector.fallback:keyword}")
     String vectorFallback = "keyword";
 
-    /** Phase 03b: 0 = Gate aus; Fallback auch, wenn der beste Vektor-Treffer darunter liegt. */
-    @Value("${prjxp.mcp.vector.confidence-score:0.85}")
-    double vectorConfidenceScore = 0.85;
+    /**
+     * Phase 03b: the weak-vector gate. The vectorSearch tool is a <em>reference</em> channel —
+     * it delivers pointers, not content — so a content-quality heuristic must not discard
+     * references. The gate is therefore <b>off by default</b> ({@code 0}): the keyword fallback
+     * triggers only on a true dead end (no vector hit), and weak-but-present vector hits are
+     * rendered as pointers for the agent to read. Set a value {@code > 0} (e.g. {@code 0.85})
+     * to re-enable it for a deployment whose index has unreliable low-band hits.
+     */
+    @Value("${prjxp.mcp.vector.confidence-score:0}")
+    double vectorConfidenceScore = 0.0;
 
     public String vectorSearch(
             String userQuestion,
@@ -152,7 +160,7 @@ public class PrjxpToolService {
         params.setContentLevel(level);
         params.setMaxContentLength(enrichment.getMaxContentLength());
         params.setMaxChunksPerFile(enrichment.getMaxChunksPerFile());
-        params.setVectorFilters(SourceTypeFilter.mimeFilters(effectiveSourceType));
+        params.setVectorFilters(sourceTypeFilter.mimeFilters(effectiveSourceType));
         params.setSnippetChars(240);
         params.setDeduplicate(true);
         params.setReadChunksHint(true);
@@ -185,10 +193,12 @@ public class PrjxpToolService {
                 vectorPart, outcome.lexicalHits(), start,
                 outcome.effectiveMinScore(), outcome.fallbackRounds());
         // Phase 03: no vector hit triggers the lexical keyword fallback — even when the AND-lexical
-        // channel found something. Phase 03b: a weak vector hit (best score below the confidence
-        // threshold) triggers it, too. The fallback replaces the pointer blocks with file:line hits,
+        // channel found something. The fallback replaces the pointer blocks with file:line hits,
         // so a query like "Vorgang service process" yields concrete locations instead of pointers.
-        // Gate abschaltbar mit 0.
+        // Phase 03b (opt-in): a weak vector hit (best score below the confidence threshold) would
+        // also trigger it. The tool is a reference channel, so the gate is OFF by default
+        // (confidence-score=0): weak-but-present vector hits are rendered as pointers, never
+        // discarded. Re-enable with a value > 0 for an index with unreliable low-band hits.
         boolean weakVector = vectorConfidenceScore > 0
                 && outcome.hasVectorHit()
                 && outcome.bestVectorScore() < vectorConfidenceScore;
@@ -196,7 +206,7 @@ public class PrjxpToolService {
         if (deadEnd && "keyword".equalsIgnoreCase(vectorFallback)) {
             List<String> terms = QueryKeywords.extract(userQuestion, 8);
             GrepResult fallback = grepSearchService.searchKeywords(terms, resolved, null, 3, includeTests,
-                    SourceTypeFilter.mimeFilters(effectiveSourceType));
+                    sourceTypeFilter.mimeFilters(effectiveSourceType));
             String context = header + renderKeywordFallback(terms, fallback, effectiveSourceType);
             String result = String.format("%s\n%s", prefix, context);
             log.info(String.format("    responding with %d chars (about %d tokens) of content", result.length(), result.length() / 4));
@@ -373,15 +383,29 @@ public class PrjxpToolService {
      * FULL, so a typo cannot escalate to the most expensive mode. {@code lines} (also {@code full})
      * asks for the anchored {@code file:line} hits.
      */
+    /**
+     * {@code grep -n} is the model, not {@code grep -l}: a caller who searches for a known text
+     * almost always needs the location next, and a bare file list forces a second, expensive
+     * pass over the file. The file list stays available as {@code contentLevel=names}.
+     */
     public static ContentLevel resolveGrepLevel(String contentLevel) {
         if (contentLevel == null || contentLevel.isBlank()) {
-            return ContentLevel.NAMES;
+            return ContentLevel.FULL;
         }
         String value = contentLevel.trim().toLowerCase(Locale.ROOT);
         if (value.startsWith("line") || value.equals("full") || value.equals("snippet")) {
             return ContentLevel.FULL;
         }
         return ContentLevel.NAMES;
+    }
+
+    /** The part after the last {@code #} of a unit-addressed chunk id, or null. */
+    private static String unitSuffix(String chunkId) {
+        if (chunkId == null) {
+            return null;
+        }
+        int hash = chunkId.lastIndexOf('#');
+        return hash < 0 || hash == chunkId.length() - 1 ? null : chunkId.substring(hash + 1);
     }
 
     private String renderMatches(String query, GrepMode mode, GrepResult result) {
@@ -402,6 +426,13 @@ public class PrjxpToolService {
             }
             if (hit.snippet() != null && !hit.snippet().isBlank()) {
                 sb.append(": ").append(hit.snippet());
+            }
+            // The id turns a location into an address: <file>#<unit> names the statement/method
+            // the line belongs to, so readChunks follows without a second guess. Code ids carry
+            // no '#', so only unit-addressed (prose) hits show the suffix.
+            String unit = unitSuffix(hit.chunkId());
+            if (unit != null) {
+                sb.append("   [#").append(unit).append(']');
             }
             sb.append('\n');
         }

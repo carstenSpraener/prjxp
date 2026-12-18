@@ -23,6 +23,7 @@ Format: *Precondition → Stimulus → Response* (measurable where the code defi
 | QS-1.2 | **Precondition:** no chunk reaches the similarity threshold. **Stimulus:** `vectorSearch`. **Response:** fallback iteration widens results (+2 up to 16) then lowers the threshold in 0.05 grid steps; below 0.5 it aborts with an explicit "no valid context" message including the effective threshold and round count — never a silent low-quality dump. |
 | QS-1.3 | **Precondition:** a method was split into N parts for embedding; only part k is hit. **Stimulus:** retrieval of that method. **Response:** all N parts are recombined (`PxChunk.combine`, overlap-aware) so the LLM sees the complete method. |
 | QS-1.4 | **Precondition:** two classes contain methods with identical bodies. **Stimulus:** semantic query for that method. **Response:** the `embeddingPrefix` (package + class) keeps the vectors separable; hits resolve to the correct class. |
+| QS-1.5 | **Precondition:** a Java project plus Markdown docs and a COBOL corpus are indexed. **Stimulus:** semantic-graph enrichment runs. **Response:** only Java/TS class frames, COBOL programs, JCL jobs, PL/I procedures and doc chunks become nodes; member chunks and boilerplate chunks are excluded; only doc↔code edges survive, so a pure-code corpus forms no clusters. |
 
 ### QG-2 — Self-contained deployment
 
@@ -37,6 +38,7 @@ Format: *Precondition → Stimulus → Response* (measurable where the code defi
 |---|---|
 | QS-3.1 | **Precondition:** a third-party JAR on the classpath registers a `ChunkerBroker` via `META-INF/services`. **Stimulus:** chunk run over files of the new type. **Response:** the broker's `@Chunker` methods are discovered and used without any core modification. |
 | QS-3.2 | **Precondition:** a new language needs file reading. **Stimulus:** add one `FileViewProvider` bean + mime registration. **Response:** `readFile` supports the language; unknown mimes fall back to `GenericFileViewProvider`. |
+| QS-3.3 | **Precondition:** a new code LanguagePack is dropped into `./language-packs` and the hub restarts. **Stimulus:** chunk + enrich a project in the new language. **Response:** the pack's extensions join the default whitelist; the pack is asked whether its frame chunks are semantic-graph nodes (default `false` → no nodes unless it opts in), without any tibed change. |
 
 ### QG-4 — Indexing performance
 
@@ -59,5 +61,5 @@ Format: *Precondition → Stimulus → Response* (measurable where the code defi
 
 | # | Scenario |
 |---|---|
-| QS-6.1 | **Precondition:** any PR. **Stimulus:** `./gradlew build` in CI (JDK 21). **Response:** compilation + all tests pass and JaCoCo verification holds the per-module ratchets (0.30–0.80) — coverage can only grow. |
+| QS-6.1 | **Precondition:** any PR. **Stimulus:** `./gradlew build` + legacy plugin builds in CI (JDK 21). **Response:** compilation + all tests pass, the committed plugin JARs match the sources, and JaCoCo verification holds the per-module ratchets (0.83–0.95) — coverage can only grow. |
 | QS-6.2 | **Precondition:** a contributor (human or AI agent) wants to understand a module. **Stimulus:** index the repo with prjxp itself and query via MCP. **Response:** structural chunks + generated docs answer "what does X do / where is Y" without manual Javadoc. |

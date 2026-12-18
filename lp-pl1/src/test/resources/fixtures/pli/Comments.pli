@@ -1,0 +1,10 @@
+/* Comments.pli - synthetic PL/I fixture (phase 07)
+   the block comment spans three lines
+   and must not shift line numbers */
+*PROCESS LISTING
+COMMENTS: PROCEDURE;
+EXEC SQL INCLUDE SQLDCL;
+DCL Y CHAR(10);
+* a column-1 comment line
+Y = 'hello';
+END COMMENTS;

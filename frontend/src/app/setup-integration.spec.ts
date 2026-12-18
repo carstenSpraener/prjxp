@@ -16,7 +16,7 @@ import { SetupWizardComponent } from './features/setup/setup-wizard.component';
 describe('Setup integration contracts', () => {
   beforeEach(() => TestBed.configureTestingModule({imports: [ShellComponent], providers: [
     provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
-    {provide: PrjxpApiService, useValue: {ping: () => of('pong')}}
+    {provide: PrjxpApiService, useValue: {ping: () => of('pong'), getVersion: () => of({version: '0.9.4-SNAPSHOT', buildDate: '2026-12-18T10:15:30Z'})}}
   ]}));
   afterEach(() => TestBed.inject(HttpTestingController).verify());
   it('setup route precedes catch-all and protects unsaved navigation', () => {
@@ -47,7 +47,7 @@ describe('Setup integration contracts', () => {
   it('heartbeat reconnect retries errors, deduplicates online checks and respects completed/setup routes', () => {
     vi.useFakeTimers();
     const ping = vi.fn().mockReturnValueOnce(throwError(() => ({}))).mockReturnValue(of('pong'));
-    TestBed.overrideProvider(PrjxpApiService, {useValue: {ping}});
+    TestBed.overrideProvider(PrjxpApiService, {useValue: {ping, getVersion: () => of({version: '0.9.4-SNAPSHOT', buildDate: '2026-12-18T10:15:30Z'})}});
     const router = TestBed.inject(Router);
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
     const fixture = TestBed.createComponent(ShellComponent);

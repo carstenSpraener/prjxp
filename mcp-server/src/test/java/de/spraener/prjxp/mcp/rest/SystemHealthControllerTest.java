@@ -1,6 +1,10 @@
 package de.spraener.prjxp.mcp.rest;
 
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
+import de.spraener.prjxp.mcp.BuildInfoProvider;
 import de.spraener.prjxp.mcp.QueryStats;
+import de.spraener.prjxp.mcp.SystemVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -9,6 +13,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+import java.util.Set;
+
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -27,6 +35,42 @@ class SystemHealthControllerTest {
 
     @MockBean
     private QueryStatsCollector queryStatsCollector;
+
+    @MockBean
+    private LanguagePackRegistry languagePackRegistry;
+
+    @MockBean
+    private BuildInfoProvider buildInfoProvider;
+
+    @Test
+    void listsLanguagePacksGroupedByLanguageAndMarksPlugins() throws Exception {
+        LanguagePack javaChunker = mock(LanguagePack.class);
+        when(javaChunker.language()).thenReturn("java");
+        when(javaChunker.mimeType()).thenReturn("text/x-java-code");
+        LanguagePack typescript = mock(LanguagePack.class);
+        when(typescript.language()).thenReturn("typescript");
+        when(typescript.mimeType()).thenReturn("text/x-typescript");
+        when(languagePackRegistry.all()).thenReturn(List.of(javaChunker, typescript));
+        when(languagePackRegistry.pluginLanguages()).thenReturn(Set.of("typescript"));
+
+        mockMvc.perform(get("/api/system/language-packs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].language").value("java"))
+                .andExpect(jsonPath("$[0].external").value(false))
+                .andExpect(jsonPath("$[1].language").value("typescript"))
+                .andExpect(jsonPath("$[1].external").value(true));
+    }
+
+    @Test
+    void getVersionReturnsVersionAndBuildDate() throws Exception {
+        when(buildInfoProvider.version()).thenReturn(new SystemVersion("0.9.4-SNAPSHOT", "2026-12-18T10:15:30Z"));
+
+        mockMvc.perform(get("/api/system/version"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value("0.9.4-SNAPSHOT"))
+                .andExpect(jsonPath("$.buildDate").value("2026-12-18T10:15:30Z"));
+    }
 
     @Test
     void getSystemHealthReturnsHealthMetrics() throws Exception {

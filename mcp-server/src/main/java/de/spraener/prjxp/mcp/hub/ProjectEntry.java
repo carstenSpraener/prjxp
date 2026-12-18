@@ -58,6 +58,16 @@ public class ProjectEntry {
     @Getter(lombok.AccessLevel.NONE)
     private volatile int liveUpdateProgress;
 
+    /** The resolved embedding profile this project is configured for (mutable on definition reload). */
+    @lombok.Setter
+    private volatile de.spraener.prjxp.common.embedding.EmbeddingProfile profile;
+    /** The model stored in the index meta; null when unknown (e.g. an index built before the meta existed). */
+    @lombok.Setter
+    private volatile String indexedModel;
+    /** True when the configured model differs from the one the index was built with — search is blocked. */
+    @lombok.Setter
+    private volatile boolean embeddingMismatch;
+
     public ProjectEntry(String name, Path rootDir, Kind kind, String source, ProjectDefinition definition, PrjXPEmbeddingStoreReference storeRef) {
         this.name = name;
         this.rootDir = rootDir;

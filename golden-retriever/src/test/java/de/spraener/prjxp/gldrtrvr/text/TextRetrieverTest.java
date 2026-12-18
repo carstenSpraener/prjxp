@@ -1,6 +1,8 @@
 package de.spraener.prjxp.gldrtrvr.text;
 
 import de.spraener.prjxp.common.config.PrjXPEmbeddingStoreReference;
+import de.spraener.prjxp.common.language.LanguagePack;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.ScoredChunk;
 import de.spraener.prjxp.common.retrieval.ContentLevel;
@@ -17,6 +19,8 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class TextRetrieverTest {
     private final PrjXPEmbeddingStoreReference ref = new PrjXPEmbeddingStoreReference();
@@ -78,6 +82,66 @@ class TextRetrieverTest {
 
         assertThat(prompt).contains("## Textauszug aus docs/foo.rst:");
         assertThat(prompt).contains("Hello world\nSecond line");
+    }
+
+    /**
+     * A prose pack (mathematics, law, ...) brings its own MIME type. The generic text retriever
+     * is the one that presents prose as-is, so it must serve those chunks too - otherwise the
+     * vector search finds them (best score 0.90 on a real textbook) and the context stays empty
+     * because no retriever claims the MIME.
+     */
+    @Test
+    void prosePackChunksArePresented() {
+        LanguagePack prosePack = mock(LanguagePack.class);
+        when(prosePack.language()).thenReturn("mathematics");
+        when(prosePack.mimeType()).thenReturn("text/x-mathematics");
+        when(prosePack.prose()).thenReturn(true);
+        LanguagePackRegistry packs = mock(LanguagePackRegistry.class);
+        when(packs.all()).thenReturn(List.of(prosePack));
+
+        TextRetriever withPacks = new TextRetriever(
+                new PxChunkDaoProvider(List.of(dao)), packs);
+        PxChunk chunk = PxChunk.create(
+                c -> c.setId("kapitel.tex:math"),
+                c -> c.setMimeType("text/x-mathematics"),
+                c -> c.setFile("kapitel.tex"),
+                c -> c.setContent("Satz 1.1 Sei f stetig."),
+                c -> c.setPart(0),
+                c -> c.setTotal(1),
+                c -> c.getMetadata().put(PxChunk.PXCHUNK_TYPE, PxChunk.TEXT_MARKER));
+
+        String prompt = withPacks
+                .buildPromptForFindings("default", List.of(new ScoredChunk(chunk, 0.9)), sp)
+                .toString();
+
+        assertThat(prompt).contains("Satz 1.1 Sei f stetig.");
+    }
+
+    /** A code MIME must never be rendered by the prose retriever, pack or not. */
+    @Test
+    void codePackChunksAreNotPresented() {
+        LanguagePack codePack = mock(LanguagePack.class);
+        when(codePack.language()).thenReturn("java");
+        when(codePack.mimeType()).thenReturn("text/x-java-code");
+        when(codePack.prose()).thenReturn(false);
+        LanguagePackRegistry packs = mock(LanguagePackRegistry.class);
+        when(packs.all()).thenReturn(List.of(codePack));
+
+        TextRetriever withPacks = new TextRetriever(
+                new PxChunkDaoProvider(List.of(dao)), packs);
+        PxChunk chunk = PxChunk.create(
+                c -> c.setId("Foo.java:1"),
+                c -> c.setMimeType("text/x-java-code"),
+                c -> c.setFile("Foo.java"),
+                c -> c.setContent("class Foo {}"),
+                c -> c.setPart(0),
+                c -> c.setTotal(1));
+
+        String prompt = withPacks
+                .buildPromptForFindings("default", List.of(new ScoredChunk(chunk, 0.9)), sp)
+                .toString();
+
+        assertThat(prompt).isEmpty();
     }
 
     @Test
@@ -288,5 +352,24 @@ class TextRetrieverTest {
                 List.of(new ScoredChunk(c1, 0.9), new ScoredChunk(c2, 0.8)), pointersParams()).toString();
 
         assertThat(prompt.split("→ readFile\\(", -1).length - 1).isEqualTo(1);
+    }
+
+    @Test
+    void fusionOrderIsPreservedInsteadOfRawScoreOrder() {
+        // The fused list puts the semantic hit first. Its cosine score (0.90) is numerically
+        // SMALLER than the BM25 score of the lexical-only hit (6.5); a raw-score sort would
+        // flip them and bury the better document — the "how to fade between scenes" failure.
+        PxChunk semantic = textChunk("a.rst:text", "docs/a.rst", "semantic doc", 0, 1);
+        PxChunk lexical = textChunk("b.rst:text", "docs/b.rst", "lexical doc", 0, 1);
+        db.put("a.rst:text", List.of(semantic));
+        db.put("b.rst:text", List.of(lexical));
+
+        String prompt = retriever.buildPromptForFindings("default",
+                List.of(new ScoredChunk(semantic, 0.90), new ScoredChunk(lexical, 6.5)),
+                pointersParams()).toString();
+
+        assertThat(prompt.indexOf("docs/a.rst"))
+                .as("the fused order must survive the raw BM25 score")
+                .isLessThan(prompt.indexOf("docs/b.rst"));
     }
 }

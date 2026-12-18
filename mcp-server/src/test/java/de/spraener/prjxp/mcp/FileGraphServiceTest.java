@@ -41,12 +41,14 @@ class FileGraphServiceTest {
     private PxChunkDao dao;
     @Mock
     private ProjectGraphStore projectGraphStore;
+    @Mock
+    private GraphAvailability graphAvailability;
 
     private FileGraphService service;
 
     @BeforeEach
     void setUp() {
-        service = new FileGraphService(projectRegistry, provider, projectGraphStore);
+        service = new FileGraphService(projectRegistry, provider, projectGraphStore, graphAvailability);
     }
 
     private CodeGraph graph() {

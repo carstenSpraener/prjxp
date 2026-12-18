@@ -70,7 +70,8 @@ public class MarkdownRetriever implements GoldenRetriever {
         StringBuilder prompt = new StringBuilder();
         List<ScoredChunk> mdChunks = combineScoredChunksByID(chunkDao, chunks).stream()
                 .filter(sc -> "text/markdown".equals(sc.chunk().getMimeType()))
-                .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
+                // No score sort: the incoming order is the rank-fused order (BM25 scores are
+                // unbounded and would outrank every cosine hit).
                 .toList();
         // Doc-specific content budget (Phase 03c): docs get a smaller budget than code
         int budget = Math.min(params.getMaxContentLength(), docMaxContentLength);
@@ -146,7 +147,8 @@ public class MarkdownRetriever implements GoldenRetriever {
     }
 
     private List<ScoredChunk> combineScoredChunksByID(PxChunkDao chunkDao, List<ScoredChunk> chunks) {
-        Map<String, List<ScoredChunk>> chunkMap = new HashMap<>();
+        // LinkedHashMap: the fused rank order must survive the grouping.
+        Map<String, List<ScoredChunk>> chunkMap = new LinkedHashMap<>();
         for (var c : chunks) {
             chunkMap.computeIfAbsent(c.chunk().getId(), k -> new ArrayList<>()).add(c);
         }

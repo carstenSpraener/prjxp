@@ -204,6 +204,8 @@ prjxp:
 |---------|--------|
 | **Keep prompts deterministic** – minor whitespace changes change the hash and trigger a re-run. |
 | **Store `application.yaml` under version control** (keep secrets in `.env`) – a missing model entry breaks generation with "No Model found for Stereotype …". |
+| **Resolve environment placeholders** – a `providerUrl`/`modelName` that still contains `${VAR}` (because the variable is unset) is reported as a clear configuration error instead of a broken URL. In the hub the whole DocPipe stage is then skipped with one warning. |
+| **Hub runs are model-gated and non-fatal** – when the hub runs DocPipe after a pipeline, a missing model or unresolved placeholder skips documentation generation; the code index completes and the project becomes `READY`. The CLI keeps its strict `SEVERE` → exit-code-1 contract. |
 | **Limit template complexity** – heavy Groovy logic slows rendering; keep business logic in Java and use templates for presentation only. |
 | **Prune `content-hashes.properties`** – it lives in `.dp/` next to the sources; stale entries are harmless but the file grows. |
 | **Parallelism** – tasks run on a fixed pool (`prjxp.docpipe.maxthreads`, default 5); raise it for large projects, but note that LLM rate limits apply. |

@@ -40,6 +40,12 @@ public class PxChunk {
      * turned into {@code file:line} anchors.
      */
     public static final String PXCHUNK_VERBATIM_LINES = "pxchunk_verbatim_lines";
+    /**
+     * Metadata key holding the embedding model that produced this chunk's vector. Travels with
+     * JSONL exports and is indexed under {@code pxchunk_metadata.embedding_model}, so the model a
+     * project's index was built with stays discoverable. Absent on FULLTEXT placeholder vectors.
+     */
+    public static final String METADATA_EMBEDDING_MODEL = "embedding_model";
 
     private String id;
     private String mimeType;

@@ -29,9 +29,29 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Build with Gradle
-        run: ./gradlew build
+        run: ./gradlew build buildLpCobolPlugin buildLpJclPlugin buildLpPl1Plugin
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: Verify committed language-pack plugin JARs
+        # The hub image never bakes a pack in: docker-compose bind-mounts
+        # ./language-packs into /app-source/language-packs and loads whatever is
+        # there at startup. So the in-tree plugin JARs are committed artefacts and
+        # must match the sources — otherwise a clone ships stale or missing
+        # packs (this is how the GDScript JAR once fell several weeks behind).
+        # The shadow JARs are reproducible, so a plain byte comparison works.
+        run: |
+          set -euo pipefail
+          for pack in cobol csharp gdscript jcl mathematics pl1 visualbasic typescript; do
+            cp "lp-$pack/build/libs/lp-$pack-plugin.jar" language-packs/
+          done
+          if ! git diff --exit-code -- language-packs/; then
+            echo "::error::The committed plugin JARs in ./language-packs are out of date."
+            echo "Rebuild them and commit the result:"
+            echo "  ./gradlew buildLpCsharpPlugin buildLpGdscriptPlugin buildLpVisualbasicPlugin buildLpTypescriptPlugin"
+            echo "  cp lp-*/build/libs/lp-*-plugin.jar language-packs/"
+            exit 1
+          fi
 
   release:
     needs: build
@@ -47,9 +67,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - name: Build All
-        # shadowJar builds the app fat-JARs; buildLpCsharpPlugin builds the
-        # standalone C# language-pack plugin (published to mavenLocal first).
-        run: ./gradlew shadowJar buildLpCsharpPlugin
+        # shadowJar builds the app fat-JARs; the buildLp*Plugin tasks build the
+        # standalone language-pack plugins (each published to mavenLocal first).
+        run: ./gradlew shadowJar buildLpCobolPlugin buildLpCsharpPlugin buildLpGdscriptPlugin buildLpJclPlugin buildLpMathematicsPlugin buildLpPl1Plugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -64,6 +84,13 @@ jobs:
             tibed/build/libs/*-all.jar
             docpipe/build/libs/*-all.jar
             mcp-proxy/build/libs/*-all.jar
+            lp-cobol/build/libs/lp-cobol-plugin.jar
             lp-csharp/build/libs/lp-csharp-plugin.jar
+            lp-gdscript/build/libs/lp-gdscript-plugin.jar
+            lp-jcl/build/libs/lp-jcl-plugin.jar
+            lp-mathematics/build/libs/lp-mathematics-plugin.jar
+            lp-pl1/build/libs/lp-pl1-plugin.jar
+            lp-visualbasic/build/libs/lp-visualbasic-plugin.jar
+            lp-typescript/build/libs/lp-typescript-plugin.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

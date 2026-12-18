@@ -1,6 +1,7 @@
 package de.spraener.prjxp.common.toolregistry;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ToolRegistryTest {
 
@@ -170,6 +173,28 @@ class ToolRegistryTest {
         tools.clear(); // Modify the returned list
 
         assertThat(registry.getTools()).hasSize(1); // Original should be unaffected
+    }
+
+    @Test
+    void mcpClientThatFailsAtStartupIsRetriedWhenApplicationIsReady() {
+        McpClient client = mock(McpClient.class);
+        ToolSpecification spec = ToolSpecification.builder()
+                .name("mcp-tool")
+                .description("remote tool")
+                .parameters(JsonObjectSchema.builder().build())
+                .build();
+        when(client.listTools())
+                .thenThrow(new RuntimeException("server not up yet"))
+                .thenReturn(List.of(spec));
+
+        registry.registerMcpClient(client);
+        assertThat(registry.getTools()).isEmpty();   // init too early: nothing registered, no exception
+
+        registry.retryPendingMcpClients();
+        assertThat(registry.getTools()).extracting(ToolDefinition::getName).containsExactly("mcp-tool");
+
+        registry.retryPendingMcpClients();           // already registered — no duplicate
+        assertThat(registry.getTools()).hasSize(1);
     }
 
     @Test

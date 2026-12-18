@@ -49,3 +49,6 @@ Thumbs.db
 /language-packs/lp-csharp-0.8.1-SNAPSHOT.jar
 /language-packs/lp-gdscript-0.8.1-SNAPSHOT.jar
 /doc/paper/
+
+# Local Lucene index artifact (generated, never commit)
+/lucene-index-cal/

@@ -15,8 +15,23 @@
         }
       }
       <span class="badge {{ getStatusColor() }}">{{ project.status }}</span>
+      @if (project.embeddingModelEffective) {
+        <span class="badge badge-embedding"
+              [title]="project.embeddingModelDeclared ? 'Project-specific embedding model' : 'Global embedding model (inherited)'">
+          🧠 {{ project.embeddingModelEffective }}{{ project.embeddingModelDeclared ? '' : ' · global' }}
+        </span>
+      }
     </div>
   </div>
+
+  @if (project.embeddingModelMismatch) {
+    <div class="error-message">
+      <span class="text-failed">
+        ⚠ Index built with {{ project.embeddingModelIndexed }} · configured for
+        {{ project.embeddingModelEffective }} — a reindex is required.
+      </span>
+    </div>
+  }
 
   @if (project.lastError) {
     <div class="error-message">
@@ -51,6 +66,7 @@
         @if (project.reindexStatus === 'CHUNKING') { Creating chunks... }
         @if (project.reindexStatus === 'EMBEDDING') { Creating embeddings... }
         @if (project.reindexStatus === 'IMPORTING') { Importing into index... }
+        @if (project.reindexStatus === 'ENRICHING') { Building semantic graph... }
         @if (project.reindexStatus === 'DOCPIPE') { Generating documentation... }
       </div>
       <div class="progress-bar-bg">

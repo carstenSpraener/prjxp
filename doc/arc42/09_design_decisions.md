@@ -123,8 +123,9 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
 ## D13 — JaCoCo coverage ratchets (never lowered)
 
 - **Context:** legacy modules had uneven test coverage; regressions were silent.
-- **Decision:** per-module line-coverage minimums enforced on `check` (0.30–0.80);
-  ratchets may only move up, after legacy code gets tested.
+- **Decision:** per-module line-coverage minimums enforced on `check` (currently
+  0.83–0.95 across the core modules and `mcp-proxy`); ratchets may only move up, after
+  legacy code gets tested.
 - **Consequences:** (+) coverage can only improve; (−) initial ratchets sit below the
   measured state to avoid blocking work.
 
@@ -151,8 +152,9 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   file-view provider. Scattering these across four extension points made "add a language"
   a multi-module change, and third parties could not add languages without forking.
 - **Decision:** introduce `LanguagePack` (prjxp-common) as the single unit bundling one
-  language's chunker side + retriever side + MIME. Built-in packs (Java, TS, VB) are
-  Spring beans in the engine modules; **external packs are plugin JARs** in
+  language's chunker side + retriever side + MIME. Built-in packs (Java) are
+  Spring beans in the engine modules; **TypeScript, VB, C#, GDScript, COBOL, JCL, PL/I and
+  prose Mathematics are external packs (plugin JARs)** in
   `./language-packs`, each loaded into its own isolating class loader
   (`LanguagePackPluginLoader`, registered pre-Bean via `ApplicationContextInitializer`
   from `spring.factories`). Delegation rule: **parent-first** for `de.spraener.prjxp.**`
@@ -162,7 +164,11 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   identity check) and a broken plugin is rejected without blocking the others. The
   `LanguagePackRegistry` is the single resolved view (plugin wins over built-in on
   language conflict) consumed by chunking (`LanguagePackBroker`), retrieval
-  (`RetrieverRegistry`) and the grep language filter alike. Plugins are mounted at
+  (`RetrieverRegistry`) and the grep language filter alike. Every pack also advertises
+  its chunkable extensions (`LanguagePack#fileExtensions()`, default empty for binary
+  compatibility), and the registry unions them into `defaultChunoWhiteList()` — the
+  value a newly created or imported project starts with, so "supported by a pack" and
+  "chunked by default" no longer drift apart. Plugins are mounted at
   runtime in Docker, never baked into the image; no hot reload (restart picks up
   changes); the host closes the class loaders on shutdown.
 - **Consequences:** (+) "add a language" = one pack, or one JAR drop for third parties —
@@ -195,4 +201,137 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   (−) each pack owns the burden of keeping chunk ids and node ids identical (mitigated by
   a shared id helper per pack, e.g. `CSharpMemberIds`); (−) graph quality is
   language-dependent and uneven (parse recovery, dynamic typing); (−) the `graph*` tools
-  are only meaningful for languages that ship a builder — today Java and C#.
+  are only meaningful for languages that ship a builder — today Java, C#, GDScript,
+   Visual Basic, TypeScript, COBOL, JCL and PL/I; prose languages without a builder
+   (Markdown, Mathematics) get no `graph*` support — their packs ship no `codeGraph()`.
+   *(Superseded for TypeScript by D17.)*
+
+## D17 — TypeScript code graph: hand-written line scanner, shared model, no IMPORT edges
+
+- **Context:** TypeScript has no ANTLR grammar or tree-sitter parser available in the
+  plugin's dependency set; the chunker already uses a pure regex/line-based scanner
+  (`TypeScriptStructureScanner`). Reusing that scanner for the graph avoids a second
+  parsing strategy and keeps node ids byte-identical to chunk ids.
+- **Decision:** the `lp-typescript` pack ships a `TypeScriptCodeGraphBuilder` that
+  consumes the shared `TypeScriptStructureScanner` model. The scanner is hardened
+  (Phase 06) for `export default`, BOM, multi-line type headers, full member/field
+  modifier syntax, constructor param-properties, rest/destructured params, and
+  robustness against empty/unbalanced/cyclic files. The graph emits type/member/function
+  nodes plus `CONTAINS`/`EXTENDS`/`IMPLEMENTS`/`FIELD`/`PARAM`/`RETURN`/`GENERIC_ARG`/
+  `CALL` edges. There is deliberately **no** `IMPORT` edge (imports are parsed for
+  type/call resolution but not emitted) and no `tsconfig` path-alias mapping.
+  Weighting (Leiden) and `leiden_*` stamping is the host's job, as for all languages.
+- **Consequences:** (+) no second parser, no host changes, ids stay byte-identical;
+  (+) precision-first edge resolution (ambiguous/unresolvable → no edge);
+  (−) regex/line-based parsing has inherent limits (single-line bodies, `static`
+  methods, template-literal braces) — documented in the pack's README.
+
+
+## D18 — Embedding model is a project property, guarded by an index meta file
+
+- **Context:** all projects share one Lucene index, and documents and queries must live in the
+  same vector space. A single global model forces every corpus onto one model (bad for a
+  multilingual prose corpus next to English code) while a *silent* model switch makes queries
+  incomparable to the stored vectors — the search still returns hits, just meaningless ones.
+- **Decision:** `prjxp.embedding.*` is only the global **default**. A project declares its own
+  profile with flat keys in `prjxp.yaml` (`embeddingModel`, `embeddingType`,
+  `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`,
+  `embeddingQueryPrompt`); `null` inherits, `""` for the query prompt means "explicitly no
+  prefix". A single `ProjectEmbeddingModelResolver` merges profile and global and is used by both
+  the ingest path and the query path. Every ingested chunk is stamped with
+  `pxchunk_metadata.embedding_model`, and a successful full build/import writes
+  `index-meta-<project>.json` (model, dimension, chunk count) next to the index.
+- **Drift guard:** when the configured model differs from the indexed one, the hub refuses to
+  search that project (`EmbeddingMismatchException`) and demands a full reindex. A missing meta
+  (legacy index) only warns, so the upgrade does not lock existing projects. Live updates never
+  write the meta — they re-embed only changed files and cannot vouch for the rest of the index.
+- **Consequences:** (+) one project can use a specialised model without touching the others;
+  (+) a wrong/mixed vector space becomes a loud error instead of silent noise; (+) the model
+  travels with the data, so a restored index is still interpretable; (−) a model change is an
+  expensive operation (full reindex); (−) all models must share the index dimension; (−) search
+  thresholds are still global and tuned permissively while models are mixed (per-model
+  thresholds are deferred).
+
+## D19 — Reindex progress is reported per phase, including the enrichment phase
+
+- **Context:** the enrichment (semantic graph + signatures) runs after the index swap and takes
+  as long as embedding on large corpora (measured: ~7.7 min vs ~8.0 min on a 28k-chunk project,
+  92 % of it kNN search). With a single 0–100 scale it stayed invisible at "100 %".
+- **Decision:** a dedicated `ReindexStatus.ENRICHING` is set between `IMPORTING` and
+  `COMPLETE` and the progress bar **restarts at 0 %** for that phase. The kNN search reports
+  `(done, total)` through a `ProgressListener` (0–95 %), the signature build 95–100 %; writes
+  to the registry are throttled to >=1 % or >=250 ms. Live updates never enter `ENRICHING`.
+- **Consequences:** (+) an operator sees that the run is still working and how far along it is;
+  (+) no data-format change; (−) the bar jumps back to 0 %, which is why the UI shows a phase
+  label next to it.
+
+## D20 — Semantic graph excludes boilerplate chunks
+
+- **Context:** the semantic graph clusters chunks by kNN neighbourhood. On documentation
+  corpora the repeated page preamble dominates: every Godot `class_*.rst` carries the same RST
+  substitution block (`.. |virtual| replace:: …`), so the largest clusters contained an audio
+  effect, a multiplayer spawner and an OpenXR class — boilerplate, not topic. Measured on
+  `godot-docs`: 28,340 nodes / 8,021 stored clusters, cluster `s0` with 21 members sharing
+  nothing but that preamble.
+- **Decision:** a chunk is excluded from the graph (no edges, no cluster, no neighbours) when
+  its whitespace-normalized text is identical in at least
+  `prjxp.semanticGraph.boilerplateMinFiles` distinct files (default 3; 0 disables). Detection
+  is a SHA-256 over the normalized text plus a distinct-*file* count — an identity rule, not a
+  similarity threshold (the existing `threshold: 0.85` is exactly what let the preambles
+  cluster). Graph metadata of suppressed chunks is cleared on write-back so no stale
+  `leiden_weight` survives; the sidecar records `boilerplateMinFiles` and
+  `boilerplateExcluded`.
+- **Consequences:** (+) the largest clusters are topical again; measured 187 chunks in 4 text
+  groups disappeared and `s0` became a coherent physics-query cluster; (+) structural and
+  language-agnostic, no project-specific code; (+) the run log and sidecar make the effect
+  auditable; (−) whole-chunk equality only — a shared paragraph *inside* otherwise unique
+  chunks is not removed (line-level filtering is a possible follow-up); (−) cluster counts are
+  not a stable success metric, because removing nodes re-partitions the graph.
+
+## D21 — DocPipe in the hub is opt-in and model-gated
+
+- **Context:** the hub runs DocPipe after a finished root pipeline for every project with a
+  `.dp/` directory. On an imported third-party project whose `.dp` files reference stereotypes
+  the operator never configured (and whose `providerUrl` still contained `${LM_STUDIO_URL}`),
+  every document failed individually; the project was then stuck in the `DOCPIPE` phase and
+  never reached `READY`, even though the code index was complete and searchable.
+- **Decision:** the hub treats documentation generation as an **optional** stage. Before it
+  starts, `DocPipePipelineListener` resolves every stereotype of every job through
+  `KIChatProvider.unavailabilityReason(...)`. If any model is missing or any placeholder is
+  unresolved, the stage is skipped with a single warning that names the stereotypes and the
+  reason; no `DOCPIPE` status is written, and the normal terminal status applies. `KIChatProvider`
+  itself fails fast on unresolved placeholders so the message is actionable instead of a
+  `URISyntaxException` deep inside an HTTP client. A run that does start stays non-fatal:
+  partial failures are summarised, the manifest is always written and whatever was generated is
+  embedded.
+- **Consequences:** (+) a project without a documentation model still becomes `READY` and
+  searchable; (+) one clear message instead of N per-document stack traces; (+) the same
+  preflight protects the DocPipe CLI path (`unavailabilityReason` is public API); (−) a
+  misconfigured project silently gets no generated documentation — the warning in the hub log
+  is the only signal (a project-level warning surface in the UI is deferred).
+
+## D22 — Semantic-graph node selection is a LanguagePack decision, opt-in by default
+
+- **Context:** `SemanticEdgeBuilder` in tibed previously hard-coded which chunks are
+  semantic-graph nodes: a MIME whitelist plus section checks for Java and TypeScript
+  (`classFrame`). Adding COBOL, JCL or PL/I would have required editing tibed — the
+  storage/enrichment engine — for every new language, duplicating language knowledge in the
+  host. Also, Java is split across two packs with the same MIME (chunker half + retriever
+  half), so "look up the one pack for a MIME" would have been order-dependent.
+- **Decision:** `LanguagePack#isSemanticGraphNode(String mimeType, Map<String,String>
+  metadata)` answers the per-chunk question; its default is `false` (a pack and every older
+  plugin compiled against the previous API contributes no node). `LanguagePackRegistry`
+  indexes packs by MIME and exposes `packsForMime(mime)` as a **list**; the builder asks
+  every matching pack and combines the answers with `anyMatch`. Only when no pack claims a
+  MIME does the host fall back to `SourceMimes.DOC_MIMES` (markdown, PDF, plain text —
+  chunked without a pack). Each code pack selects its frame level (Java/TS `classFrame`,
+  COBOL `program`, JCL `job`, PL/I `procedure`); member chunks stay retrieval targets.
+  Metadata keys arrive as raw Lucene field names (`pxchunk_metadata.<key>`), produced via
+  `PxChunk.metadataFieldKey(...)`. kNN window, threshold, `k`, `requireMutual` and gamma
+  remain host configuration (`prjxp.semanticGraph.*`), never pack settings.
+- **Consequences:** (+) tibed holds no language knowledge; a new code pack opts into the
+  semantic graph by overriding one method; (+) older plugin JARs keep loading and simply
+  contribute no nodes (safe default); (+) one shared `SourceMimes` set removes duplicated
+  MIME literals; (−) a new pack that forgets the override is silently absent from the
+  semantic graph — documented as the default trap in the plug-in guide and pinned by
+  golden tests per pack.

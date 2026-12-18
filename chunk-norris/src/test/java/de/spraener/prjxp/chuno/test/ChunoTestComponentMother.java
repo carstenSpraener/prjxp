@@ -6,7 +6,6 @@ import de.spraener.prjxp.chuno.code.java.JavaCodeChunker;
 import de.spraener.prjxp.chuno.code.java.JavaDependenciesChunker;
 import de.spraener.prjxp.chuno.code.java.JavaDependencyHandler;
 import de.spraener.prjxp.chuno.code.java.JavaFQNamesMapper;
-import de.spraener.prjxp.chuno.code.typescript.TypeScriptCodeChunker;
 import de.spraener.prjxp.chuno.docs.DocConversionRouter;
 import de.spraener.prjxp.chuno.docs.MarkdownChunker;
 import de.spraener.prjxp.chuno.docs.MetaInfReader;
@@ -249,16 +248,6 @@ public final class ChunoTestComponentMother {
         ConversionRoutesConfig mock = org.mockito.Mockito.mock(ConversionRoutesConfig.class);
         if (modifiers != null) {
             for (Consumer<ConversionRoutesConfig> modifier : modifiers) {
-                modifier.accept(mock);
-            }
-        }
-        return mock;
-    }
-
-    public static final TypeScriptCodeChunker createTypeScriptCodeChunker(Consumer<TypeScriptCodeChunker>... modifiers) {
-        TypeScriptCodeChunker mock = org.mockito.Mockito.mock(TypeScriptCodeChunker.class);
-        if (modifiers != null) {
-            for (Consumer<TypeScriptCodeChunker> modifier : modifiers) {
                 modifier.accept(mock);
             }
         }

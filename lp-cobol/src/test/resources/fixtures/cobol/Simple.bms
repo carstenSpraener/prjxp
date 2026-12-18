@@ -1,0 +1,15 @@
+      COTRTLI DFHMSD,
+                $TABLE=(80,24),
+                PANELID=0001
+      CTRTLIA DFHMDI,
+                $TABLE=(80,24),
+                MAPTYPE=INOUT,
+                COLOR=1
+      01 01 DFHMDF, NAME=TITLE, AREA=WORK, LINE=01, COLUMN=01
+      01 02 DFHMDF, NAME=FIELD1, AREA=INPUT, LINE=02, COLUMN=01
+      CTRTLIB DFHMDI,
+                $TABLE=(80,24),
+                MAPTYPE=INOUT
+      01 01 DFHMDF, NAME=FIELD2, AREA=INPUT, LINE=01, COLUMN=01
+      COTRTLI DFHMSD,
+                TYPE=FINAL

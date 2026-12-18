@@ -47,6 +47,25 @@ describe('Setup typed forms', () => {
     expect(fixture.nativeElement.querySelector('input[type=password]').autocomplete).toBe('new-password');
     fixture.destroy();
   });
+  it('embeddings request discovery for the chosen provider and adopt a picked model', () => {
+    const fixture = TestBed.createComponent(SetupEmbeddingStepComponent);
+    fixture.componentRef.setInput('initial', {...setupConfiguration().embedding,
+      type: 'OPEN_AI', apiBaseURL: 'http://localhost:1234/v1'});
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    const discover = vi.spyOn(c.discoverRequested, 'emit');
+    c.requestDiscovery();
+    expect(discover).toHaveBeenCalledWith({type: 'OPEN_AI', apiBaseURL: 'http://localhost:1234/v1'});
+    fixture.componentRef.setInput('models', ['bge-m3', 'mxbai']);
+    fixture.detectChanges();
+    expect(c.form.controls.modelName.value).toBe('bge-m3');
+    c.selectModel({target: {value: 'mxbai'}} as unknown as Event);
+    expect(c.form.controls.modelName.value).toBe('mxbai');
+    fixture.componentRef.setInput('busy', true);
+    fixture.detectChanges();
+    expect(c.canDiscover).toBe(false);
+    fixture.destroy();
+  });
   it('github key name and optional PAT are distinct and defaults are valid', () => {
     const fixture = TestBed.createComponent(SetupGithubStepComponent);
     fixture.detectChanges();

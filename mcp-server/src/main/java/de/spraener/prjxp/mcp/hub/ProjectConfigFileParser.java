@@ -58,6 +58,15 @@ public class ProjectConfigFileParser {
             def.setExcludeDirNames(stringOf(map.get("excludeDirNames"), ProjectDefinition.DEFAULT_EXCLUDE_DIR_NAMES));
             def.setSourceDirNames(stringOf(map.get("sourceDirNames"), ProjectDefinition.DEFAULT_SOURCE_DIR_NAMES));
             def.setTibedBatchSize(intOf(map.get("tibedBatchSize"), 32));
+            // Embedding overrides: absent -> null (inherit); present -> verbatim, so an
+            // explicitly empty query prompt survives as "" instead of collapsing to null.
+            def.setEmbeddingModel(stringOrNull(map.get("embeddingModel")));
+            def.setEmbeddingType(stringOrNull(map.get("embeddingType")));
+            def.setEmbeddingApiBaseURL(stringOrNull(map.get("embeddingApiBaseURL")));
+            def.setEmbeddingApiKey(stringOrNull(map.get("embeddingApiKey")));
+            def.setEmbeddingDimension(intOrNull(map.get("embeddingDimension")));
+            def.setEmbeddingTimeout(intOrNull(map.get("embeddingTimeout")));
+            def.setEmbeddingQueryPrompt(stringOrNull(map.get("embeddingQueryPrompt")));
             def.setFulltext(boolOf(map.get("fulltext"), false));
             def.setEmbeddingsFile(stringOf(map.get("embeddingsFile"), null));
             def.setLiveUpdate(boolOf(map.get("liveUpdate"), true));
@@ -129,6 +138,27 @@ public class ProjectConfigFileParser {
         return fallback;
     }
 
+    /** Null when absent; the value verbatim otherwise (an empty string stays empty). */
+    private static String stringOrNull(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    /** Null when absent or unparseable (logs the offending value for the caller's diagnostics). */
+    private static Integer intOrNull(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            log.warn("Ignoring non-numeric project config value '{}'", value);
+            return null;
+        }
+    }
+
     private static int intOf(Object value, int fallback) {
         if (value instanceof Number number) {
             return number.intValue();
@@ -158,6 +188,19 @@ public class ProjectConfigFileParser {
             if (definition.getTibedBatchSize() != 32) {
                 yaml.append("tibedBatchSize: ").append(definition.getTibedBatchSize()).append("\n");
             }
+            // Embedding profile: written only when declared (absent = inherit the global block).
+            appendIfNotNull(yaml, "embeddingModel", definition.getEmbeddingModel());
+            appendIfNotNull(yaml, "embeddingType", definition.getEmbeddingType());
+            appendIfNotNull(yaml, "embeddingApiBaseURL", definition.getEmbeddingApiBaseURL());
+            appendIfNotNull(yaml, "embeddingApiKey", definition.getEmbeddingApiKey());
+            if (definition.getEmbeddingDimension() != null) {
+                yaml.append("embeddingDimension: ").append(definition.getEmbeddingDimension()).append("\n");
+            }
+            if (definition.getEmbeddingTimeout() != null) {
+                yaml.append("embeddingTimeout: ").append(definition.getEmbeddingTimeout()).append("\n");
+            }
+            // "" is a real value (no query prefix) and must survive the roundtrip.
+            appendIfNotNull(yaml, "embeddingQueryPrompt", definition.getEmbeddingQueryPrompt());
             appendLineIfNotBlank(yaml, "embeddingsFile", definition.getEmbeddingsFile());
             if (definition.isTibedResetStore()) {
                 yaml.append("tibedResetStore: true\n");
@@ -193,6 +236,16 @@ public class ProjectConfigFileParser {
         if (value != null) {
             sb.append(key).append(": ").append(escapeYamlValue(value)).append("\n");
         }
+    }
+
+    /** Writes the key when the value is not null; an empty value is written as {@code ""}. */
+    private void appendIfNotNull(StringBuilder sb, String key, String value) {
+        if (value == null) {
+            return;
+        }
+        sb.append(key).append(": ")
+                .append(value.isEmpty() ? "\"\"" : escapeYamlValue(value))
+                .append("\n");
     }
 
     private void appendLineIfNotBlank(StringBuilder sb, String key, String value) {

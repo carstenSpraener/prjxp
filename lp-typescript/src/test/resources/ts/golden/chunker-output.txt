@@ -1,0 +1,46 @@
+FILE=ts/simple-test.ts
+CHUNK|simple-test.AppComponent|<null>|classFrame|12|39|0|1|432|import { Component, OnInit, inject } from '@angular/core';\nimport { Title } from '@angular/platform-browser';\nimport { BehaviorSubject } from 'rxjs';\nexport class AppComponent implements OnInit {\n\n        private titleService = inject(Title);\n        public readonly sidenavState$ = new BehaviorSubject<'opened' | 'closed'>('opened');\n    ngOnInit(): void;\n    private loadConfiguration(): void;\n    public toggleSidenav(): void;\n}\n
+CHUNK|simple-test.imports|simple-test|imports|1|3|0|1|150|import { Component, OnInit, inject } from '@angular/core';\nimport { Title } from '@angular/platform-browser';\nimport { BehaviorSubject } from 'rxjs';\n
+CHUNK|simple-test.AppComponent.ngOnInit.jsdoc|simple-test.AppComponent.ngOnInit|methodDoc|16|18|0|1|96|	// Method ngOnInit in class AppComponent:\n    /**\n     * Initialisiert die Komponente.\n     */\n
+CHUNK|simple-test.AppComponent.ngOnInit|simple-test.AppComponent|method|19|22|0|1|112|    ngOnInit(): void {\n        console.log('AppComponent initialized');\n        this.loadConfiguration();\n    }\n
+CHUNK|simple-test.AppComponent.loadConfiguration.jsdoc|simple-test.AppComponent.loadConfiguration|methodDoc|24|26|0|1|104|	// Method loadConfiguration in class AppComponent:\n    /**\n     * Lädt die Basiskonfiguration.\n     */\n
+CHUNK|simple-test.AppComponent.loadConfiguration|simple-test.AppComponent|method|27|30|0|1|134|    private loadConfiguration(): void {\n        const config = { theme: 'dark' };\n        console.log('Config loaded', config);\n    }\n
+CHUNK|simple-test.AppComponent.toggleSidenav.jsdoc|simple-test.AppComponent.toggleSidenav|methodDoc|32|34|0|1|105|	// Method toggleSidenav in class AppComponent:\n    /**\n     * Schaltet die Seitennavigation um.\n     */\n
+CHUNK|simple-test.AppComponent.toggleSidenav|simple-test.AppComponent|method|35|38|0|1|178|    public toggleSidenav(): void {\n        const currentState = this.sidenavState$.value;\n        this.sidenavState$.next(currentState === 'opened' ? 'closed' : 'opened');\n    }\n
+FILE=ts/benutzer-data-service.ts
+CHUNK|benutzer-data-service.SelectItem|<null>|classFrame|5|8|0|1|231|import { Injectable, inject } from '@angular/core';\nimport { HttpClient } from '@angular/common/http';\nimport { BehaviorSubject, Observable } from 'rxjs';\nexport interface SelectItem {\n\n        label: string;\n        value: any;\n}\n
+CHUNK|benutzer-data-service.Benutzer|<null>|classFrame|10|14|0|1|256|import { Injectable, inject } from '@angular/core';\nimport { HttpClient } from '@angular/common/http';\nimport { BehaviorSubject, Observable } from 'rxjs';\nexport interface Benutzer {\n\n        id: string;\n        name: string;\n        isBlocked: boolean;\n}\n
+CHUNK|benutzer-data-service.BenutzerDataService|<null>|classFrame|19|53|0|1|625|import { Injectable, inject } from '@angular/core';\nimport { HttpClient } from '@angular/common/http';\nimport { BehaviorSubject, Observable } from 'rxjs';\nexport class BenutzerDataService {\n\n        private httpClient = inject(HttpClient);\n        private apiStatusSubject = new BehaviorSubject<string | null>(null);\n        private updateBlockedStatusApiSubject = new BehaviorSubject<string | null>(null);\n        private URL_UPDATE_BENUTZER_BLOCKED = '/api/benutzer/update-blocked';\n    public getRegionalbereiche(): SelectItem[];\n    public resetApiStatus():void;\n    public updateUserBlockedStatus(benutzer: Benutzer);\n}\n
+CHUNK|benutzer-data-service.imports|benutzer-data-service|imports|1|3|0|1|155|import { Injectable, inject } from '@angular/core';\nimport { HttpClient } from '@angular/common/http';\nimport { BehaviorSubject, Observable } from 'rxjs';\n
+CHUNK|benutzer-data-service.BenutzerDataService.getRegionalbereiche.jsdoc|benutzer-data-service.BenutzerDataService.getRegionalbereiche|methodDoc|25|27|0|1|125|	// Method getRegionalbereiche in class BenutzerDataService:\n    /**\n     * Liefert eine Liste der Regionalbereiche.\n     */\n
+CHUNK|benutzer-data-service.BenutzerDataService.getRegionalbereiche|benutzer-data-service.BenutzerDataService|method|28|33|0|1|167|    public getRegionalbereiche(): SelectItem[] {\n        return [\n            { label: 'Nord', value: 'N' },\n            { label: 'Süd', value: 'S' }\n        ];\n    }\n
+CHUNK|benutzer-data-service.BenutzerDataService.resetApiStatus.jsdoc|benutzer-data-service.BenutzerDataService.resetApiStatus|methodDoc|35|37|0|1|123|	// Method resetApiStatus in class BenutzerDataService:\n    /**\n     * Setzt den Status der API-Verbindung zurück.\n     */\n
+CHUNK|benutzer-data-service.BenutzerDataService.resetApiStatus|benutzer-data-service.BenutzerDataService|method|38|41|0|1|138|    public resetApiStatus():void {\n        this.apiStatusSubject.next(null);\n        this.updateBlockedStatusApiSubject.next(null);\n    }\n
+CHUNK|benutzer-data-service.BenutzerDataService.updateUserBlockedStatus.jsdoc|benutzer-data-service.BenutzerDataService.updateUserBlockedStatus|methodDoc|43|45|0|1|151|	// Method updateUserBlockedStatus in class BenutzerDataService:\n    /**\n     * Aktualisiert den Sperrstatus eines Benutzers über das Backend.\n     */\n
+CHUNK|benutzer-data-service.BenutzerDataService.updateUserBlockedStatus|benutzer-data-service.BenutzerDataService|method|46|52|0|1|306|    public updateUserBlockedStatus(benutzer: Benutzer) {\n        this.httpClient.post(this.URL_UPDATE_BENUTZER_BLOCKED, benutzer).subscribe((response: Benutzer) => {\n            console.log('Update success', response);\n        }, err => {\n            console.error('Update failed', err);\n        });\n    }\n
+FILE=ts/snapshot/multiclass.ts
+CHUNK|multiclass.OuterService|<null>|classFrame|6|21|0|1|201|import { Injectable } from '@angular/core';\nexport class OuterService {\n/**\n * Outer service with a nested helper.\n */\n\n        private inner = new Inner();\n    doOuter(): void;\n    doInner(): void;\n}\n
+CHUNK|multiclass.Inner|<null>|classFrame|16|20|0|1|86|import { Injectable } from '@angular/core';\n    class Inner {\n\n    doInner(): void;\n}\n
+CHUNK|multiclass.imports|multiclass|imports|1|1|0|1|44|import { Injectable } from '@angular/core';\n
+CHUNK|multiclass.OuterService.doOuter.jsdoc|multiclass.OuterService.doOuter|methodDoc|9|11|0|1|87|	// Method doOuter in class OuterService:\n    /**\n     * Does the outer thing.\n     */\n
+CHUNK|multiclass.OuterService.doOuter|multiclass.OuterService|method|12|14|0|1|58|    doOuter(): void {\n        console.log('outer');\n    }\n
+CHUNK|multiclass.OuterService.doInner|multiclass.OuterService|method|17|19|0|1|112|	// Method doInner in class OuterService:\n        doInner(): void {\n            console.log('inner');\n        }\n
+CHUNK|multiclass.Inner.doInner|multiclass.Inner|method|17|19|0|1|105|	// Method doInner in class Inner:\n        doInner(): void {\n            console.log('inner');\n        }\n
+FILE=ts/snapshot/functions.ts
+CHUNK|functions.add.jsdoc|functions.add|methodDoc|1|3|0|1|29|/**\n * Adds two numbers.\n */\n
+CHUNK|functions.add|functions|method|4|7|0|1|64|export function add(a: number, b: number)\n{\n    return a + b;\n}\n
+CHUNK|functions.wrap|functions|method|9|16|0|1|92|function wrap()\n{\n    function inner()\n    {\n        return 42;\n    }\n    return inner();\n}\n
+FILE=ts/snapshot/oddities.ts
+CHUNK|oddities.OddService|<null>|classFrame|4|14|0|1|98|export class OddService {\n\n    constructor(private config: string);\n    process(input: string);\n}\n
+CHUNK|oddities.OddService.constructor|oddities.OddService|method|5|7|0|1|139|	// Method constructor in class OddService:\n    constructor(private config: string) {\n        this.buffer = "open { close } braces";\n    }\n
+CHUNK|oddities.OddService.process|oddities.OddService|method|9|13|0|1|149|	// Method process in class OddService:\n    process(input: string) {\n        if (input.length > 0) {\n            console.log(input);\n        }\n    }\n
+FILE=ts/snapshot/empty.ts
+CHUNK|empty.imports|empty|imports|1|2|0|1|94|import { Component } from '@angular/core';\nimport { Title } from '@angular/platform-browser';\n
+FILE=ts/hardening/export-default.ts
+CHUNK|export-default.DefaultService|<null>|classFrame|3|9|0|1|135|import { Injectable } from '@angular/core';\nexport default class DefaultService {\n\n        private http: string;\n    doWork(): void;\n}\n
+CHUNK|export-default.imports|export-default|imports|1|1|0|1|44|import { Injectable } from '@angular/core';\n
+CHUNK|export-default.DefaultService.doWork|export-default.DefaultService|method|6|8|0|1|102|	// Method doWork in class DefaultService:\n    doWork(): void {\n        console.log('working');\n    }\n
+FILE=ts/hardening/bom.ts
+CHUNK|bom.BomComponent|<null>|classFrame|2|6|0|1|94|import { Component } from '@angular/core';\nexport class BomComponent {\n\n    render(): void;\n}\n
+CHUNK|bom.imports|bom|imports|1|1|0|1|43|import { Component } from '@angular/core';\n
+CHUNK|bom.BomComponent.render|bom.BomComponent|method|3|5|0|1|99|	// Method render in class BomComponent:\n    render(): void {\n        console.log('render');\n    }\n

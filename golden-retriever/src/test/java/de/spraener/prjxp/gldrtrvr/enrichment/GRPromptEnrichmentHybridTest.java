@@ -144,6 +144,44 @@ class GRPromptEnrichmentHybridTest {
     }
 
     @Test
+    void fileCapSelectsByFusionOrderInsteadOfRawScoreOrder() {
+        // Fusion order (RRF): A > B > C. C is lexical-only and carries a BM25 score of 6.5,
+        // numerically far above A (0.90). A raw-score selection fills the two file slots with
+        // C and A and drops B — the correct, better-ranked file.
+        dao.vectorResults = List.of(
+                new ScoredChunk(chunk("A", "A.java", "x"), 0.90),
+                new ScoredChunk(chunk("B", "B.java", "x"), 0.88));
+        dao.lexicalResults = List.of(
+                new ScoredChunk(chunk("A", "A.java", "x"), 5.0),
+                new ScoredChunk(chunk("B", "B.java", "x"), 4.0),
+                new ScoredChunk(chunk("C", "C.java", "x"), 6.5));
+
+        enrichment.enrich("p", "x", 0.45, 2, true);
+
+        assertThat(retriever.captured()).extracting(sc -> sc.chunk().getId())
+                .containsExactly("A", "B");
+    }
+
+    @Test
+    void windowWidensUntilEnoughDistinctFilesAreCovered() {
+        // 58 parts of ONE file (text chunks share their chunk id) plus two other files. The
+        // first 50-hit window is completely consumed by that single file, so a window counted
+        // in chunks only never surfaces the other files.
+        List<ScoredChunk> hits = new ArrayList<>();
+        for (int i = 0; i < 58; i++) {
+            hits.add(new ScoredChunk(chunk("one:file", "One.rst", "part " + i), 0.95));
+        }
+        hits.add(new ScoredChunk(chunk("two:file", "Two.rst", "x"), 0.90));
+        hits.add(new ScoredChunk(chunk("three:file", "Three.rst", "y"), 0.90));
+        dao.vectorResults = hits;
+
+        enrichment.enrich("p", "q", 0.45, 3, true);
+
+        assertThat(retriever.captured()).extracting(sc -> sc.chunk().getId())
+                .contains("two:file", "three:file");
+    }
+
+    @Test
     void reportLineFormatUnchanged() {
         dao.vectorResults = List.of();
         dao.lexicalResults = List.of();
@@ -190,7 +228,7 @@ class GRPromptEnrichmentHybridTest {
 
         @Override
         public List<ScoredChunk> searchVector(String query, Map<String, String> filters, int limit) {
-            return vectorResults;
+            return vectorResults.stream().limit(limit).toList();
         }
 
         @Override

@@ -244,18 +244,20 @@ compose file; values marked *from `.env`* are interpolated.
 | `PRJXP_HUB_PROJECTS_ROOT` | `/projects` | Container path where imported archives are extracted (named volume `prjxp-projects`, persistent). |
 | `PRJXP_HUB_SCAN_EXCLUDE_DIR_NAMES` | `.git,.svn,.hg,node_modules,branches,tags,.idea,.vs` | Comma-separated, case-insensitive list of directory names the live-project scan never enters. Extend it for your own noise directories (e.g. add `dist,target`). |
 | `PRJXP_HUB_SCAN_MAX_DEPTH` | `8` | Maximum recursion depth (directory levels below `/import`) of the live-project marker scan. Raise only if a real project's `prjxp.yaml` sits deeper than 8 levels below the import root. |
-| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *from `.env`, default empty* | Passphrase used to encrypt GitHub PATs (private repositories) before they are written to `prjxp.yaml`. Only required when importing private repos; public repos work without it. |
+| `PRJXP_HUB_GITHUB_TOKEN_KEY` | *from `.env`, default empty* | Passphrase used to encrypt per-project GitHub PATs before they are written to a project's `prjxp.yaml`. Only required when importing private repos; public repos work without it. |
+| `PRJXP_HUB_GITHUB_PAT` | *from `.env`, default empty* | Default GitHub PAT for imports that carry no per-project token. The setup wizard writes the plaintext value into `.env`; `application.yaml` keeps only the `${PRJXP_HUB_GITHUB_PAT}` reference. |
 | `SERVER_PORT` | `7007` | Port the Spring Boot app listens on **inside** the container. Keep in sync with `HUB_PORT`'s target and the nginx proxy config; no reason to change. |
 | `EMBEDDING_API_BASE_URL` | *from `.env`, default `http://host.docker.internal:1234/v1`* | See table A. |
 | `EMBEDDING_MODEL_NAME` | *from `.env`, default `mxbai-embed-large-v1`* | See table A. |
 | `EMBEDDING_API_KEY` | *from `.env`, default `dummy`* | See table A. |
 | `MCP_CORS_ALLOWED_PATTERNS` | *from `.env`, default `http://10.*.*.*,…localhost:*`* | See table A. |
 
-> **Private repositories (PAT):** the Web UI import dialog accepts an optional
-> Personal Access Token for private repositories. It is encrypted (AES-256-GCM) with the
-> passphrase from `PRJXP_HUB_GITHUB_TOKEN_KEY` and stored in `prjxp.yaml`; the key must stay
-> stable across restarts (put it in `.env`). Without the key set, importing a private repo
-> fails with a clear message — public repos work without it.
+> **Private repositories (PAT):** the setup wizard stores the hub's default PAT in the
+> `.env` file as `PRJXP_HUB_GITHUB_PAT`; `application.yaml` only contains the
+> `${PRJXP_HUB_GITHUB_PAT}` reference. A PAT entered in the import dialog for a single
+> repository is encrypted (AES-256-GCM) with the passphrase from
+> `PRJXP_HUB_GITHUB_TOKEN_KEY` and stored in that project's `prjxp.yaml`; the passphrase must
+> stay stable across restarts (put it in `.env`). Without a PAT, public repos still work.
 
 ### C. Image-level defaults (`Dockerfile` / `entry.sh`)
 
@@ -358,7 +360,9 @@ cd /path/to/your-project && touch prjxp.yaml      # or: prjxp.yml
 The hub registers the project and runs chunk + embed from the live tree. It never
 writes into your project (JSONL output goes to `/data/chunks/<name>.jsonl`).
 The marker file doubles as per-project config (`name`, `rootDir`,
-`chunoWhiteList` — default `java,ts` — `tibedBatchSize` — default 32).
+`chunoWhiteList` — omitted = the union of all loaded language packs' extensions,
+e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`, with `java,ts` only as fallback —
+`tibedBatchSize`, default 32).
 **Remove:** delete the marker file or the directory → deregistered on next poll,
 index data wiped.
 
@@ -406,7 +410,8 @@ projects in `PROJECTS_HOME` are never modified. Back up by exporting the
 volumes:
 
 **Language pack plugins:** mount a directory of plugin JARs (e.g.
-`lp-csharp-plugin.jar`) at `/app-source/language-packs` — the default of
+`lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`, `lp-visualbasic-plugin.jar`,
+`lp-typescript-plugin.jar`) at `/app-source/language-packs` — the default of
 `prjxp.language-packs.dir` (override: `PRJXP_LANGUAGE_PACKS_DIR`). Plugins are
 loaded at startup and are never baked into the image; see
 [LanguagePack_Plugin_Guide.md](LanguagePack_Plugin_Guide.md).

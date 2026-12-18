@@ -210,7 +210,7 @@ public class PrjxpMcpTool {
 
     @McpTool(name = "semanticGraphNode", description = PrjxpToolDocs.SEMANTIC_GRAPH_NODE)
     public SemanticNodeView semanticGraphNode(
-            @McpToolParam(description = "Semantic node id.", required = true)
+            @McpToolParam(description = "Semantic node id or a file path/name.", required = true)
             String nodeId,
             @McpToolParam(description = "Indexed project name, e.g. prjxp or legacy.", required = true)
             String project,

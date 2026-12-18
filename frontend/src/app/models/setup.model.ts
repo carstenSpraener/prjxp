@@ -8,6 +8,9 @@ export interface SetupStatus {
   restartRequired: boolean; resumeStep: SetupStep;
   embedding: StepStatus; github: StepStatus; chat: StepStatus; optimization: StepStatus;
 }
+export interface EmbeddingModelCatalog {
+  type: string; apiBaseURL: string; models: string[];
+}
 export interface EmbeddingConfigRequest {
   type?: string | null; apiBaseURL?: string | null; apiKey?: string | null;
   modelName?: string | null; dimensions?: number | null; timeout?: number | null;

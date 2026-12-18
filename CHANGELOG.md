@@ -4,6 +4,182 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
+## [0.10.0] — 2026-12-18
+
+### Added
+
+- **`GET /api/system/version`** returns the hub build version and build timestamp from
+  `META-INF/prjxp-build-info.properties` (written by the new Gradle
+  `generateBuildInfo` task). The top bar shows the version and build date next to the
+  **Connected** indicator.
+- **Legacy host language packs: COBOL, JCL and PL/I.** Three new standalone plugin builds
+  (`lp-cobol`, `lp-jcl`, `lp-pl1`) ship the full capability set — chunker, code graph,
+  retriever, file view and source skeletonizer — plus the root `buildLp*Plugin` tasks and
+  the `buildLegacyPacks` aggregate. COBOL covers fixed/free sources, programs, paragraphs,
+  records, copybooks and CICS BMS mapsets with static precision-first `CALL`/`XCTL`/`LINK`
+  resolution; JCL covers continuations, label-less statements and symbolic `SET`
+  resolution; PL/I covers block comments, `*PROCESS`, nested procedures and labels.
+- **Mathematics language pack (`lp-mathematics`).** A standalone prose pack for LaTeX and
+  Markdown mathematical texts: it chunks at proof structure (`Definition`, `Satz`,
+  `Theorem`, `Lemma`, `Korollar`, `Beweis`) and never splits display-math blocks. `.tex` is
+  claimed always, `.md` only opt-in via `prjxp.lp.mathematics.markdown`; the pack ships as
+  `lp-mathematics-plugin.jar` in `./language-packs`.
+- **Semantic-graph node selection moved into the LanguagePacks.**
+  `LanguagePack#isSemanticGraphNode(mimeType, metadata)` (default `false`, so older
+  plugin JARs keep loading and contribute no node) replaces tibed's hard-coded
+  Java/TypeScript MIME and section checks. `LanguagePackRegistry.packsForMime(mime)`
+  returns every pack claiming a MIME and the builder combines their answers with
+  `anyMatch`; the prose fallback (`SourceMimes.DOC_MIMES`) applies only when no pack
+  claims the MIME. Each code pack selects its frame level (Java/TypeScript `classFrame`,
+  COBOL `program`, JCL `job`, PL/I `procedure`); kNN/Leiden settings remain host
+  configuration. `tibed` now holds no language knowledge.
+- **Language packs advertise their file extensions.** `LanguagePack#fileExtensions()`
+  (default empty, so older plugin JARs still load) names what a pack can chunk;
+  `LanguagePackRegistry.supportedFileExtensions()` / `defaultChunoWhiteList()` union the
+  built-in and plugin packs. A newly created or GitHub-imported project now starts with
+  `bas,cls,cs,frm,gd,java,tex,ts,vb` instead of the hard-coded `java,ts` — an import of a
+  Godot/C# repository finally indexes its C# and GDScript sources. `java,ts` remains the
+  fallback when no pack declares extensions.
+- **`GET /api/system/language-packs`** plus a **Language Packs** dashboard section: language,
+  MIME type, `code`/`prose` and `built-in`/`plugin` source of every resolved pack.
+- **`syncLanguagePacks` Gradle task**; `distHub` depends on it, so a distribution can no
+  longer ship plugin JARs compiled against an older `prjxp-common` (the packaged JARs were
+  stale and did not contain the new extension API).
+- **Per-project embedding models.** `prjxp.embedding.*` is now only the global default; a
+  project's `prjxp.yaml` may declare `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`,
+  `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout` and `embeddingQueryPrompt`.
+  `null`/omitted inherits, `""` means "explicitly no query prefix". Ingest and query paths
+  resolve the same `EmbeddingProfile`, so a project's documents and queries share one vector
+  space. The project dialog edits the profile; the project card shows the model and warns on
+  drift.
+- **Index model drift guard.** A successful full build/import writes
+  `index-meta-<project>.json` (model, dimension, chunk count) and stamps
+  `pxchunk_metadata.embedding_model` on every chunk. A project configured for a different model
+  is no longer searched: the hub returns an explicit "full reindex required" error instead of
+  comparing vectors from different spaces. Live updates do not write the meta; legacy indexes
+  without one only produce a warning.
+- **`ENRICHING` reindex phase.** The semantic-graph and signature build now reports its own
+  progress: after `IMPORTING` reaches 100 % the status switches to `ENRICHING` and the bar
+  restarts at 0 % (kNN search 0–95 %, signatures 95–100 %). The UI shows a phase label next to
+  the bar.
+- **Semantic graph excludes boilerplate chunks.** Chunks whose whitespace-normalized text is
+  identical in at least `prjxp.semanticGraph.boilerplateMinFiles` distinct files (default 3,
+  0 disables) are no longer graph nodes. On `godot-docs` this removed 187 preamble chunks in
+  4 text groups; the largest clusters are topical again instead of grouping every
+  `class_*.rst` by its shared `|virtual|` header. The run log and the
+  `semantic-graph-<project>.json` sidecar record the suppression
+  (`boilerplateMinFiles`, `boilerplateExcluded`).
+- **Visual Basic code graph:** the `lp-visualbasic` plugin now ships a
+  `VisualBasicCodeGraphBuilder` — one node per type and per member (ids byte-identical to
+  the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`, `PARAM`, `RETURN`) and
+  conservatively resolved `CALL` edges. The host's graph-based re-ranking
+  (`leiden_cluster_id` / `leiden_weight`) now works for VB chunks.
+- The VB scanner is hardened for real-world VB.NET and VBA/VB6 sources (BOM, CRLF, line
+  continuations, generic types, `Attribute VB_Name`, `Implements`, `Property` pairs).
+- **TypeScript code graph:** the `lp-typescript` plugin now ships a
+  `TypeScriptCodeGraphBuilder` — one node per type, member and top-level function
+  (ids byte-identical to the chunker), structural edges (`EXTENDS`, `IMPLEMENTS`, `FIELD`,
+  `PARAM`, `RETURN`, `GENERIC_ARG`) and conservatively resolved `CALL` edges (five-stage
+  precision-first resolution). Every `classFrame`/`method` chunk carries `graph_node`;
+  the host's Leiden re-ranking (`leiden_cluster_id` / `leiden_weight`) now works for TS
+  chunks via the plugin's `TypeScriptLeidenWeightRankingStrategy`.
+- The TS scanner is hardened for real-world sources: `export default class|interface`,
+  BOM, multi-line type headers, full member/field modifier syntax (`readonly`, `override`,
+  `abstract`, `declare`, `static`, `accessor`, `#private`, `?`, `!`), constructor
+  param-properties, rest/destructured params, and robustness against empty/unbalanced/
+  cyclic files.
+
+### Changed
+
+- **The setup wizard stores the default GitHub PAT in `.env`, not in `application.yaml`.**
+  Following the project-wide secret rule, `prjxp.hub.github-default-pat` now holds only the
+  `${PRJXP_HUB_GITHUB_PAT}` reference while the plaintext token lives in the (uncommitted)
+  env file. A legacy `v1:` ciphertext is migrated into `.env` on the next GitHub save.
+  Per-project `gitToken` values in a project's `prjxp.yaml` remain encrypted with
+  `PRJXP_HUB_GITHUB_TOKEN_KEY`.
+- Visual Basic is now an external language pack (`lp-visualbasic`); remove the built-in
+  VB chunker/retriever/file-view/skeletonizer from the host.
+- TypeScript is now an external language pack (`lp-typescript`); the built-in TypeScript
+  chunker/retriever/file-view are removed from the host. The built-in code packs are now
+  Java only.
+- `export default class|interface` is now detected by the TS scanner (additive: new
+  frame/method chunks for such declarations; no existing chunk changed). No breaking change.
+
+### Fixed
+
+- **The setup wizard no longer reports a false `CONFIG_OVERRIDDEN` when saving an**
+  **embedding configuration whose file still uses camelCase aliases (`apiBaseURL`, …).**
+  Two false positives are fixed: alias-normalized keys are compared under their canonical
+  name (including nested segments such as `chatModels`), and the override guard now looks
+  up deployment sources with the binder's dash-less property names (`apibaseurl`) instead
+  of the kebab-case YAML key. The latter previously matched an OS variable like
+  `PRJXP_EMBEDDING_API_BASE_URL` that the binder itself ignores, blocking saves even when
+  the effective value did not change. A genuinely different deployment override still
+  returns `CONFIG_OVERRIDDEN`.
+- **`.env` entries bind like real environment variables.** `DotEnvEnvironmentPostProcessor`
+  registers the dotenv entries as a `SystemEnvironmentPropertySource` plus a relaxed dotted
+  source (below the real environment, above config files), so names such as
+  `PRJXP_EMBEDDING_API_BASE_URL` and `${...}` placeholders resolve as expected. The tibed
+  classpath default no longer hardcodes an embedding endpoint; it reads
+  `EMBEDDING_API_BASE_URL` / `_MODEL_NAME` / `_API_KEY` from the environment.
+- **A missing optional secret no longer aborts the hub's startup.** The embedding model was
+  built eagerly and resolved `api-key` unconditionally, so an unset `EMBEDDING_API_KEY`
+  (e.g. a fresh clone without `.env`) killed the whole application before the setup wizard
+  could open. Ollama now ignores the key entirely; OpenAI-compatible endpoints log a warning
+  and start with a placeholder, so configuration can always be completed in the UI.
+- **The hub's own MCP endpoint is connected after the web server is up.** Its client was
+  created during bean initialization, before the embedded server accepted requests: every
+  start logged a connection `ERROR` and the MCP tools stayed unavailable for the whole
+  process. `McpClientManager` and `ToolRegistry` now retry pending servers/clients on
+  `ApplicationReadyEvent` (logged as a warning at init, success afterwards).
+- **DocPipe no longer leaves a project stuck in `DOCPIPE`.** If a `.dp` stereotype has no
+  configured chat model — or its `providerUrl` still contains an unresolved `${...}`
+  placeholder — the hub skips documentation generation with one clear warning and the
+  project still reaches `READY`/`COMPLETE`. Previously every document failed individually
+  and the project never left the documentation phase. `KIChatProvider` now fails fast with
+  an actionable message instead of a `URISyntaxException` deep inside the HTTP client.
+- **GitHub clone/update sends the PAT as HTTP Basic (`x-access-token:<PAT>`).** GitHub
+  rejects `Authorization: Bearer` for git-over-HTTP; the token still travels out-of-band in
+  `http.extraheader` and is persisted only encrypted.
+- **The GitHub import dialog fired a second, blank request.** Its output was named `submit`,
+  which collides with the native form submit event: the parent handler ran twice, the second
+  time with a plain `Event` (no URL), so the server answered `400 Repository URL is required`
+  while the first request had already started the clone. The output is now
+  `importRequested`, with a regression test.
+- **Filtered vector search could return zero hits on the shared index.** A
+  `BooleanQuery(kNN MUST, filter FILTER)` collects the globally nearest `k` vectors first and
+  drops the non-matching ones afterwards. On a 122k-vector multi-project index those `k` can all
+  belong to *other* projects, so a perfectly reasonable query returned no vector hits at all
+  (observed on `godot-docs`: `autoload singleton` → 0, `Autoload singleton` → 49). The store now
+  widens the kNN traversal with the filter pushed into the query when the filtered result is
+  empty. Regression test: `LuceneEmbeddingStoreTest#filteredSearchFindsProjectDocsWhenTheKNearestAllBelongToOtherProjects`.
+- **Project dialog edits were reverted every 10 s.** The project list poll yields a fresh
+  `ProjectInfo` object, and the dialog's input setter re-patched the reactive form on every
+  reference change — silently undoing unsaved edits (for example the "use global embedding
+  model" toggle). The form is now patched only when the project name changes.
+- **The project dialog could not be scrolled.** It grew past the viewport, so the embedding
+  section and the Update/Cancel buttons were unreachable. It is now capped to the viewport with
+  a scrolling body, a sticky action bar and a styled `fieldset`.
+- **The embedding-model placeholder was a hardcoded model id.** It now comes from the global
+  embedding configuration, and unchecking "use global" prefills the currently inherited model.
+
+### Documentation
+
+- **README restructured around purpose and quick start.** The root `README.md` now leads
+  with what makes prjxp different, what it is for (and what it is not) and the shortest path
+  to a running instance (`docker compose` + setup wizard, with the single-project script and
+  `distHub` as alternatives). The module essays and mascot images moved into new module
+  READMEs — `chunk-norris`, `tibed`, `golden-retriever`, `prjxp-common`, `lucene-store`
+  and `mcp-proxy` — and the docpipe MCP integration moved into `docpipe/README.md`;
+  the root only keeps the hub overview image and links the module documentation.
+
+### Breaking
+
+- **TypeScript is no longer built in.** `chunoWhiteList: ts` now requires the
+  `lp-typescript-plugin.jar` in `./language-packs` (deploy it like the other plugin JARs);
+  without it, `.ts` files are silently dropped. `PxFileType.TYPESCRIPT_CODE` was removed
+  from `prjxp-common`.
+
 ## [0.9.3] — 2026-11-29
 
 Patch release: 0.9.2 shipped its images, but its `Java CI with Gradle` run failed

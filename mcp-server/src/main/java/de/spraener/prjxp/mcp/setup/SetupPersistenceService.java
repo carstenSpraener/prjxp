@@ -18,11 +18,13 @@ import java.util.function.Supplier;
 
 @Service
 public class SetupPersistenceService {
+    /** Environment variable holding the hub's default GitHub PAT; the YAML keeps only the reference. */
+    public static final String GITHUB_PAT_ENV_KEY = "PRJXP_HUB_GITHUB_PAT";
+
     private final ConfigurationStore store;
     private final SetupTestEvidenceService evidence;
     private final SetupConfigurationNormalizer normalizer;
     private final byte[] activated;
-    private final Supplier<TokenCipher> cipher;
     private final GithubTokenResolver githubTokens;
     private final Supplier<Boolean> projectTokens;
     private final SetupIndexGuard index;
@@ -47,7 +49,6 @@ public class SetupPersistenceService {
         this.store = store;
         this.evidence = evidence;
         this.normalizer = new SetupConfigurationNormalizer(store, suppliers);
-        this.cipher = cipher;
         this.githubTokens = new GithubTokenResolver(store, cipher);
         this.projectTokens = projectTokens;
         this.index = new SetupIndexGuard(store);
@@ -127,7 +128,7 @@ public class SetupPersistenceService {
                         dimension(root, proof, false);
                         persistProof(root, "embedding", proof);
                     }
-                    case "github" -> saveGithub(root, request.github());
+                    case "github" -> saveGithub(root, request.github(), envEntries);
                     default -> throw SetupConfigurationNormalizer.invalid();
                 }
                 state = state(root);
@@ -161,6 +162,12 @@ public class SetupPersistenceService {
                 int measured = ((Number) proof.get("dimensions")).intValue();
                 if (normalizer.optimization(root).vectorDimension() != measured)
                     throw new SetupException("INDEX_REBUILD_REQUIRED", "embedding", 409, "Save the verified vector dimension before completion");
+                // Completion means "active", not just "written": the running process still uses the
+                // configuration bound at startup. Completing the wizard while pipeline and search
+                // keep the old model would report a setup that does not do anything.
+                if (status.restartRequired())
+                    throw new SetupException("RESTART_REQUIRED", null, 409,
+                            "Saved configuration is not active yet; restart the hub and complete again");
             }
             Map<String, Object> prjxp = SetupData.section(root, "prjxp");
             SetupData.put(prjxp, "setup-completed", true);
@@ -333,7 +340,14 @@ public class SetupPersistenceService {
         SetupData.put(raw, "api-key", "${" + key + "}");
     }
 
-    private void saveGithub(Map<String, Object> root, GithubConfigRequest request) {
+    /**
+     * Persists the hub's default GitHub PAT. Following the project-wide secret rule, the
+     * plaintext token lives in {@code .env} and {@code application.yaml} keeps only the
+     * reference ({@code ${PRJXP_HUB_GITHUB_PAT}}). Legacy {@code v1:} ciphertext (and a
+     * freshly typed token) is migrated into the env file on save; per-project {@code gitToken}
+     * values in {@code prjxp.yaml} remain encrypted with {@code github-token-key-env}.
+     */
+    private void saveGithub(Map<String, Object> root, GithubConfigRequest request, Map<String, String> envEntries) {
         var configured = normalizer.hub(root);
         if (!configured.isEnabled()) throw new SetupException("HUB_DISABLED", "github", 409, "GitHub hub is disabled");
         String name = request.tokenKeyEnv() == null ? configured.getGithubTokenKeyEnv() : request.tokenKeyEnv();
@@ -353,15 +367,15 @@ public class SetupPersistenceService {
         String pat = normalizer.secret(request.defaultPat(), oldPat);
         if (pat != null && !pat.isEmpty()) {
             if (!keyAvailable(name)) throw SetupConfigurationNormalizer.missing();
-            TokenCipher tokenCipher = cipher.get();
-            if (tokenCipher == null) throw new SetupException("HUB_DISABLED", "github", 409, "GitHub token encryption is unavailable");
             try {
                 boolean preserved = request.defaultPat() == null || "********".equals(request.defaultPat());
                 String plaintext = githubTokens.resolve(pat, preserved ? configured.getGithubTokenKeyEnv() : name);
-                pat = pat.startsWith("${") || (pat.startsWith("v1:") && name.equals(configured.getGithubTokenKeyEnv()))
-                        ? pat : tokenCipher.encrypt(plaintext, name);
+                if (!pat.startsWith("${")) {
+                    envEntries.put(GITHUB_PAT_ENV_KEY, plaintext);
+                    pat = "${" + GITHUB_PAT_ENV_KEY + "}";
+                }
             } catch (TokenCipherException error) {
-                throw new SetupException(error.code(), "github", 400, "Cannot encrypt or decrypt GitHub token");
+                throw new SetupException(error.code(), "github", 400, "Cannot resolve or store the GitHub token");
             }
         }
         Map<String, Object> prjxp = SetupData.section(root, "prjxp");

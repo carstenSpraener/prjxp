@@ -89,7 +89,7 @@ class EmbeddingServiceSemanticTest {
 
         service.executeForProject(project, luceneStore);
 
-        verify(semanticGraphBatch).run("p", luceneStore);
+        verify(semanticGraphBatch).run(eq("p"), eq(luceneStore), any());
     }
 
     @Test
@@ -124,7 +124,7 @@ class EmbeddingServiceSemanticTest {
                 .thenReturn(Stream.of("{\"id\":\"chunk-1\",\"content\":\"text\"}"));
         when(storeIdChecker.needsImport(any(), eq("chunk-1"), eq("p"))).thenReturn(true);
         doThrow(new IllegalStateException("embedding failed"))
-                .when(embedder).execute(eq(luceneStore), anyList());
+                .when(embedder).execute(eq(luceneStore), anyList(), any());
 
         service.executeForProject(project, luceneStore);
 
@@ -135,7 +135,7 @@ class EmbeddingServiceSemanticTest {
     void surfacesSemanticBatchFailure() throws Exception {
         when(streamProvider.getTransferJsonlStream(eq(project.resolvedJsonlFile()), isNull()))
                 .thenReturn(Stream.empty());
-        doThrow(new IOException("sidecar failed")).when(semanticGraphBatch).run("p", luceneStore);
+        doThrow(new IOException("sidecar failed")).when(semanticGraphBatch).run(eq("p"), eq(luceneStore), any());
 
         assertThatThrownBy(() -> service.executeForProject(project, luceneStore))
                 .isInstanceOf(UncheckedIOException.class)

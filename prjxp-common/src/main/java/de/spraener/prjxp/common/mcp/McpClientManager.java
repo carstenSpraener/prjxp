@@ -11,6 +11,8 @@ import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
 import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
@@ -19,6 +21,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 @Component
 @RequiredArgsConstructor
@@ -27,73 +30,104 @@ public class McpClientManager {
     private final PrjXPConfig cfg;
     private final ToolRegistry toolRegistry;
     private final List<McpClient> activeClients = new ArrayList<>();
+    /**
+     * Servers that could not be connected during bean initialization — typically the hub's
+     * own {@code /mcp} endpoint, which only accepts requests after the web server starts.
+     * They are retried once the application is ready.
+     */
+    private final List<McpServerReference> pendingServers = new CopyOnWriteArrayList<>();
 
     @PostConstruct
     public void init() {
         if (cfg.getMcpServers() == null) return;
 
         for (McpServerReference ref : cfg.getMcpServers()) {
-            try {
-                log.info("Initialisiere MCP Server: " + ref.getName() + " (type=" + ref.getType() + ")");
-
-                if ("groovy".equalsIgnoreCase(ref.getType())) {
-                    // Groovy script tools: load from scriptDir into ToolRegistry
-                    String scriptDir = ref.getScriptDir();
-                    if (scriptDir == null || scriptDir.isBlank()) {
-                        scriptDir = "./groovyTools"; // default relative to project root
-                    }
-                    Path dirPath = Path.of(System.getProperty("user.dir")).resolve(scriptDir);
-                    toolRegistry.loadGroovyTools(dirPath);
-                } else if ("stdio".equalsIgnoreCase(ref.getType())) {
-                    // 1. Baue die vollständige Command-Liste zusammen (Befehl + Argumente)
-                    List<String> fullCommand = new ArrayList<>();
-                    fullCommand.add(ref.getCommand()); // z.B. "npx"
-                    if (ref.getArgs() != null) {
-                        fullCommand.addAll(ref.getArgs()); // z.B. ["-y", "@modelcontextprotocol/server-filesystem", ...]
-                    }
-
-                    // 2. Übergib die gesamte Liste direkt an .command(...)
-                    McpTransport transport = StdioMcpTransport.builder()
-                            .command(fullCommand)
-                            .logEvents(false)
-                            .build();
-
-                    // 3. MCP Client erzeugen
-                    McpClient client = DefaultMcpClient.builder()
-                            .key(ref.getName())
-                            .transport(transport)
-                            .toolExecutionTimeout(Duration.ofSeconds(60))
-                            .build();
-
-                    activeClients.add(client);
-                    toolRegistry.registerMcpClient(client); // Register in ToolRegistry
-                } else if ("http".equalsIgnoreCase(ref.getType())) {
-                    String url = ref.getUrl();
-                    if (url == null || url.isBlank()) {
-                        log.severe("HTTP MCP Server '" + ref.getName() + "' has no URL configured. Skipping.");
-                        continue;
-                    }
-
-                    McpTransport httpTransport = StreamableHttpMcpTransport.builder()
-                            .url(url)
-                            .logRequests(false)
-                            .logResponses(false)
-                            .build();
-
-                    McpClient httpClient = DefaultMcpClient.builder()
-                            .key(ref.getName())
-                            .transport(httpTransport)
-                            .toolExecutionTimeout(Duration.ofSeconds(60))
-                            .build();
-
-                    activeClients.add(httpClient);
-                    toolRegistry.registerMcpClient(httpClient); // Register in ToolRegistry
-                } else {
-                    log.warning("Unknown MCP server type '" + ref.getType() + "' for server '" + ref.getName() + "'. Skipping.");
-                }
-            } catch (Exception e) {
-                log.severe("Fehler beim Starten des MCP-Servers " + ref.getName() + ": " + e.getMessage());
+            if (!initialize(ref)) {
+                pendingServers.add(ref);
             }
+        }
+    }
+
+    /**
+     * Second attempt after the embedded server is listening. Without this, the hub's own MCP
+     * tools would stay unavailable for the whole process and the first start would log a
+     * connection error for a purely internal race.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void retryPendingServers() {
+        for (McpServerReference ref : List.copyOf(pendingServers)) {
+            if (initialize(ref)) {
+                pendingServers.remove(ref);
+                log.info("MCP-Server '" + ref.getName() + "' nach dem Start verbunden.");
+            }
+        }
+    }
+
+    /** Returns true when the server was initialized (or deliberately skipped), false when it should be retried. */
+    private boolean initialize(McpServerReference ref) {
+        try {
+            log.info("Initialisiere MCP Server: " + ref.getName() + " (type=" + ref.getType() + ")");
+
+            if ("groovy".equalsIgnoreCase(ref.getType())) {
+                // Groovy script tools: load from scriptDir into ToolRegistry
+                String scriptDir = ref.getScriptDir();
+                if (scriptDir == null || scriptDir.isBlank()) {
+                    scriptDir = "./groovyTools"; // default relative to project root
+                }
+                Path dirPath = Path.of(System.getProperty("user.dir")).resolve(scriptDir);
+                toolRegistry.loadGroovyTools(dirPath);
+            } else if ("stdio".equalsIgnoreCase(ref.getType())) {
+                // 1. Baue die vollständige Command-Liste zusammen (Befehl + Argumente)
+                List<String> fullCommand = new ArrayList<>();
+                fullCommand.add(ref.getCommand()); // z.B. "npx"
+                if (ref.getArgs() != null) {
+                    fullCommand.addAll(ref.getArgs()); // z.B. ["-y", "@modelcontextprotocol/server-filesystem", ...]
+                }
+
+                // 2. Übergib die gesamte Liste direkt an .command(...)
+                McpTransport transport = StdioMcpTransport.builder()
+                        .command(fullCommand)
+                        .logEvents(false)
+                        .build();
+
+                // 3. MCP Client erzeugen
+                McpClient client = DefaultMcpClient.builder()
+                        .key(ref.getName())
+                        .transport(transport)
+                        .toolExecutionTimeout(Duration.ofSeconds(60))
+                        .build();
+
+                activeClients.add(client);
+                toolRegistry.registerMcpClient(client); // Register in ToolRegistry
+            } else if ("http".equalsIgnoreCase(ref.getType())) {
+                String url = ref.getUrl();
+                if (url == null || url.isBlank()) {
+                    log.severe("HTTP MCP Server '" + ref.getName() + "' has no URL configured. Skipping.");
+                    return true;
+                }
+
+                McpTransport httpTransport = StreamableHttpMcpTransport.builder()
+                        .url(url)
+                        .logRequests(false)
+                        .logResponses(false)
+                        .build();
+
+                McpClient httpClient = DefaultMcpClient.builder()
+                        .key(ref.getName())
+                        .transport(httpTransport)
+                        .toolExecutionTimeout(Duration.ofSeconds(60))
+                        .build();
+
+                activeClients.add(httpClient);
+                toolRegistry.registerMcpClient(httpClient); // Register in ToolRegistry
+            } else {
+                log.warning("Unknown MCP server type '" + ref.getType() + "' for server '" + ref.getName() + "'. Skipping.");
+            }
+            return true;
+        } catch (Exception e) {
+            log.warning("MCP-Server '" + ref.getName() + "' noch nicht erreichbar (" + e.getMessage()
+                    + ") — neuer Versuch, sobald die Anwendung gestartet ist.");
+            return false;
         }
     }
 

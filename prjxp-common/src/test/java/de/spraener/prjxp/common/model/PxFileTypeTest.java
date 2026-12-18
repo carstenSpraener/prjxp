@@ -15,21 +15,8 @@ class PxFileTypeTest {
     }
 
     @Test
-    void from_typescriptExtension_returnsTypeScriptCode() {
-        assertThat(PxFileType.from(Path.of("bar.ts"))).isEqualTo(PxFileType.TYPESCRIPT_CODE);
-    }
-
-    @Test
     void from_csharpExtension_returnsCSharpCode() {
         assertThat(PxFileType.from(Path.of("Foo.cs"))).isEqualTo(PxFileType.C_SHARP_CODE);
-    }
-
-    @Test
-    void from_visualBasicExtensions_returnVisualBasicCode() {
-        assertThat(PxFileType.from(Path.of("a.vb"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.bas"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.cls"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
-        assertThat(PxFileType.from(Path.of("a.frm"))).isEqualTo(PxFileType.VISUAL_BASIC_CODE);
     }
 
     @Test

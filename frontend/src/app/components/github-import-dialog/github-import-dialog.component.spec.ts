@@ -49,9 +49,9 @@ describe('GithubImportDialogComponent', () => {
     expect(submitBtn!.disabled).toBe(true);
   });
 
-  it('onImport() should emit submit with the trimmed url and an empty token when the form is valid', () => {
+  it('onImport() should emit importRequested with the trimmed url and an empty token when the form is valid', () => {
     const submitSpy = vi.fn();
-    component.submit.subscribe(submitSpy);
+    component.importRequested.subscribe(submitSpy);
 
     component.form.patchValue({ url: 'https://github.com/foo/bar.git  ' });
     component.onImport();
@@ -59,9 +59,9 @@ describe('GithubImportDialogComponent', () => {
     expect(submitSpy).toHaveBeenCalledWith({ url: 'https://github.com/foo/bar.git', token: '' });
   });
 
-  it('onImport() should emit submit with the trimmed token when one is provided', () => {
+  it('onImport() should emit importRequested with the trimmed token when one is provided', () => {
     const submitSpy = vi.fn();
-    component.submit.subscribe(submitSpy);
+    component.importRequested.subscribe(submitSpy);
 
     component.form.patchValue({ url: 'https://github.com/foo/bar.git', token: '  ghp_abc123  ' });
     component.onImport();
@@ -71,7 +71,7 @@ describe('GithubImportDialogComponent', () => {
 
   it('onImport() should not emit when the form is invalid', () => {
     const submitSpy = vi.fn();
-    component.submit.subscribe(submitSpy);
+    component.importRequested.subscribe(submitSpy);
 
     component.onImport();
 
@@ -80,7 +80,7 @@ describe('GithubImportDialogComponent', () => {
 
   it('onImport() should not emit when the url is blank, even with a token', () => {
     const submitSpy = vi.fn();
-    component.submit.subscribe(submitSpy);
+    component.importRequested.subscribe(submitSpy);
 
     component.form.patchValue({ url: '', token: 'ghp_abc123' });
     component.onImport();

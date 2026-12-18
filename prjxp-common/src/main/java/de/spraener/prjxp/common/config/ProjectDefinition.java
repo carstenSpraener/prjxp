@@ -59,6 +59,35 @@ public class ProjectDefinition {
     /** Per-project opt-out for live updates (prjxp.yaml {@code liveUpdate: false}). Default true. */
     private boolean liveUpdate = true;
 
+    // --- Project-specific embedding profile (all optional; null = inherit prjxp.embedding) ---
+
+    /** Project-specific embedding model; null = inherit {@code prjxp.embedding.modelName}. */
+    private String embeddingModel;
+    /** {@code OLLAMA} or {@code OPEN_AI}; null = inherit {@code prjxp.embedding.type}. */
+    private String embeddingType;
+    /** Null = inherit; {@code ${ENV}} placeholders are resolved by the embedding factory. */
+    private String embeddingApiBaseURL;
+    /** Null = inherit; {@code ${ENV}} placeholders allowed. Excluded from toString (secret). */
+    @lombok.ToString.Exclude
+    private String embeddingApiKey;
+    /** Null = inherit {@code prjxp.embeddingStoreLucene.vectorDimension}. */
+    private Integer embeddingDimension;
+    /** Null = inherit {@code prjxp.embedding.timeout}. */
+    private Integer embeddingTimeout;
+    /**
+     * Query-only instruction prefix. {@code null} = inherit
+     * {@code prjxp.embedding.queryPrompt}; {@code ""} = explicitly none (bge-m3, e5).
+     * Never applied to document embeddings.
+     */
+    private String embeddingQueryPrompt;
+
+    /** True when the project declares at least one embedding override (otherwise it fully inherits). */
+    public boolean hasEmbeddingOverride() {
+        return embeddingModel != null || embeddingType != null || embeddingApiBaseURL != null
+                || embeddingApiKey != null || embeddingDimension != null
+                || embeddingTimeout != null || embeddingQueryPrompt != null;
+    }
+
     /** embeddingsFile resolved against rootDir (absolute paths pass through; null/blank -> null). */
     public String resolvedEmbeddingsFile() {
         if (embeddingsFile == null || embeddingsFile.isBlank()) {

@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, Input, Output, EventEmitter } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { EmbeddingConfigRequest } from '../../../models/setup.model';
 import { nonBlank, numeric, urlOrEnv } from '../setup-validators';
@@ -19,7 +19,35 @@ export function embeddingForm() {
   templateUrl: './setup-embedding-step.component.html', styleUrl: './setup-step.css'})
 export class SetupEmbeddingStepComponent extends SetupForm<EmbeddingConfigRequest, ReturnType<typeof embeddingForm>['controls']> {
   form = embeddingForm();
+  /** Provider models reported by the last discovery; empty until "Modelle laden" ran. */
+  @Input() models: string[] = [];
+  @Input() discovering = false;
+  @Input() discoverError: string | null = null;
+  @Output() discoverRequested = new EventEmitter<{type: string; apiBaseURL: string}>();
   private patched: EmbeddingConfigRequest | null = null;
+
+  override ngOnChanges(): void {
+    super.ngOnChanges();
+    const current = this.form.controls.modelName.value;
+    if (this.models.length && (!current || !this.models.includes(current)))
+      this.form.controls.modelName.setValue(this.models[0]);
+  }
+
+  get canDiscover(): boolean {
+    return !this.busy && !this.discovering && !this.form.controls.apiBaseURL.invalid &&
+      !!this.form.controls.apiBaseURL.value;
+  }
+
+  requestDiscovery(): void {
+    if (!this.canDiscover) return;
+    this.discoverRequested.emit({type: this.form.controls.type.value!, apiBaseURL: this.form.controls.apiBaseURL.value!});
+  }
+
+  selectModel(event: Event): void {
+    const model = (event.target as HTMLSelectElement).value;
+    if (model) this.form.controls.modelName.setValue(model);
+  }
+
   protected patch(): void {
     if (this.initial === this.patched) return;
     this.patched = this.initial;

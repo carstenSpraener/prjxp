@@ -8,7 +8,7 @@ import { ToastContainerComponent } from '../../components/toast-container/toast-
 import { ProjectManagementService } from '../../services/project-management.service';
 import { ToastService } from '../../services/toast.service';
 import { ProjectInfo } from '../../models/project-info.model';
-import { PrjxpYamlConfig } from '../../models/prjxp-yaml-config.model';
+import { PrjxpYamlConfig, ProjectUpdateRequest } from '../../models/prjxp-yaml-config.model';
 
 @Component({
   selector: 'app-projects',
@@ -104,14 +104,30 @@ export class ProjectsComponent implements OnInit, OnDestroy {
   onYamlSave(config: PrjxpYamlConfig): void {
     const existing = this.projects().find(p => p.name === config.name);
     if (existing) {
-      this.projectService.updateProject(config.name, {
+      const updates: ProjectUpdateRequest = {
         rootDir: config.rootDir,
         chunoWhiteList: config.chunoWhiteList,
         tibedBatchSize: config.tibedBatchSize,
         prompt: config.prompt ?? null,
         fulltext: config.fulltext,
         embedDependencies: config.embedDependencies
-      }).subscribe(() => {
+      };
+      if (config.embeddingModel) {
+        // A declared model: send the whole profile. embeddingQueryPrompt keeps "" on purpose
+        // (an empty prompt is a valid value for bge-m3/e5, not "inherit").
+        updates.embeddingModel = config.embeddingModel;
+        updates.embeddingType = config.embeddingType ?? null;
+        updates.embeddingApiBaseURL = config.embeddingApiBaseURL ?? null;
+        updates.embeddingApiKey = config.embeddingApiKey ?? null;
+        updates.embeddingDimension = config.embeddingDimension ?? null;
+        updates.embeddingTimeout = config.embeddingTimeout ?? null;
+        updates.embeddingQueryPrompt = config.embeddingQueryPrompt ?? '';
+      } else if (existing.embeddingModelDeclared) {
+        // Switched back to "use global": drop the override. No other embedding field is sent,
+        // so the global query prompt stays untouched.
+        updates.embeddingModel = '';
+      }
+      this.projectService.updateProject(config.name, updates).subscribe(() => {
         this.loadProjects();
         this.showEditor.set(false);
       });
@@ -216,6 +232,17 @@ export class ProjectsComponent implements OnInit, OnDestroy {
       error: (err: any) => {
         this.dialogStatus.set('error');
         this.dialogMessage.set(err?.error?.message ?? err?.message ?? 'Import request failed');
+        // The server may already have imported the project (e.g. an earlier request or a
+        // duplicate submit). If it is in the list, upgrade to success instead of leaving
+        // a raw HTTP error in the dialog.
+        this.loadProjects();
+        setTimeout(() => {
+          if (this.projects().some(p => p.name === this.projectNameFromUrl(creds.url))) {
+            this.dialogStatus.set('success');
+            this.dialogMessage.set('Projekt ist bereits vorhanden.');
+            setTimeout(() => this.onGithubImportClose(), 1500);
+          }
+        }, 500);
       }
     });
   }
@@ -252,7 +279,9 @@ export class ProjectsComponent implements OnInit, OnDestroy {
    */
   pollGithubOperation(key: string, onDone: (ok: boolean, message: string | null) => void): void {
     this.stopGithubPolling();
-    this.githubPollDeadline = Date.now() + 300_000;
+    // The server-side git clone timeout defaults to 300 s. Poll a little longer so a
+    // slow clone (e.g. apache/lucene) is not reported as a failure while it still runs.
+    this.githubPollDeadline = Date.now() + 360_000;
     this.githubPollTimer = setInterval(() => {
       this.projectService.getGithubOperations().subscribe({
         next: ops => {
@@ -262,7 +291,12 @@ export class ProjectsComponent implements OnInit, OnDestroy {
             onDone(op.status === 'SUCCESS', op.message);
           } else if (Date.now() > this.githubPollDeadline) {
             this.stopGithubPolling();
-            onDone(false, 'Timed out waiting for the GitHub operation');
+            // The clone may still be running. If the project already appeared, the import
+            // is effectively on track; only then is this a warning, not an error.
+            const exists = this.projects().some(p => p.name === this.projectNameFromUrl(key));
+            onDone(exists,
+                exists ? 'Import läuft noch — das Projekt ist bereits in der Liste.'
+                       : 'Der Clone läuft noch. Das Projekt erscheint in der Liste, sobald er fertig ist.');
           }
         },
         error: () => {
@@ -270,6 +304,17 @@ export class ProjectsComponent implements OnInit, OnDestroy {
         }
       });
     }, 2000);
+  }
+
+  /** Mirrors the server's GithubImporter.deriveName so a timeout can look up the project. */
+  private projectNameFromUrl(url: string): string {
+    const trimmed = url.trim();
+    const slash = trimmed.lastIndexOf('/');
+    let name = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+    const colon = name.lastIndexOf(':');
+    if (colon >= 0) name = name.substring(colon + 1);
+    if (name.endsWith('.git')) name = name.substring(0, name.length - 4);
+    return name || 'github';
   }
 
   stopGithubPolling(): void {
@@ -357,6 +402,22 @@ export class ProjectsComponent implements OnInit, OnDestroy {
 
   isReindexActive(project: ProjectInfo): boolean {
     const status = project.reindexStatus;
-    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING' || status === 'DOCPIPE';
+    return status === 'CHUNKING' || status === 'EMBEDDING' || status === 'IMPORTING'
+      || status === 'DOCPIPE' || status === 'ENRICHING';
+  }
+
+  /**
+   * Human-readable label for the reindex phase shown above the progress bar.
+   * The bar is per-phase: it resets to 0 when a new phase (e.g. ENRICHING) starts.
+   */
+  reindexPhaseLabel(project: ProjectInfo): string {
+    switch (project.reindexStatus) {
+      case 'CHUNKING': return 'Creating chunks…';
+      case 'EMBEDDING': return 'Creating embeddings…';
+      case 'IMPORTING': return 'Importing into index…';
+      case 'ENRICHING': return 'Building semantic graph…';
+      case 'DOCPIPE': return 'Generating documentation…';
+      default: return '';
+    }
   }
 }

@@ -181,7 +181,10 @@ class GithubUpdaterTest {
         assertThat(updater.update("gh")).isTrue();
 
         assertThat(rootDir.resolve(".git-pull-ran")).exists();
-        assertThat(Files.readString(logFile)).contains("http.extraheader=Authorization: Bearer ghp_secret123");
+        assertThat(Files.readString(logFile))
+                .contains("http.extraheader=Authorization: Basic ")
+                .doesNotContain("Authorization: Bearer")
+                .doesNotContain("ghp_secret123");
         verify(orchestrator).enqueueForced("gh");
     }
 

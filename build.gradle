@@ -23,7 +23,7 @@ subprojects {
     apply plugin: 'jacoco'
 
     group = 'de.spraener.prjxp'
-    version = '0.9.3'
+    version = '0.10.0'
 
     apply plugin: 'java'
 
@@ -178,4 +178,223 @@ tasks.register('buildLpGdscriptPlugin', Exec) {
     inputs.file(new File(lpGdscriptDir, 'settings.gradle'))
     inputs.dir(new File(rootDir, 'prjxp-common/src'))
     outputs.file(lpGdscriptJar)
+}
+
+// ---------------------------------------------------------------------------
+// Visual Basic Language Pack E2E: build the standalone lp-visualbasic plugin.
+// lp-visualbasic is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpVisualbasicDir = new File(rootDir, 'lp-visualbasic')
+def lpVisualbasicJar = new File(lpVisualbasicDir, 'build/libs/lp-visualbasic-plugin.jar')
+
+tasks.register('buildLpVisualbasicPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpVisualbasicDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpVisualbasicDir, 'src'))
+    inputs.file(new File(lpVisualbasicDir, 'build.gradle'))
+    inputs.file(new File(lpVisualbasicDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpVisualbasicJar)
+}
+
+// ---------------------------------------------------------------------------
+// TypeScript Language Pack E2E: build the standalone lp-typescript plugin.
+// lp-typescript is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpTypescriptDir = new File(rootDir, 'lp-typescript')
+def lpTypescriptJar = new File(lpTypescriptDir, 'build/libs/lp-typescript-plugin.jar')
+
+tasks.register('buildLpTypescriptPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpTypescriptDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpTypescriptDir, 'src'))
+    inputs.file(new File(lpTypescriptDir, 'build.gradle'))
+    inputs.file(new File(lpTypescriptDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpTypescriptJar)
+}
+
+// ---------------------------------------------------------------------------
+// Mathematics Language Pack E2E: build the standalone lp-mathematics plugin.
+// lp-mathematics is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+//
+// Unlike the code packs, lp-mathematics is a PROSE pack: it proves that a pack whose
+// MIME must stay on the documentation side of sourceType=code|docs is loaded and
+// classified correctly.
+// ---------------------------------------------------------------------------
+def lpMathematicsDir = new File(rootDir, 'lp-mathematics')
+def lpMathematicsJar = new File(lpMathematicsDir, 'build/libs/lp-mathematics-plugin.jar')
+
+tasks.register('buildLpMathematicsPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpMathematicsDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpMathematicsDir, 'src'))
+    inputs.file(new File(lpMathematicsDir, 'build.gradle'))
+    inputs.file(new File(lpMathematicsDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpMathematicsJar)
+}
+
+// ---------------------------------------------------------------------------
+// COBOL Language Pack E2E: build the standalone lp-cobol plugin.
+// lp-cobol is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpCobolDir = new File(rootDir, 'lp-cobol')
+def lpCobolJar = new File(lpCobolDir, 'build/libs/lp-cobol-plugin.jar')
+
+tasks.register('buildLpCobolPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpCobolDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpCobolDir, 'src'))
+    inputs.file(new File(lpCobolDir, 'build.gradle'))
+    inputs.file(new File(lpCobolDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpCobolJar)
+}
+
+// ---------------------------------------------------------------------------
+// JCL Language Pack E2E: build the standalone lp-jcl plugin.
+// lp-jcl is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpJclDir = new File(rootDir, 'lp-jcl')
+def lpJclJar = new File(lpJclDir, 'build/libs/lp-jcl-plugin.jar')
+
+tasks.register('buildLpJclPlugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpJclDir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpJclDir, 'src'))
+    inputs.file(new File(lpJclDir, 'build.gradle'))
+    inputs.file(new File(lpJclDir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpJclJar)
+}
+
+// ---------------------------------------------------------------------------
+// PL/I Language Pack E2E: build the standalone lp-pl1 plugin.
+// lp-pl1 is a SEPARATE Gradle build (not in settings.gradle) that consumes
+// prjxp-common from mavenLocal, so it is driven via an Exec task. Shared by
+// mcp-server and chunk-norris, whose E2E tests load the staged JAR via
+// prjxp.language-packs.dir.
+// ---------------------------------------------------------------------------
+def lpPl1Dir = new File(rootDir, 'lp-pl1')
+def lpPl1Jar = new File(lpPl1Dir, 'build/libs/lp-pl1-plugin.jar')
+
+tasks.register('buildLpPl1Plugin', Exec) {
+    dependsOn ':prjxp-common:publishToMavenLocal'
+    workingDir = lpPl1Dir
+    commandLine pluginGradleCommand + ['shadowJar', '--console=plain']
+    inputs.dir(new File(lpPl1Dir, 'src'))
+    inputs.file(new File(lpPl1Dir, 'build.gradle'))
+    inputs.file(new File(lpPl1Dir, 'settings.gradle'))
+    inputs.dir(new File(rootDir, 'prjxp-common/src'))
+    outputs.file(lpPl1Jar)
+}
+
+// ---------------------------------------------------------------------------
+// Host Legacy Support (Phase 08): aggregate task for the three legacy packs.
+// ---------------------------------------------------------------------------
+tasks.register('buildLegacyPacks') {
+    group = 'build'
+    description = 'Builds the COBOL, JCL and PL/I language-pack plugin JARs.'
+    dependsOn 'buildLpCobolPlugin', 'buildLpJclPlugin', 'buildLpPl1Plugin'
+}
+
+// ---------------------------------------------------------------------------
+// distHub: assemble a copyable hub distribution (fat JAR + Angular UI + docs +
+// start scripts) under build/dist/hub, plus a versioned zip in build/dist.
+//
+// Packaging only: the Docker images and the running dev setup are unaffected.
+// The hub serves the bundled UI only when started through the generated
+// start.sh/start.cmd, which sets --prjxp.ui.dist-dir (see DistUiConfig).
+// ---------------------------------------------------------------------------
+def distHubVersion = project(':mcp-server').version
+def distHubRoot = layout.buildDirectory.dir('dist/hub')
+def windowsHost = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+def npmCommand = windowsHost ? ['cmd.exe', '/c', 'npm'] : ['npm']
+def npxCommand = windowsHost ? ['cmd.exe', '/c', 'npx'] : ['npx']
+
+tasks.register('frontendInstall', Exec) {
+    description = 'Installs the Angular dependencies when node_modules is missing.'
+    group = 'distribution'
+    workingDir = file('frontend')
+    commandLine npmCommand + ['ci', '--no-audit', '--no-fund']
+    onlyIf { !file('frontend/node_modules').exists() }
+    inputs.files('frontend/package.json', 'frontend/package-lock.json')
+    outputs.dir('frontend/node_modules')
+}
+
+tasks.register('frontendDist', Exec) {
+    description = 'Builds the Angular UI for the standalone hub (API under /api).'
+    group = 'distribution'
+    dependsOn 'frontendInstall'
+    workingDir = file('frontend')
+    commandLine npxCommand + ['ng', 'build', '--configuration', 'dist']
+    inputs.dir('frontend/src')
+    inputs.files('frontend/angular.json', 'frontend/package.json', 'frontend/tsconfig.app.json')
+    outputs.dir('frontend/dist/prjxp-frontend/browser')
+}
+
+// Keep the tracked language-packs/ directory in sync with the freshly built plugin JARs.
+// distHub copies from there, so without this step a distribution could ship plugin JARs
+// compiled against an older prjxp-common (e.g. missing a new LanguagePack default method).
+tasks.register('syncLanguagePacks', Copy) {
+    description = 'Refreshes language-packs/ from the freshly built plugin JARs.'
+    group = 'distribution'
+    dependsOn 'buildLpCsharpPlugin', 'buildLpGdscriptPlugin', 'buildLpVisualbasicPlugin',
+            'buildLpTypescriptPlugin', 'buildLpMathematicsPlugin'
+    from(lpCsharpJar)
+    from(lpGdscriptJar)
+    from(lpVisualbasicJar)
+    from(lpTypescriptJar)
+    from(lpMathematicsJar)
+    into 'language-packs'
+}
+
+tasks.register('distHub', Sync) {
+    description = 'Assembles the copyable hub program in build/dist/hub.'
+    group = 'distribution'
+    dependsOn ':mcp-server:shadowJar', 'frontendDist', 'syncLanguagePacks'
+    into distHubRoot
+    from(project(':mcp-server').layout.buildDirectory.file('libs/mcp-server-all.jar')) {
+        rename { 'prjxp-hub.jar' }
+    }
+    from('frontend/dist/prjxp-frontend/browser') { into 'frontend/browser' }
+    from('mcp-server/doc') { into 'doc' }
+    from('distribution/application.yaml')
+    from('distribution/start.sh')
+    from('distribution/start.cmd')
+    from('.env.example')
+    from('language-packs') { include '*.jar'; into 'language-packs' }
+    doLast {
+        file("${distHubRoot.get().asFile}/start.sh").setExecutable(true)
+    }
+}
+
+tasks.register('distHubZip', Zip) {
+    description = 'Packages build/dist/hub as a versioned zip.'
+    group = 'distribution'
+    dependsOn 'distHub'
+    archiveFileName = "prjxp-hub-${distHubVersion}.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist')
+    from(distHubRoot) { into "prjxp-hub-${distHubVersion}" }
 }

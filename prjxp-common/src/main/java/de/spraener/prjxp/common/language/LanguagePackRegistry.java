@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The single source of truth for all {@link LanguagePack}s at runtime:
@@ -35,6 +36,10 @@ public class LanguagePackRegistry {
 
     private final List<LanguagePack> packs;
     private final Map<String, String> mimeByLanguage;
+    /** MIME type -> packs that declare it (a language may be split across two packs). */
+    private final Map<String, List<LanguagePack>> packsByMime;
+    /** Normalized languages provided by an external plugin (not a built-in Spring pack). */
+    private final Set<String> pluginLanguages;
 
     /**
      * Spring wiring: resolves built-in beans + plugin packs, then binds the
@@ -87,12 +92,22 @@ public class LanguagePackRegistry {
             }
         }
         this.packs = List.copyOf(resolved);
+        this.pluginLanguages = Set.copyOf(pluginByLanguage.keySet());
 
         Map<String, String> mimes = new HashMap<>();
         for (LanguagePack pack : resolved) {
             mimes.put(normalize(pack.language()), pack.mimeType());
         }
         this.mimeByLanguage = Map.copyOf(mimes);
+
+        Map<String, List<LanguagePack>> byMime = new LinkedHashMap<>();
+        for (LanguagePack pack : resolved) {
+            String mime = pack.mimeType();
+            if (mime != null && !mime.isBlank()) {
+                byMime.computeIfAbsent(mime, m -> new ArrayList<>()).add(pack);
+            }
+        }
+        this.packsByMime = Map.copyOf(byMime);
     }
 
     /** All resolved packs: built-ins (minus overridden ones) + winning plugins. */
@@ -103,6 +118,55 @@ public class LanguagePackRegistry {
     /** Normalized (lower-case) language -> MIME type of the winning pack. */
     public Map<String, String> mimeByLanguage() {
         return mimeByLanguage;
+    }
+
+    /**
+     * All packs that declare the given MIME type, in resolved order (built-ins, then plugins).
+     *
+     * <p>The result is a list, not a single pack, because one language can be split into two
+     * packs with the same {@link LanguagePack#mimeType()} — a chunker half and a retriever
+     * half (Java is built that way). Picking "the" pack for a MIME would be arbitrary and
+     * order-dependent. Callers that need a yes/no decision ask every pack and combine the
+     * answers.
+     *
+     * @return the matching packs; an empty list when no pack declares {@code mimeType},
+     *         never {@code null}
+     */
+    public List<LanguagePack> packsForMime(String mimeType) {
+        if (mimeType == null) {
+            return List.of();
+        }
+        return packsByMime.getOrDefault(mimeType, List.of());
+    }
+
+    /** Normalized languages that are provided by an external plugin pack. */
+    public Set<String> pluginLanguages() {
+        return pluginLanguages;
+    }
+
+    /**
+     * All file extensions (lower-case, without dot) the resolved packs can chunk — the union of
+     * {@link LanguagePack#fileExtensions()} over built-ins and plugins, de-duplicated and sorted.
+     * This is the basis for a fresh project's default {@code chunoWhiteList}: everything the host
+     * can actually process, not a hard-coded handful.
+     */
+    public List<String> supportedFileExtensions() {
+        return packs.stream()
+                .flatMap(pack -> pack.fileExtensions().stream())
+                .filter(ext -> ext != null && !ext.isBlank())
+                .map(ext -> ext.startsWith(".") ? ext.substring(1) : ext)
+                .map(ext -> ext.toLowerCase(Locale.ROOT))
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    /**
+     * Comma-separated default whitelist for a new project, e.g. {@code "cs,gd,java,ts"}.
+     * Empty when no loaded pack declares extensions (callers then keep their own fallback).
+     */
+    public String defaultChunoWhiteList() {
+        return String.join(",", supportedFileExtensions());
     }
 
     private static Map<String, List<LanguagePack>> groupByLanguage(List<LanguagePack> packs) {

@@ -1,0 +1,13 @@
+      SCREEN DFHMSD,
+                $TABLE=(80,24),
+                PANELID=0001
+      MAP1 DFHMDI,
+                $TABLE=(80,24),
+                MAPTYPE=INOUT
+      01 01 DFHMDF, NAME=F1, AREA=INPUT, LINE=01, COLUMN=01
+      MAP2 DFHMDI,
+                $TABLE=(80,24),
+                MAPTYPE=INOUT
+      01 01 DFHMDF, NAME=F2, AREA=INPUT, LINE=01, COLUMN=01
+      SCREEN DFHMSD,
+                TYPE=FINAL

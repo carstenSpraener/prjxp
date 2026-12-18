@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpEvent } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { ProjectInfo } from '../models/project-info.model';
+import { VersionInfo } from '../models/version-info.model';
 import { API_BASE } from '../config/api-config';
 
 @Injectable({ providedIn: 'root' })
@@ -12,6 +13,10 @@ export class PrjxpApiService {
 
   ping(): Observable<string> {
     return this.http.get(`${this.baseUrl}/tools/ping`, { responseType: 'text' });
+  }
+
+  getVersion(): Observable<VersionInfo> {
+    return this.http.get<VersionInfo>(`${this.baseUrl}/system/version`);
   }
 
   getProjects(): Observable<ProjectInfo[]> {

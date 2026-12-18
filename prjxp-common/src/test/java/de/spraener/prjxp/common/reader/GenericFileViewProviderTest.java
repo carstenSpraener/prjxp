@@ -27,6 +27,22 @@ class GenericFileViewProviderTest {
         assertThat(rendered).isEqualTo("part-A\npart-B\npart-C");
     }
 
+    /**
+     * A lossless chunker already carries the separator at the end of every unit. Appending one
+     * more made a 95-unit chapter come back with 94 more lines than the file, so a citation
+     * taken from the file view pointed at the wrong line.
+     */
+    @Test
+    void doesNotAddABlankLineWhenUnitsCarryTheirOwnSeparator() {
+        PxChunk first = unit("a", "1", "2", "line one\n");
+        PxChunk second = unit("b", "3", "4", "line two\n");
+
+        String rendered = provider.render(List.of(first, second));
+
+        assertThat(rendered).isEqualTo("line one\nline two\n");
+        assertThat(rendered.lines().count()).isEqualTo(2);
+    }
+
     @Test
     void skipsUnitsNestedInWiderUnit() {
         PxChunk wide = unit("wide", "1", "100", "wide-content");

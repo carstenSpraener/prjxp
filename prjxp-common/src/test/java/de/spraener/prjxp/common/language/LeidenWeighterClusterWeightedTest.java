@@ -98,7 +98,7 @@ class LeidenWeighterClusterWeightedTest {
         assertThat(GraphMetadata.SEMANTIC_NODE_ID).isEqualTo("semantic_node_id");
         assertThat(GraphMetadata.SEMANTIC_CLUSTER_ID).isEqualTo("semantic_cluster_id");
 
-        SemanticGraphSidecar sidecar = new SemanticGraphSidecar("model", 0.5, 0.85, 20, true, 5, "now");
+        SemanticGraphSidecar sidecar = new SemanticGraphSidecar("model", 0.5, 0.85, 20, true, 5, 0, 0, "now");
         assertThat(sidecar.model()).isEqualTo("model");
         assertThat(sidecar.gamma()).isEqualTo(0.5);
         assertThat(sidecar.chunkCount()).isEqualTo(5);

@@ -1,5 +1,7 @@
 package de.spraener.prjxp.tibed.embedder;
 
+import de.spraener.prjxp.common.embedding.EmbeddingModelFactory;
+import de.spraener.prjxp.common.embedding.ProjectEmbeddingModelResolver;
 import de.spraener.prjxp.common.model.EmbeddedChunkRecord;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
@@ -181,5 +183,85 @@ class LangChain4JEmbedderImplTest {
 
         assertThat(uut.embed(List.of())).isEmpty();
         assertThat(model.calls).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ project-specific model
+
+    /** Resolver over a mocked factory: each model name maps to its own recording model. */
+    private ProjectEmbeddingModelResolver resolver(de.spraener.prjxp.common.config.PrjXPConfig cfg,
+                                                   RecordingEmbeddingModel global,
+                                                   RecordingEmbeddingModel project) {
+        EmbeddingModelFactory factory = Mockito.mock(EmbeddingModelFactory.class);
+        Mockito.when(factory.create(Mockito.any())).thenAnswer(inv -> {
+            de.spraener.prjxp.common.config.PrjXPConfig.EmbeddingConfig candidate = inv.getArgument(0);
+            return "project-model".equals(candidate.getModelName()) ? project : global;
+        });
+        return new ProjectEmbeddingModelResolver(cfg, factory);
+    }
+
+    private de.spraener.prjxp.common.config.PrjXPConfig baseConfig() {
+        var cfg = new de.spraener.prjxp.common.config.PrjXPConfig();
+        cfg.getEmbedding().setModelName("global-model");
+        cfg.getEmbedding().setTimeout(20);
+        cfg.getEmbedding().setMaxSegmentsPerBatch(8);
+        cfg.getEmbeddingStoreLucene().setVectorDimension(3);
+        return cfg;
+    }
+
+    @Test
+    void aProjectWithItsOwnModelEmbedsWithThatModelAndStampsIt() {
+        RecordingEmbeddingModel global = new RecordingEmbeddingModel();
+        RecordingEmbeddingModel project = new RecordingEmbeddingModel();
+        LangChain4JEmbedderImpl uut = new LangChain4JEmbedderImpl(
+                Mockito.mock(EmbeddingStoreSupplier.class), resolver(baseConfig(), global, project));
+
+        var def = new de.spraener.prjxp.common.config.ProjectDefinition();
+        def.setName("p");
+        def.setEmbeddingModel("project-model");
+
+        List<EmbeddedChunkRecord> records = uut.embed(List.of(chunk("c1", "content", false)), def);
+
+        assertThat(global.calls).isEmpty();
+        assertThat(project.calls).hasSize(1);
+        assertThat(records).hasSize(1);
+        assertThat(records.get(0).metadata())
+                .containsEntry(PxChunk.METADATA_EMBEDDING_MODEL, "project-model");
+    }
+
+    @Test
+    void withoutAProjectDefinitionTheGlobalModelIsUsedAndStamped() {
+        RecordingEmbeddingModel global = new RecordingEmbeddingModel();
+        RecordingEmbeddingModel project = new RecordingEmbeddingModel();
+        LangChain4JEmbedderImpl uut = new LangChain4JEmbedderImpl(
+                Mockito.mock(EmbeddingStoreSupplier.class), resolver(baseConfig(), global, project));
+
+        List<EmbeddedChunkRecord> records = uut.embed(List.of(chunk("c1", "content", false)));
+
+        assertThat(project.calls).isEmpty();
+        assertThat(global.calls).hasSize(1);
+        assertThat(records.get(0).metadata())
+                .containsEntry(PxChunk.METADATA_EMBEDDING_MODEL, "global-model");
+    }
+
+    @Test
+    void fulltextPlaceholdersUseTheProjectDimensionAndAreNotStamped() {
+        RecordingEmbeddingModel global = new RecordingEmbeddingModel();
+        RecordingEmbeddingModel project = new RecordingEmbeddingModel();
+        var cfg = baseConfig();
+        cfg.getEmbeddingStoreLucene().setVectorDimension(5);
+        LangChain4JEmbedderImpl uut = new LangChain4JEmbedderImpl(
+                Mockito.mock(EmbeddingStoreSupplier.class), resolver(cfg, global, project));
+
+        var def = new de.spraener.prjxp.common.config.ProjectDefinition();
+        def.setName("p");
+        def.setEmbeddingModel("project-model");
+        def.setEmbeddingDimension(5);
+
+        List<EmbeddedChunkRecord> records = uut.embed(
+                List.of(chunk("ft", "fulltext content", true)), def);
+
+        assertThat(records.get(0).vector()).hasSize(5);
+        assertThat(records.get(0).metadata())
+                .doesNotContainKey(PxChunk.METADATA_EMBEDDING_MODEL);
     }
 }

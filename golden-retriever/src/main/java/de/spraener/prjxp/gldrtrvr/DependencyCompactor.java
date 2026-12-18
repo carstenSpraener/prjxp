@@ -4,9 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Compacts the dependency section appended to the prompt (see {@code JavaPromptModifier} /
- * {@code TypeScriptRetriever} CLAZZ_FRAME/CLASS_FRAME cases). The dependency chunk format is
- * produced by JavaDependenciesChunker:
+ * Compacts the dependency section appended to the prompt (used by {@code JavaPromptModifier}).
+ * The dependency chunk format is produced by JavaDependenciesChunker:
  * <pre>
  * ## Dependencies of &lt;fqn&gt;:
  *

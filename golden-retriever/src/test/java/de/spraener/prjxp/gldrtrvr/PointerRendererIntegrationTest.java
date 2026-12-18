@@ -131,9 +131,11 @@ class PointerRendererIntegrationTest {
 
     @Test
     void javaPointersRenderOneBlockPerFileWithHitCount() {
+        // The findings arrive in rank-fused order (highest relevance first), so the file's first
+        // occurrence — here m8 — wins the block; the hit count still covers all nine chunks.
         List<PxChunk> chunks = new ArrayList<>();
         List<ScoredChunk> scored = new ArrayList<>();
-        for (int i = 0; i < 9; i++) {
+        for (int i = 8; i >= 0; i--) {
             PxChunk c = chunk("de.ex.Foo.m" + i, "text/x-java-code", "src/Foo.java", "void m" + i + "() {}",
                     Map.of("java_code_section", "method", "graph_node", "de.ex.Foo#m" + i + "()"));
             chunks.add(c);
@@ -145,7 +147,7 @@ class PointerRendererIntegrationTest {
 
         assertThat(countOccurrences(prompt, "## src/Foo.java")).isEqualTo(1);
         assertThat(prompt).contains("hits: 9");
-        // the best-scored chunk of the file wins the block
+        // the first (best-ranked) chunk of the file wins the block
         assertThat(prompt).contains("chunk_id: \"de.ex.Foo.m8\"");
     }
 

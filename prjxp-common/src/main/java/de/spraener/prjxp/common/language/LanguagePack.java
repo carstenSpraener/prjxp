@@ -2,11 +2,14 @@ package de.spraener.prjxp.common.language;
 
 import de.spraener.prjxp.common.model.PxChunker;
 import de.spraener.prjxp.common.reader.FileViewProvider;
+import de.spraener.prjxp.common.reader.SourceSkeletonizer;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 
 import java.io.File;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -20,11 +23,37 @@ import java.util.stream.Stream;
  */
 public interface LanguagePack {
 
-    /** Unique language identifier, e.g. "java", "typescript", "visualbasic". */
+    /** Unique language identifier, e.g. "java", "typescript", "csharp". */
     String language();
 
     /** MIME type carried by this pack's chunks, e.g. "text/x-java-code". */
     String mimeType();
+
+    /**
+     * File extensions this pack can chunk, without the leading dot (e.g. {@code Set.of("cs")}).
+     *
+     * <p>Used to pre-fill a new project's {@code chunoWhiteList} from everything the host can
+     * actually process instead of a hard-coded default. Keep this in sync with the pack's
+     * chunker {@code matches(...)} predicates.
+     *
+     * <p>Default {@code empty} keeps every existing pack — and every plugin compiled against an
+     * older API — working; it simply contributes no default extension.
+     */
+    default Set<String> fileExtensions() {
+        return Set.of();
+    }
+
+    /**
+     * True when this pack contributes prose documents (a textbook, a documentation set)
+     * rather than source code. The {@code sourceType=code|docs} filter derives its boundary
+     * from this flag: a MIME type is code exactly when a non-prose pack claims it.
+     *
+     * <p>Default {@code false} keeps every existing pack — and every plugin compiled against
+     * an older API — a code pack. That is the safe assumption, because it is what they were.
+     */
+    default boolean prose() {
+        return false;
+    }
 
     /** Chunker side: chunkers that can process the given file (extension and/or content). */
     default Stream<PxChunker> findPxChunkers(File f) {
@@ -52,6 +81,28 @@ public interface LanguagePack {
     }
 
     /**
+     * True when a chunk of this pack is a node of the semantic graph (the chunk-similarity
+     * graph built in tibed from embedding neighbours).
+     *
+     * <p>This is a per-language granularity decision, not a capability flag: Java and
+     * TypeScript answer {@code true} only for their class frames, COBOL for programs, JCL
+     * for jobs. Member chunks (methods, paragraphs, steps) are deliberately excluded —
+     * they are retrieval targets, not semantic entities.
+     *
+     * <p>Default {@code false} keeps every existing pack — and every plugin compiled
+     * against an older API — working: a pack that declares nothing contributes no
+     * semantic-graph node.
+     *
+     * @param mimeType the chunk's MIME type, as produced by {@link #mimeType()}
+     * @param metadata the chunk's raw metadata map as exposed by the embedding store;
+     *                 keys are the Lucene field names, e.g.
+     *                 {@code pxchunk_metadata.cobol_code_section}
+     */
+    default boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+        return false;
+    }
+
+    /**
      * Reader side: this pack's {@link FileViewProvider} for lossless {@code readFile}
      * rendering, or empty if not provided (the host falls back to the generic reader).
      *
@@ -62,6 +113,11 @@ public interface LanguagePack {
      * {@code FileViewRegistry}.
      */
     default Optional<FileViewProvider> fileViewProvider() {
+        return Optional.empty();
+    }
+
+    /** Reducer side: this pack's source skeletonizer, or empty if it has none. */
+    default Optional<SourceSkeletonizer> sourceSkeletonizer() {
         return Optional.empty();
     }
 

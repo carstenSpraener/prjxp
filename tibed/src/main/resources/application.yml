@@ -4,8 +4,11 @@ prjxp:
     encrypt: auto
     mode: store
 
+  # No hardcoded endpoint here. This file ships inside the JAR (classpath), so a literal
+  # address would silently win over every local configuration and point batch runs at a
+  # machine that does not exist. The defaults come from the environment instead; a
+  # project's own application.yaml can override them.
   embedding:
-    type: OLLAMA
-    apiBaseURL: http://192.168.1.140:11434
-    modelName: mxbai-embed-large
-
+    api-base-url: ${EMBEDDING_API_BASE_URL:http://localhost:1234}
+    model-name: ${EMBEDDING_MODEL_NAME:mxbai-embed-large-v1}
+    api-key: ${EMBEDDING_API_KEY:lm-studio}

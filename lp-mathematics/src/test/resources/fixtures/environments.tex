@@ -1,0 +1,39 @@
+\section{The real number system}
+
+\begin{defn} \label{defn:lub}
+A set $S \subset \R$ is \emph{bounded above} if there exists an $M \in \R$
+such that $x \leq M$ for all $x \in S$.
+\end{defn}
+
+\begin{thm}[\myindex{Least-upper-bound}] \label{thm:lub}
+There exists a unique ordered field $\R$ with the least-upper-bound property
+such that $\Q \subset \R$.
+\end{thm}
+
+\begin{proof}
+The proof is standard and may be found in \cite{Rudin:baby}.
+\end{proof}
+
+\begin{prop} \label{prop:arch}
+For every $x \in \R$ there exists an $n \in \N$ with $n > x$.
+\end{prop}
+
+\begin{proof}
+Suppose not. Then $x$ is an upper bound for $\N$, so $\N$ has a least upper
+bound $b$. But $b-1$ is not an upper bound, hence some $n \in \N$ satisfies
+$n > b-1$, and therefore $n+1 > b$, a contradiction.
+\end{proof}
+
+\begin{example}
+The set of rational numbers does not have the least-upper-bound property:
+the set of rationals whose square is less than two has no rational supremum.
+\end{example}
+
+\begin{cor} \label{cor:convergent-bounded}
+Every convergent sequence is bounded.
+\end{cor}
+
+\begin{proof}
+Let $x_n \to x$. Taking $\epsilon = 1$ gives an $N$ with $|x_n - x| < 1$ for
+all $n \geq N$; the finitely many remaining terms are bounded by a constant.
+\end{proof}

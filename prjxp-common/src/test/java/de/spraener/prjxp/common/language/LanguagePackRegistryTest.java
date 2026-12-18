@@ -257,6 +257,34 @@ class LanguagePackRegistryTest {
 
     // --- Test doubles ---
 
+    @Test
+    void supportedFileExtensions_unionsAllPacksNormalizedAndSorted() {
+        LanguagePackRegistry registry = new LanguagePackRegistry(
+                List.of(pack("java", "text/x-java", java.util.Set.of("java"))),
+                List.of(pack("csharp", "text/x-csharp", java.util.Set.of(".CS", "cs")),
+                        pack("gdscript", "text/x-gdscript", java.util.Set.of("gd"))));
+
+        assertThat(registry.supportedFileExtensions()).containsExactly("cs", "gd", "java");
+        assertThat(registry.defaultChunoWhiteList()).isEqualTo("cs,gd,java");
+    }
+
+    @Test
+    void supportedFileExtensions_noPackDeclaresExtensions_isEmpty() {
+        LanguagePackRegistry registry = new LanguagePackRegistry(
+                List.of(new BuiltInPack("java", "text/x-java")), List.of());
+
+        assertThat(registry.supportedFileExtensions()).isEmpty();
+        assertThat(registry.defaultChunoWhiteList()).isEmpty();
+    }
+
+    private static LanguagePack pack(String language, String mimeType, java.util.Set<String> extensions) {
+        return new LanguagePack() {
+            @Override public String language() { return language; }
+            @Override public String mimeType() { return mimeType; }
+            @Override public java.util.Set<String> fileExtensions() { return extensions; }
+        };
+    }
+
     private static class BuiltInPack implements LanguagePack {
         private final String language;
         private final String mimeType;

@@ -4,10 +4,34 @@ How to build, deploy and operate external Language Packs for prjxp.
 
 A **Language Pack** bundles everything prjxp needs to support one programming
 language: a chunking side (files → `PxChunk`s) and a retrieval side (a
-`GoldenRetriever`). Built-in packs (Java, TypeScript, Visual Basic) are Spring
-beans inside the engine modules; **external packs are plugin JARs** that are
-loaded at startup into the shared `LanguagePackRegistry` and become visible to
-chunking, retrieval and the grep language filter alike.
+`GoldenRetriever`). Built-in packs (Java) are Spring beans inside the
+engine modules; **TypeScript, Visual Basic, C#, GDScript, Mathematics, COBOL, JCL
+and PL/I are external packs (plugin JARs)** that are loaded at startup into the
+shared `LanguagePackRegistry` and become visible to chunking, retrieval and the
+grep language filter alike.
+
+## The in-tree packs
+
+| Pack | Language | Extensions | MIME type |
+|---|---|---|---|
+| `lp-cobol` | `cobol` | `.cbl`, `.cob`, `.cpy`, `.bms` | `text/x-cobol-code` |
+| `lp-csharp` | `csharp` | `.cs` | `text/x-csharp-code` |
+| `lp-gdscript` | `gdscript` | `.gd` | `text/x-gdscript-code` |
+| `lp-jcl` | `jcl` | `.jcl`, `.prc`, `.proc` | `text/x-jcl-code` |
+| `lp-mathematics` | `mathematics` | `.tex` | `text/x-mathematics` |
+| `lp-pl1` | `pli` | `.pli`, `.pl1` | `text/x-pl1-code` |
+| `lp-visualbasic` | `visualbasic` | `.vb`, `.bas`, `.cls`, `.frm` | `text/x-visual-basic-code` |
+| `lp-typescript` | `typescript` | `.ts` | `text/x-typescript-code` |
+
+The three host-legacy packs (`lp-cobol`, `lp-jcl`, `lp-pl1`) each provide the full
+capability set: chunker, code graph, retriever, file view and skeletonizer. CICS BMS
+mapsets (`.bms`) are part of `lp-cobol`, not a separate pack. `lp-mathematics` is a
+prose pack (chunker only, `prose() = true`).
+
+**Resolution limitation:** COBOL and JCL symbol resolution is static — a `CALL`/`XCTL`
+target is resolved from a literal, a single-literal `MOVE` of the same identifier, or a
+literal JCL `SET` in the same job/proc scope. Dynamic program dispatch produces no graph
+edge (a missing edge is cheaper than a fabricated one).
 
 ## Building a plugin
 
@@ -48,6 +72,11 @@ public class CSharpPack implements LanguagePack {
     @Override public String language() { return "csharp"; }
     @Override public String mimeType() { return "text/x-csharp-code"; }
 
+    // Optional but recommended: advertise what this pack can chunk. The host
+    // unions these extensions over all loaded packs and uses the result as the
+    // default chunoWhiteList for new and GitHub-imported projects.
+    @Override public Set<String> fileExtensions() { return Set.of("cs"); }
+
     @Override
     public Stream<PxChunker> findPxChunkers(File f) {
         return Stream.of(new CSharpCodeChunker()).filter(c -> c.matches(f));
@@ -69,6 +98,38 @@ public class CSharpPack implements LanguagePack {
     }
 }
 ```
+
+The `lp-visualbasic` plugin is a complete example of a language plugin: it provides
+a `VisualBasicCodeChunker`, a `VisualBasicRetriever`, a `VisualBasicFileViewProvider`,
+a `VisualBasicSourceSkeletonizer` (used by docpipe's `source-skeleton` helper) and a
+`codeGraph()` override backed by `VisualBasicCodeGraphBuilder`. The host drives the
+builder's lifecycle — `beginRun(projectRoot)` once, `process(file)` per matching file,
+then `build()` — and the builder returns the **raw** graph; all weighting and clustering
+happens in the host, never in the builder.
+
+The `lp-typescript` plugin is the reference for a **regex/line-based** language pack:
+a `TypeScriptCodeChunker` (pure regex, no parser dependency), a `TypeScriptRetriever`,
+a `TypeScriptFileViewProvider` and a `codeGraph()` override backed by
+`TypeScriptCodeGraphBuilder` (the second regex/line-based graph reference beside
+`lp-gdscript`). The host drives the builder's lifecycle as for all packs; all weighting
+and clustering happens in the host.
+
+### File extensions and the default whitelist
+
+`LanguagePack#fileExtensions()` returns the extensions this pack can chunk, **without the
+leading dot** (e.g. `Set.of("cs")`, or several for VB: `Set.of("vb", "bas", "cls", "frm")`).
+Keep it in sync with the pack's chunker `matches(...)` predicates.
+
+- The host unions the sets of all loaded packs (built-ins + plugins) in
+  `LanguagePackRegistry.supportedFileExtensions()` and joins them in
+  `defaultChunoWhiteList()`.
+- A newly created or GitHub-imported project starts with that value (current in-tree packs:
+  `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`). `java,ts` is only
+  the fallback when no pack declares anything — e.g. an old plugin JAR built against an
+  earlier `prjxp-common`.
+- The default is a *suggestion*: a project may always narrow its `chunoWhiteList`.
+- The method has a default implementation returning an empty set, so a plugin that does not
+  implement it still loads and chunks; it simply contributes nothing to the default list.
 
 ## The shared host API
 
@@ -122,6 +183,44 @@ The graph only becomes useful if the host can tie nodes to chunks:
 6. **Search capabilities are host-side.** `ChunkerSearchCapabilitiesProvider`
    implementations are Spring beans in the host, not plugin contributions — a plugin
    cannot extend `byIndex` filters today (see arc42 TD-11).
+
+### Semantic graph participation
+
+The host builds a **semantic graph** independently of the code graph: chunks become
+nodes, embedding-neighbour similarities become edges (kNN, threshold, `requireMutual`),
+and Leiden assigns `semantic_cluster_id`. The kNN/Leiden policy is host configuration;
+a pack only answers one question:
+
+```java
+@Override
+public boolean isSemanticGraphNode(String mimeType, Map<String, String> metadata) {
+    return "text/x-cobol-code".equals(mimeType)
+            && CobolCodeSection.PROGRAM.getName().equals(
+                    metadata.get(PxChunk.metadataFieldKey(CobolCodeSection.METADATA_KEY)));
+}
+```
+
+- **Default `false`.** A pack that does not override this method contributes **no**
+  semantic-graph node. This is the default trap: a new code pack is invisible to the
+  semantic graph until it opts in.
+- **Granularity is the pack's decision.** Choose the *frame* level — a unit that deserves
+  its own semantic profile (Java/TypeScript `classFrame`, COBOL `program`, JCL `job`,
+  PL/I `procedure`). Members (methods, paragraphs, steps) stay retrieval targets, not
+  semantic entities.
+- **Metadata keys are Lucene field names**, e.g. `pxchunk_metadata.cobol_code_section`.
+  Use `PxChunk.metadataFieldKey("...")` instead of hard-coding the prefix.
+- **No knobs in the pack.** `threshold`, `k`, `gamma` and `requireMutual` are host
+  configuration (`PrjXPConfig.SemanticGraphConfig`); a pack that knows them would
+  duplicate policy.
+- **Doc formats need no pack.** Markdown/PDF/plaintext are chunked without a
+  `LanguagePack`; the host falls back to `SourceMimes.DOC_MIMES` when no pack claims the
+  MIME.
+
+> **Why code↔code edges are absent:** the semantic graph maps *documentation*. Edges are
+> kept only between doc and code nodes (`SemanticEdgeBuilder` drops code↔code edges);
+> code-to-code relations belong to the separate code graph. A corpus consisting solely of
+> code therefore selects nodes but forms no clusters — by design, not as a threshold
+> problem. Doc→code edges exist to navigate from documentation into the code.
 
 ## Delegation rule
 
@@ -192,6 +291,26 @@ or override the location entirely:
 ```bash
 docker run -e PRJXP_LANGUAGE_PACKS_DIR=/plugins -v ./language-packs:/plugins ...
 ```
+
+### The in-tree packs ship their JARs
+
+This repository commits the in-tree plugin JARs into `./language-packs`
+(`lp-cobol-plugin.jar`, `lp-csharp-plugin.jar`, `lp-gdscript-plugin.jar`,
+`lp-jcl-plugin.jar`, `lp-mathematics-plugin.jar`, `lp-pl1-plugin.jar`,
+`lp-visualbasic-plugin.jar`, `lp-typescript-plugin.jar`), so a fresh clone gets all
+in-tree languages without a separate build step. The JARs are build artefacts and must
+be regenerated whenever a pack's sources change:
+
+```bash
+./gradlew buildLpCobolPlugin buildLpCsharpPlugin buildLpGdscriptPlugin buildLpJclPlugin buildLpMathematicsPlugin buildLpPl1Plugin buildLpVisualbasicPlugin buildLpTypescriptPlugin
+cp lp-*/build/libs/lp-*-plugin.jar language-packs/
+```
+
+CI enforces this: the `build` job re-copies the freshly built JARs over the
+committed ones and fails on any difference (`git diff --exit-code --
+language-packs/`). The shadow JARs are reproducible, so the comparison is a
+byte comparison. Ignore the leftover `*-SNAPSHOT.jar` files in that directory;
+they are untracked.
 
 ## Lifecycle
 

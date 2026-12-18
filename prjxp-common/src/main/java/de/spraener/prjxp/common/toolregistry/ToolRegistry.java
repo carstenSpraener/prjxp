@@ -7,6 +7,8 @@ import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import lombok.extern.java.Log;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -14,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Central registry for all tools (MCP clients + Groovy script tools).
@@ -24,6 +27,13 @@ import java.util.Map;
 public class ToolRegistry {
 
     private final List<ToolDefinition> tools = new ArrayList<>();
+    /**
+     * MCP clients whose tool listing failed during bean initialization. The hub registers its
+     * own {@code /mcp} endpoint before the embedded server accepts requests, so an eager
+     * listing always fails on the first start; these clients are retried once the application
+     * is ready.
+     */
+    private final List<McpClient> pendingClients = new CopyOnWriteArrayList<>();
     private final GroovyToolExecutor groovyToolExecutor;
 
     public ToolRegistry(GroovyToolExecutor groovyToolExecutor) {
@@ -63,6 +73,27 @@ public class ToolRegistry {
 
     /** Register an MCP client — extracts its tool definitions and wraps them. */
     public void registerMcpClient(McpClient client) {
+        if (!registerMcpTools(client)) {
+            pendingClients.add(client);
+        }
+    }
+
+    /**
+     * Second attempt for MCP clients that were not reachable during initialization
+     * (most importantly the hub's own server, which starts after the beans). Runs once the
+     * application is fully started; a still-failing client stays silent apart from a warning.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void retryPendingMcpClients() {
+        for (McpClient client : List.copyOf(pendingClients)) {
+            if (registerMcpTools(client)) {
+                pendingClients.remove(client);
+                log.info("MCP tools registered after application start.");
+            }
+        }
+    }
+
+    private boolean registerMcpTools(McpClient client) {
         try {
             List<ToolSpecification> mcpTools = client.listTools();
             for (ToolSpecification spec : mcpTools) {
@@ -82,8 +113,11 @@ public class ToolRegistry {
                 );
                 registerLenient(wrapped);
             }
+            return true;
         } catch (Exception e) {
-            log.severe("Failed to list tools from MCP client: " + e.getMessage());
+            log.warning("MCP tools not available yet (" + e.getMessage()
+                    + ") — will retry when the application is ready.");
+            return false;
         }
     }
 

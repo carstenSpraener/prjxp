@@ -107,7 +107,7 @@ public class LiveUpdateScanner {
 
     /** Captures all veto-passing source files and their lightweight versions. */
     public Map<String, FileState> captureSourceState(ProjectEntry entry) {
-        Path root = entry.getRootDir().toAbsolutePath().normalize();
+        Path root = sourceRoot(entry);
         ProjectDefinition def = entry.getDefinition();
         Map<String, FileState> files = new LinkedHashMap<>();
         if (!Files.isDirectory(root)) { return files; }
@@ -175,15 +175,30 @@ public class LiveUpdateScanner {
 
     private long mtimeOf(ProjectEntry entry, String relFile) {
         try {
-            return Files.getLastModifiedTime(entry.getRootDir().resolve(relFile)).toMillis();
+            return Files.getLastModifiedTime(sourceRoot(entry).resolve(relFile)).toMillis();
         } catch (IOException e) {
             return 0;   // gone -> not embeddable (caught as deleted if it is in the index)
         }
     }
 
     private boolean passesVeto(ProjectEntry entry, String relFile) {
-        Path abs = entry.getRootDir().resolve(relFile);
+        Path abs = sourceRoot(entry).resolve(relFile);
         return !vetoRegistry.shouldVeto(abs, entry.getDefinition());
+    }
+
+    /**
+     * The directory that file names are relative to. This must be the definition's
+     * {@code rootDir}, not the marker directory: the chunker relativises against rootDir, and a
+     * live project may declare rootDir below its marker ("Mathe/" holds the marker, "Mathe/ra"
+     * the sources). Using the marker directory produced "ra/ch-der.tex" against an index keyed
+     * "ch-der.tex", so every file looked deleted and the first live scan wiped the project.
+     */
+    private static Path sourceRoot(ProjectEntry entry) {
+        ProjectDefinition def = entry.getDefinition();
+        String configured = def == null ? null : def.getRootDir();
+        Path root = (configured == null || configured.isBlank())
+                ? entry.getRootDir() : Path.of(configured);
+        return root.toAbsolutePath().normalize();
     }
 
     /** Mirrors {@code ChunkProcess.toProjectRelativePath}: project-relative, forward slashes. */

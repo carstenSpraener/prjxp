@@ -1,0 +1,20 @@
+spring:
+  config:
+    activate:
+      on-profile: local_debug
+  devtools:
+    restart:
+      enabled: true
+
+prjxp:
+  hub:
+    enabled: true
+    import-dir: .
+
+  embeddingStoreLucene:
+    indexPath: .prjxp-data/lucene-index
+
+  mcp-servers:
+    - name: prjxp
+      type: http
+      url: http://localhost:7007/mcp

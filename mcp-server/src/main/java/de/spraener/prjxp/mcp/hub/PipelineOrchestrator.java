@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.chuno.ChunkProcess;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.embedding.ProjectEmbeddingModelResolver;
 import de.spraener.prjxp.common.model.ChunkPathPreference;
 import de.spraener.prjxp.common.model.EmbeddedChunkRecord;
 import de.spraener.prjxp.common.model.PxChunk;
@@ -15,6 +16,7 @@ import de.spraener.prjxp.tibed.EmbeddingCompatibilityChecker.Verdict;
 import de.spraener.prjxp.tibed.EmbeddingExecutor;
 import de.spraener.prjxp.tibed.EmbeddingExportService;
 import de.spraener.prjxp.tibed.EmbeddingService;
+import de.spraener.prjxp.tibed.progress.ProgressListener;
 import de.spraener.prjxp.tibed.signature.SignatureBatch;
 import de.spraener.prjxp.tibed.semantic.SemanticGraphBatch;
 import dev.langchain4j.data.embedding.Embedding;
@@ -79,6 +81,16 @@ public class PipelineOrchestrator implements ImportHandler {
     private static final int EMBEDDING_END = 80;
     private static final int STORING_END = 100;
 
+    /**
+     * Enrichment phase scale: the bar RESETS to 0 for this phase (it does not carry over from
+     * the 0-100 reindex scale). The semantic graph (dominated by the kNN search) maps to
+     * 0-95, the signatures to 95-100.
+     */
+    private static final int ENRICHING_GRAPH_END = 95;
+
+    /** Minimum wall time between two enrichment progress writes (the kNN loop fires ~28,000 ticks). */
+    private static final long ENRICHMENT_PROGRESS_INTERVAL_MS = 250;
+
     private final HubProjectRegistry registry;
     private final ChunkProcess chunkProcess;          // Phase 01: now a bean in the hub app
     private final EmbeddingExportService exportService;  // chunk JSONL -> EmbeddedChunkRecord JSONL (temp file)
@@ -89,6 +101,24 @@ public class PipelineOrchestrator implements ImportHandler {
     private final ObjectMapper objMapper;               // for reading EmbeddedChunkRecord from JSONL
     private final EmbeddingExecutor embedder;           // compute-only embed() (no store write) — live updates
     private final LiveUpdateScanner scanner;            // Phase 02: read-only change detection — live updates
+
+    /** Resolves the per-project embedding model (setter-injected; absent in standalone/test setups). */
+    private ProjectEmbeddingModelResolver embeddingResolver;
+
+    @Autowired(required = false)
+    public void setEmbeddingResolver(ProjectEmbeddingModelResolver embeddingResolver) {
+        this.embeddingResolver = embeddingResolver;
+    }
+
+    /** The model that embeds the project's chunks; null only in setups without an embedding configuration. */
+    private String enrichmentModelOf(ProjectDefinition def) {
+        return embeddingResolver == null ? null : embeddingResolver.profileOf(def).modelName();
+    }
+
+    /** The model used for the pre-embedded compatibility check (must be the project's model). */
+    private EmbeddingModel compatibilityModelOf(ProjectDefinition def) {
+        return embeddingResolver == null ? embeddingModel : embeddingResolver.modelFor(def);
+    }
 
     /** FIFO: single worker — the Lucene index allows only one writer at a time. */
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
@@ -342,7 +372,7 @@ public class PipelineOrchestrator implements ImportHandler {
             c.setProject(name);   // stamp (multi-project store separation)
         });
 
-        embeddingService.embedChunks(luceneStore, name, chunks);
+        embeddingService.embedChunks(luceneStore, def, chunks);
         registry.setReindexProgress(name, 100);
     }
 
@@ -430,9 +460,24 @@ public class PipelineOrchestrator implements ImportHandler {
 
             // Post-storage enrichment: it needs the complete swapped index, and DocPipe retriggers
             // may still add document chunks — so it runs once, at the end of the project's chain.
-            String enrichmentWarning = (run.isLiveUpdate() || run.retriggersScheduled() == 0)
-                    ? runEnrichment(name)
+            boolean enrichmentRuns = (run.isLiveUpdate() || run.retriggersScheduled() == 0)
+                    && (semanticGraphBatch != null || signatureBatch != null);
+            if (enrichmentRuns && !run.isLiveUpdate()) {
+                // The index is complete; the enrichment phase gets its own 0-100 bar (per-phase reset).
+                // Live updates never get an ENRICHING phase (the UI shows the live-update indicator instead).
+                registry.setReindexStatus(name, ReindexStatus.ENRICHING);
+                registry.setReindexProgress(name, 0);
+            }
+            String enrichmentWarning = enrichmentRuns
+                    ? runEnrichment(name, enrichmentModelOf(def), !run.isLiveUpdate())
                     : null;
+
+            // Only a FULL (re)build may claim the whole index was produced with the project's
+            // model. A live update re-embeds just the changed files — stamping the meta there
+            // would falsely vouch for the thousands of untouched vectors still in the index.
+            if (!run.isLiveUpdate() && run.retriggersScheduled() == 0) {
+                registry.recordIndexMeta(name);
+            }
 
             if (run.isLiveUpdate()) {
                 registry.setStatus(name, ProjectStatus.READY, enrichmentWarning);   // stays searchable; no reindex status churn
@@ -463,19 +508,32 @@ public class PipelineOrchestrator implements ImportHandler {
      * <p>
      * Failure is not fatal: the content is already searchable, so the project stays READY and only
      * a warning is surfaced. Returns the warning text (null on success or when nothing is wired).
+     * <p>
+     * {@code reportProgress} is true for full (re)builds, whose enrichment phase owns a fresh
+     * 0-100 bar (status ENRICHING, set by the caller). Live updates pass false: they must not
+     * churn the reindex progress of the (COMPLETE) status they run under.
      */
-    private String runEnrichment(String name) {
+    private String runEnrichment(String name, String embeddingModel, boolean reportProgress) {
         if (semanticGraphBatch == null && signatureBatch == null) {
             return null;
         }
         long start = System.currentTimeMillis();
         log.info("Enrichment for '{}' started (semantic graph + signatures)", name);
+        long[] last = new long[]{ -1, 0 };   // [last reported percent, last write time (ms)]
+        ProgressListener graphListener = reportProgress
+                ? (done, total) -> reportEnrichmentProgress(name,
+                        mapPhaseProgress(done, total, 0, ENRICHING_GRAPH_END), last)
+                : ProgressListener.NOOP;
+        ProgressListener signatureListener = reportProgress
+                ? (done, total) -> reportEnrichmentProgress(name,
+                        mapPhaseProgress(done, total, ENRICHING_GRAPH_END, STORING_END), last)
+                : ProgressListener.NOOP;
         try {
             if (semanticGraphBatch != null) {
-                semanticGraphBatch.run(name, luceneStore);
+                semanticGraphBatch.run(name, luceneStore, embeddingModel, graphListener);
             }
             if (signatureBatch != null) {
-                signatureBatch.run(name, luceneStore);
+                signatureBatch.run(name, luceneStore, signatureListener);
             }
             log.info("Enriched '{}' in {} ms (semantic graph + signatures)",
                     name, System.currentTimeMillis() - start);
@@ -485,6 +543,21 @@ public class PipelineOrchestrator implements ImportHandler {
             // often deep inside Lucene.
             log.warn("Enrichment for '{}' failed", name, e);
             return "Enrichment failed: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Throttled enrichment progress write: the kNN loop fires the listener ~28,000 times, so the
+     * registry is only updated when the percent changed or at most every
+     * {@value #ENRICHMENT_PROGRESS_INTERVAL_MS} ms. {@code last} is a two-slot state holder:
+     * [last reported percent, last write time (ms)].
+     */
+    private void reportEnrichmentProgress(String name, int percent, long[] last) {
+        long now = System.currentTimeMillis();
+        if (percent != last[0] || now - last[1] >= ENRICHMENT_PROGRESS_INTERVAL_MS) {
+            registry.setReindexProgress(name, percent);
+            last[0] = percent;
+            last[1] = now;
         }
     }
 
@@ -639,7 +712,7 @@ public class PipelineOrchestrator implements ImportHandler {
                 throw new IllegalStateException("No valid embedded chunk records found in " + embeddingsPath);
             }
             CheckReport report = compatibilityChecker.check(
-                    samples, embeddingModel,
+                    samples, compatibilityModelOf(def),
                     hubProps.getCompatibilitySampleSize(),
                     hubProps.getCompatibilityThresholdHigh(),
                     hubProps.getCompatibilityThresholdLow()
@@ -705,6 +778,20 @@ public class PipelineOrchestrator implements ImportHandler {
         log.info("Live update for '{}' started (scanning changed files)", name);
         ProjectEntry entry = registry.entry(name).orElseThrow(
                 () -> new IllegalStateException("Unknown project " + name));
+        if (embeddingResolver != null) {
+            // Never mix two vector spaces inside one project: if the index was built with another
+            // model, the incremental update must wait for a full reindex.
+            String configured = embeddingResolver.profileOf(def).modelName();
+            String indexed = registry.indexedModelOf(name);
+            if (indexed != null && !indexed.equals(configured)) {
+                String warning = "Index was built with embedding model '" + indexed
+                        + "' but the project is configured for '" + configured
+                        + "' — a full reindex is required before live updates can run";
+                log.error("Live update for '{}' skipped: {}", name, warning);
+                registry.setStatus(name, ProjectStatus.READY, warning);
+                return;
+            }
+        }
         LiveUpdateScanner.ScanResult scan = scanner.scan(entry);   // re-verify at execution
         if (scan.isEmpty()) {
             log.info("Live update for '{}': no changes on re-scan — nothing to do", name);
@@ -737,7 +824,7 @@ public class PipelineOrchestrator implements ImportHandler {
             List<EmbeddedChunkRecord> records = new ArrayList<>(total);
             for (int i = 0; i < total; i += batchSize) {
                 List<PxChunk> batch = chunks.subList(i, Math.min(i + batchSize, total));
-                for (EmbeddedChunkRecord r : embedder.embed(batch)) {
+                for (EmbeddedChunkRecord r : embedder.embed(batch, def)) {
                     records.add(withGeneratedAt(r, generatedAt));
                 }
                 entry.setLiveUpdateProgress(mapPhaseProgress(Math.min(i + batchSize, total), total, CHUNKING_END, EMBEDDING_END));

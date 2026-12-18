@@ -28,7 +28,7 @@ class DocWindowerTest {
     void allCodeMimeTypesAreUnchanged() {
         String content = "code\n".repeat(1000);         // 5000 chars > docMaxChars
         for (String mime : new String[]{"text/x-java-code", "text/x-typescript-code",
-                "text/x-csharp-code", "text/x-visualbasic-code", "text/x-gdscript-code"}) {
+                "text/x-csharp-code", "text/x-visual-basic-code", "text/x-gdscript-code"}) {
             assertThat(window(content, "code", "f", mime)).as(mime).isEqualTo(content);
         }
     }

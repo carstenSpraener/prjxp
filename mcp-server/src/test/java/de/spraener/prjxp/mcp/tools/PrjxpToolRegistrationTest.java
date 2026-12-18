@@ -196,7 +196,7 @@ class PrjxpToolRegistrationTest {
         when(mcpTool.grepResult(eq("foo"), eq("p1"), any(), any(), any(), eq(ContentLevel.NAMES)))
                 .thenReturn(GrepResult.of(List.of(hit), 1));
 
-        String result = execute("grep", Map.of("query", "foo", "project", "p1"));
+        String result = execute("grep", Map.of("query", "foo", "project", "p1", "contentLevel", "names"));
 
         assertThat(result).isEqualTo("Foo.java\n");
     }
@@ -208,7 +208,7 @@ class PrjxpToolRegistrationTest {
         when(mcpTool.grepResult(eq("foo"), eq("p1"), any(), any(), any(), eq(ContentLevel.NAMES)))
                 .thenReturn(GrepResult.of(List.of(hit), 1));
 
-        String result = execute("grep", Map.of("query", "foo", "project", "p1"));
+        String result = execute("grep", Map.of("query", "foo", "project", "p1", "contentLevel", "names"));
 
         assertThat(result).isEqualTo("Foo.java\n");
         assertThat(result).doesNotContain("Result 1:").doesNotContain("{");
@@ -220,7 +220,7 @@ class PrjxpToolRegistrationTest {
         when(mcpTool.grepResult(eq("foo"), eq("p1"), any(), any(), any(), eq(ContentLevel.NAMES)))
                 .thenReturn(GrepResult.of(List.of(hit), 3));
 
-        String result = execute("grep", Map.of("query", "foo", "project", "p1"));
+        String result = execute("grep", Map.of("query", "foo", "project", "p1", "contentLevel", "names"));
 
         assertThat(result).contains("showing 1 of 3");
         assertThat(result).contains("2 more not shown");
@@ -242,7 +242,7 @@ class PrjxpToolRegistrationTest {
         when(mcpTool.grepResult(eq("q"), any(), any(), any(), eq(false), eq(ContentLevel.NAMES)))
                 .thenReturn(GrepResult.of(List.of(), 0));
 
-        execute("grep", Map.of("query", "q", "includeTests", false));
+        execute("grep", Map.of("query", "q", "includeTests", false, "contentLevel", "names"));
 
         verify(mcpTool).grepResult(eq("q"), any(), any(), any(), eq(false), eq(ContentLevel.NAMES));
     }

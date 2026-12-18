@@ -1,97 +1,49 @@
-prjxp:
-  hub:
-    enabled: true
-    importDir: ${HUB_IMPORT_DIR:/import}
-
-  # Embedding model type: ollama or open_ai
-  embeddingStoreLucene:
-    indexPath: ${LUCENE_INDEX_PATH:.prjxp-data/lucene-index}
-    vectorDimension: ${LUCENE_VECTOR_DIMENSION:1024}
-    name: lucene
-
-  chatModels:
-    - stereotype: detailed
-      serverType: lm-studio
-      providerUrl: ${LM_STUDIO_URL}
-      modelName: qwen3.8-27b-splash
-      timeoutSecs: 240
-      apiKey: ${EMBEDDING_API_KEY}
-
-    - stereotype: documentation
-      serverType: lm-studio
-      providerUrl: ${LM_STUDIO_URL}
-      modelName: qwen3.8-27b-splash
-      timeoutSecs: 240
-      apiKey: ${EMBEDDING_API_KEY}
-      # Qwen3: thinking mode breaks tool-calling (the call leaks into content as XML).
-      # DocPipe relies on native function calling, so disable thinking for this stereotype.
-      bodyProperties:
-        enable_thinking: false
-
-    - stereotype: javadoc
-      serverType: lm-studio
-      providerUrl: ${LM_STUDIO_URL}
-      modelName: qwen3.8-27b-splash
-      timeoutSecs: 240
-      apiKey: ${EMBEDDING_API_KEY}
-      # Same Qwen3 thinking-mode issue as above (DocPipe javadoc generation).
-      bodyProperties:
-        enable_thinking: false
-
-  mcp-servers:
-    - name: prjxp
-      type: http
-      url: ${PRJXP_HUB_URL:http://localhost:7007/mcp}
-
-  embedding:
-    type: "OPEN_AI"
-    apiBaseURL: ${PRJXP_EMBEDDING_API_BASE_URL:http://localhost:1234/v1}
-    modelName: ${PRJXP_EMBEDDING_MODEL_NAME:mxbai-embed-large-v1}
-    timeout: 20
-    apiKey: ${EMBEDDING_API_KEY}
-    # max texts per embedding HTTP request; the per-project tibedBatchSize is split at this size
-    maxSegmentsPerBatch: 32
-
-  embeddingStores:
-    - projectName: cwd
-      isDefault: true
-
 mcp:
-  cors:
-    allowed-patterns: "http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*"
-
+  cors: {allowed-patterns: 'http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*'}
 server:
   port: ${SERVER_PORT:7007}
   forward-headers-strategy: framework
-  tomcat:
-    connection-linger: -1
-
+  tomcat: {connection-linger: -1}
 spring:
-  main:
-    allow-bean-definition-overriding: true
+  main: {allow-bean-definition-overriding: true}
   devtools:
-    restart:
-      additional-exclude: "**/package-info.java"
-
----
-
-spring:
-  config:
-    activate:
-      on-profile: local_debug
-  devtools:
-    restart:
-      enabled: true
-
+    restart: {additional-exclude: '**/package-info.java'}
 prjxp:
-  hub:
-    enabled: true
-    import-dir: .
-
-  embeddingStoreLucene:
-    indexPath: .prjxp-data/lucene-index
-
+  chatModels:
+  - {stereotype: detailed, serverType: lm-studio, providerUrl: '${LM_STUDIO_URL}',
+    modelName: qwen3.8-27b-splash, timeoutSecs: 240, apiKey: '${EMBEDDING_API_KEY}'}
+  - stereotype: documentation
+    serverType: lm-studio
+    providerUrl: ${LM_STUDIO_URL}
+    modelName: qwen3.8-27b-splash
+    timeoutSecs: 240
+    apiKey: ${EMBEDDING_API_KEY}
+    bodyProperties: {enable_thinking: false}
+  - stereotype: javadoc
+    serverType: lm-studio
+    providerUrl: ${LM_STUDIO_URL}
+    modelName: qwen3.8-27b-splash
+    timeoutSecs: 240
+    apiKey: ${EMBEDDING_API_KEY}
+    bodyProperties: {enable_thinking: false}
   mcp-servers:
-    - name: prjxp
-      type: http
-      url: http://localhost:7007/mcp
+  - {name: prjxp, type: http, url: '${PRJXP_HUB_URL:http://localhost:7007/mcp}'}
+  embeddingStores:
+  - {projectName: cwd, isDefault: true}
+  setup-completed: true
+  hub: {enabled: true, import-dir: '${HUB_IMPORT_DIR:${PRJXP_ROOT_DIR:.}/.prjxp-data/import}',
+    projects-root: '${PRJXP_ROOT_DIR:.}/.prjxp-data/projects', live-jsonl-dir: '${PRJXP_ROOT_DIR:.}/.prjxp-data/chunks',
+    libraries-root: '${PRJXP_ROOT_DIR:.}/.prjxp-data/libraries', github-root: '${PRJXP_ROOT_DIR:.}/.prjxp-data/github',
+    github-jsonl-dir: '${PRJXP_ROOT_DIR:.}/.prjxp-data/github-chunks', github-token-key-env: PRJXP_HUB_GITHUB_TOKEN_KEY,
+    github-default-pat: ''}
+  embedding-store-lucene: {indexPath: '${LUCENE_INDEX_PATH:.prjxp-data/lucene-index}',
+    name: lucene, vector-dimension: 1024}
+  setup-state:
+    completion-mode: DEFERRED
+    saved-steps: {embedding: SAVED, github: SAVED}
+    tests:
+      embedding: {salt: 5h3W0O0yDjTeq3c+f4N0IQ==, digest: EbXSU0U8xLebmbGJQIukmbokC9aLRj+SQltYnfTKwXw=,
+        tested-at: '2026-12-12T14:06:11.415978073Z', dimensions: 1024, index-fingerprint: Iyp8SdOikz+lw1TkAzD015YIO+VDVlWydCM8t7Iazqw=,
+        index-samples: 0, index-cosine: 1.0}
+  embedding: {type: OLLAMA, api-base-url: 'http://localhost:11434', model-name: 'hf.co/mixedbread-ai/mxbai-embed-large-v1:F16',
+    timeout: 20, max-segments-per-batch: 32, dimensions: 1024, api-key: '${EMBEDDING_API_KEY}'}

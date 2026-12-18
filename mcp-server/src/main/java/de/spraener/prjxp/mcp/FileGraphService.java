@@ -63,6 +63,13 @@ public class FileGraphService {
     private final ProjectRegistry projectRegistry;
     private final PxChunkDaoProvider chunkDaoProvider;
     private final ProjectGraphStore projectGraphStore;
+    private final GraphAvailability graphAvailability;
+
+    /** The reason for an unavailable graph, with a stable fallback if the classifier is absent. */
+    private String graphUnavailableReason(String project) {
+        String reason = graphAvailability == null ? null : graphAvailability.unavailableReason(project);
+        return reason == null || reason.isBlank() ? GraphAvailability.GENERIC_MESSAGE : reason;
+    }
 
     /** File lookup result: an early-exit view (ambiguous / not found) or the matched file with its chunks. */
     private record Located(Optional<GraphView> earlyExit, String matchedFile, List<PxChunk> chunks) {
@@ -99,7 +106,7 @@ public class FileGraphService {
         }
         CodeGraph graph = projectGraphStore.graphFor(requestedProject).orElse(null);
         if (graph == null) {
-            return GraphView.unavailable("Graph nicht verfügbar, bitte reindexieren");
+            return GraphView.unavailable(graphUnavailableReason(requestedProject));
         }
         PxChunkDao dao = chunkDaoProvider.get(projectRegistry.resolve(requestedProject)).orElse(null);
         if (dao == null) {
@@ -168,7 +175,7 @@ public class FileGraphService {
         }
         CodeGraph graph = projectGraphStore.graphFor(requestedProject).orElse(null);
         if (graph == null) {
-            return GraphView.unavailable("Graph nicht verfügbar, bitte reindexieren");
+            return GraphView.unavailable(graphUnavailableReason(requestedProject));
         }
 
         Map<String, GraphNode> byId = graph.nodeById();
@@ -209,7 +216,7 @@ public class FileGraphService {
         }
         CodeGraph graph = projectGraphStore.graphFor(project).orElse(null);
         if (graph == null) {
-            return ClusterView.unavailable("Graph nicht verfügbar, bitte reindexieren");
+            return ClusterView.unavailable(graphUnavailableReason(project));
         }
         List<GraphNode> members = graph.nodeById().values().stream()
                 .filter(n -> clusterId.trim().equals(n.clusterId()))
@@ -243,7 +250,7 @@ public class FileGraphService {
         }
         CodeGraph graph = projectGraphStore.graphFor(project).orElse(null);
         if (graph == null) {
-            return ClusterOverviewView.unavailable("Graph nicht verfügbar, bitte reindexieren");
+            return ClusterOverviewView.unavailable(graphUnavailableReason(project));
         }
         Map<String, List<GraphNode>> byCluster = graph.nodeById().values().stream()
                 .filter(n -> n.clusterId() != null)

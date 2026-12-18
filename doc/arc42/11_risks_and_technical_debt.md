@@ -16,7 +16,7 @@
 | # | Item | Evidence | Priority |
 |---|---|---|---|
 | TD-1 | **Low coverage ratchets** in `golden-retriever` (0.35) and `docpipe` (0.30) — the most heuristic-heavy modules are the least tested. | root `build.gradle` ratchets table | Medium — raise as tests land (ratchet only moves up). |
-| TD-2 | **`readBySignature` coverage is language-dependent.** The service is language-agnostic (Java, C# via plugin, …), but only languages whose chunkers write `symbol_*` metadata support it — TS/VB still don't. | `SymbolReaderService` (language-agnostic section keys/doc suffixes); `SymbolMetadata` usage in Java + C# chunkers only | Medium (TS/VB symbol metadata). |
+| TD-2 | **`readBySignature` coverage is language-dependent.** The service is language-agnostic (Java, C# via plugin, …), but only languages whose chunkers write `symbol_*` metadata support it — TS, VB and the legacy packs (COBOL, JCL, PL/I) still don't. | `SymbolReaderService` (language-agnostic section keys/doc suffixes); `SymbolMetadata` usage in Java + C# chunkers only | Medium (TS/VB/legacy symbol metadata). |
 | TD-3 | **German strings in user-facing output** (e.g. `"[weitere %d Klassen wegen Groessenlimit nicht enthalten]"`, fallback messages, some prompts). | `JavaPromptSession.buildPrompt`, `GRPromptEnrichment` abort message, `GldRtrvrQuestioner` prompt | Low–Medium (i18n pass). |
 | TD-4 | **`prjxp-launcher`** is included in `settings.gradle` but empty — a dangling placeholder. | `settings.gradle` line 20; empty directory | Low (fill or remove). |
 | TD-5 | **oragel incubator** is not part of the default build — its drift from `gldrtrvr` APIs goes unnoticed. | `encubator/oragel`, absent from `settings.gradle` includes | Low (gate with a profile or CI job). |
@@ -29,18 +29,33 @@
 | TD-12 | **Graph helpers still assume Java-shaped ids in places.** `FileGraphService.graphFile` picks the type id as "first id without `#`" (for C# no id contains `#`, so it relies on the chunker emitting the type frame first); `PointerRenderer.fqnOf` cuts at `#` only, so pointer hints for C# methods point at the method instead of the declaring type. | `FileGraphService.java` (type-id selection), `PointerRenderer.java:174` | Low–Medium (prefer `GraphNode.isMethod()==false`, strip `(…)` for dot ids). |
 | TD-13 | **C# graph quality depends on parse recovery.** Unsupported syntax (`out` arguments, nested generics `>>`, nullable generic arguments, discards, target-typed `new()`) makes the ANTLR parser recover mid-class; the remaining members are then attached to the namespace instead of the class (≈1.5 % of members, dangling `CONTAINS` sources). | `CSharpCodeGraphBuilder` (namespace-level containers), reproduced on a real corpus | Medium |
 | TD-14 | **Chunks whose unit has no graph node** (C# fields, properties, events, indexers) still carry `graph_node`, i.e. an id the graph does not know. Consumers that resolve `graph_node` unconditionally get nothing; Leiden enrichment skips them. | `CSharpCodeChunker` (member stamping) vs. builder node set | Low (either drop the stamp or create member nodes). |
+| TD-15 | **A skipped DocPipe is only visible in the hub log.** When a project has `.dp/` configuration but no usable chat model for one of its stereotypes, the run is skipped with a `WARN`; the project status stays `READY` and neither `lastError` nor the UI surfaces "documentation was not generated". | `DocPipePipelineListener` preflight; `ProjectInfo` has no warning field | Low–Medium (project-level warning, e.g. a `lastError`-style advisory). |
+| TD-16 | **Semantic-graph participation is opt-in with a silent failure mode.** A new code pack that forgets to override `isSemanticGraphNode(...)` loads and chunks normally but contributes no semantic-graph node (and a pure-code project then has no semantic clusters). Legacy COBOL/JCL symbol resolution is static (dynamic dispatch yields no edge). | `LanguagePack#isSemanticGraphNode` default `false`; legacy pack tests pin frame-level selection | Low (golden tests per pack + guide; revisit if a pack ships without a test). |
 
 ## 11.3 Watch List (not debt, but to monitor)
 
+- **Mixed embedding models vs. one threshold ladder:** projects may use different embedding
+  models (see D18), but `PRJXP_MCP_VECTOR_START_SCORE` / `PRJXP_MCP_VECTOR_MIN_SCORE` are still
+  global. While models are mixed they must be tuned permissively (currently 0.70 / 0.55), which
+  costs precision on the model that would tolerate a higher cut-off. Per-model thresholds and
+  query prompts in the project profile are the deferred follow-up.
 - **Vector search score semantics:** Lucene KNN scores are not calibrated cosine
-  similarities; the 0.85 default and the 0.05 fallback grid were tuned empirically per
-  model — re-validate when the default embedding model changes.
+  similarities; the defaults were tuned empirically per model — re-validate when the global
+  embedding model changes.
 - **`allow-bean-definition-overriding=true`** masks duplicate bean definitions across the
   wide `@ComponentScan("de.spraener.prjxp")` — keep an eye on startup logs for overrides.
 - **JSONL contract evolution:** adding/renaming `PxChunk` fields affects old index data
   and transfer files; keep backward-compatible defaults.
+- **`LanguagePack` API evolution:** default methods (`fileExtensions()`,
+  `isSemanticGraphNode()`, `codeGraph()`, `prose()`) keep old plugin JARs loadable, and CI
+  byte-compares the committed JARs in `./language-packs` against the plugin sources —
+  the source of truth is the packed JAR directory, so rebuild before release.
 - **Graph cluster quality:** the Leiden weighting is dominated by high-cardinality
   `PARAM` edges, so a large share of nodes end up as singleton clusters (observed: ~77 %
-  singletons, max cluster size 49 on a 3 300-node C# corpus). Clusters are therefore not
+  singletons, max cluster size 49 on a 3 300-node C# corpus). The semantic graph keeps
+  only doc↔code edges, so code-only projects intentionally have no semantic clusters. Clusters are therefore not
   an architecture map yet — use them as a local neighbourhood hint. Re-validate if the
-  weighting or edge mix changes.
+  weighting or edge mix changes. Boilerplate suppression (D20) removes the worst
+  documentation clusters (identical page preambles, measured: 187 chunks on `godot-docs`), but
+  shared *paragraphs* inside otherwise unique chunks still pull unrelated pages together.
+  Measure cluster composition, not cluster count: removing nodes re-partitions the graph.

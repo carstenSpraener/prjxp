@@ -1,0 +1,76 @@
+# Default configuration for the standalone prjxp hub (Gradle task `distHub`).
+# The setup wizard writes its values into this file, so keep it writable.
+prjxp:
+  hub:
+    enabled: true
+  embeddingStoreLucene:
+    indexPath: ${LUCENE_INDEX_PATH:.prjxp-data/lucene-index}
+    vectorDimension: ${LUCENE_VECTOR_DIMENSION:1024}
+
+  embedding:
+    type: ${EMBEDDING_TYPE:OPEN_AI}
+    # OpenAI-compatible endpoint from the machine running the hub.
+    # llama.cpp, LM Studio and Ollama all expose /v1/models and /v1/embeddings.
+    apiBaseURL: ${EMBEDDING_API_BASE_URL:http://localhost:11434/v1}
+    modelName: ${EMBEDDING_MODEL_NAME:mxbai-embed-large-v1}
+    timeout: ${EMBEDDING_TIMEOUT:60}
+    apiKey: ${EMBEDDING_API_KEY:dummy}
+    maxSegmentsPerBatch: 32
+
+  chatModels:
+    - stereotype: detailed
+      serverType: lm-studio
+      providerUrl: http://localhost:1234/v1
+      modelName: qwen3
+      timeoutSecs: 600
+      apiKey: ${EMBEDDING_API_KEY}
+      bodyProperties:
+        enable_thinking: false
+
+    - stereotype: documentation
+      serverType: lm-studio
+      providerUrl: http://localhost:1234/v1
+      modelName: qwen3
+      timeoutSecs: 600
+      apiKey: ${EMBEDDING_API_KEY}
+      bodyProperties:
+        enable_thinking: false
+
+    - stereotype: javadoc
+      serverType: lm-studio
+      providerUrl: http://localhost:1234/v1
+      modelName: qwen3
+      timeoutSecs: 600
+      apiKey: ${EMBEDDING_API_KEY}
+      bodyProperties:
+        enable_thinking: false
+
+  mcp-servers:
+    - name: prjxp
+      type: http
+      url: http://localhost:${SERVER_PORT:7007}/mcp
+
+  docs:
+    dir: ${PRJXP_DOCS_DIR:./doc}
+
+mcp:
+  cors:
+    allowed-patterns: ${MCP_CORS_ALLOWED_PATTERNS:http://10.*.*.*,http://172.16.*.*,http://192.168.*.*,http://localhost:*}
+
+server:
+  port: ${SERVER_PORT:7007}
+  forward-headers-strategy: framework
+
+spring:
+  ai:
+    mcp:
+      server:
+        protocol: STREAMABLE
+        name: prjxp-mcp
+        version: 1.0.0
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+  main:
+    allow-bean-definition-overriding: true

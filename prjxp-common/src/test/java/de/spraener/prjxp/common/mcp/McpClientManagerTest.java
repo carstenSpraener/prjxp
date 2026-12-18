@@ -206,6 +206,53 @@ class McpClientManagerTest {
 
 
     @Test
+    void init_failingHttpServerIsRetriedWhenApplicationIsReady() {
+        StreamableHttpMcpTransport transportMock = mock(StreamableHttpMcpTransport.class);
+        DefaultMcpClient clientMock = mock(DefaultMcpClient.class);
+
+        McpServerReference ref = new McpServerReference();
+        ref.setName("self");
+        ref.setType("http");
+        ref.setUrl("http://localhost:7007/mcp");
+
+        PrjXPConfig cfg = mock(PrjXPConfig.class);
+        when(cfg.getMcpServers()).thenReturn(List.of(ref));
+
+        ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        McpClientManager manager = new McpClientManager(cfg, toolRegistry);
+        java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
+
+        try (MockedConstruction<StreamableHttpMcpTransport.Builder> t = Mockito.mockConstruction(
+                StreamableHttpMcpTransport.Builder.class,
+                (m, c) -> {
+                    when(m.url(anyString())).thenReturn(m);
+                    when(m.logRequests(anyBoolean())).thenReturn(m);
+                    when(m.logResponses(anyBoolean())).thenReturn(m);
+                    when(m.build()).thenReturn(transportMock);
+                })) {
+            try (MockedConstruction<DefaultMcpClient.Builder> d = Mockito.mockConstruction(
+                    DefaultMcpClient.Builder.class,
+                    (m, c) -> {
+                        when(m.key(anyString())).thenReturn(m);
+                        when(m.transport(any(McpTransport.class))).thenReturn(m);
+                        when(m.toolExecutionTimeout(any(Duration.class))).thenReturn(m);
+                        // First build (bean init) fails, the ApplicationReady retry succeeds.
+                        when(m.build()).thenAnswer(inv -> {
+                            if (builds.getAndIncrement() == 0) throw new RuntimeException("server not up yet");
+                            return clientMock;
+                        });
+                    })) {
+                manager.init();
+                assertThat(manager.getActiveClients()).isEmpty();
+
+                manager.retryPendingServers();
+            }
+        }
+
+        assertThat(manager.getActiveClients()).containsExactly(clientMock);
+    }
+
+    @Test
     void shutdown_closesAllClients_andSwallowsExceptions() {
         PrjXPConfig cfg = mock(PrjXPConfig.class);
         ToolRegistry toolRegistry = new ToolRegistry(new GroovyToolExecutor());

@@ -24,6 +24,15 @@ export class ProjectManagementService {
       chunoWhiteList: config.chunoWhiteList,
       tibedBatchSize: config.tibedBatchSize
     };
+    if (config.embeddingModel) {
+      request.embeddingModel = config.embeddingModel;
+      request.embeddingType = config.embeddingType ?? null;
+      request.embeddingApiBaseURL = config.embeddingApiBaseURL ?? null;
+      request.embeddingApiKey = config.embeddingApiKey ?? null;
+      request.embeddingDimension = config.embeddingDimension ?? null;
+      request.embeddingTimeout = config.embeddingTimeout ?? null;
+      request.embeddingQueryPrompt = config.embeddingQueryPrompt ?? '';
+    }
     return this.http.post<ProjectInfo>(`${this.baseUrl}/projects`, request);
   }
 

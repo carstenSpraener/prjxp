@@ -1,0 +1,31 @@
+\chapter{Stetigkeit}
+
+Dieses Kapitel behandelt stetige Funktionen auf kompakten Intervallen. Wir
+setzen die Grundlagen der reellen Zahlen voraus und wiederholen kurz die
+wichtigsten Begriffe.
+
+\section{Grundlagen}
+
+Definition 4.1 (Stetigkeit) Sei $D \subseteq \mathbb{R}$ und $f: D \to \mathbb{R}$.
+Die Funktion $f$ heisst stetig in $x_0 \in D$, wenn fuer jede Folge $(x_n)$ in $D$
+mit $x_n \to x_0$ auch $f(x_n) \to f(x_0)$ gilt.
+
+Satz 4.2 (Mittelwertsatz) Sei $f: [a,b] \to \mathbb{R}$ stetig und auf $(a,b)$
+differenzierbar. Dann existiert ein $\xi \in (a,b)$ mit
+
+$$
+f'(\xi) = \frac{f(b) - f(a)}{b - a}.
+$$
+
+Beweis. Wir betrachten die Hilfsfunktion
+
+$$
+g(x) = f(x) - \frac{f(b) - f(a)}{b - a}\,(x - a).
+$$
+
+Dann ist $g$ stetig auf $[a,b]$, differenzierbar auf $(a,b)$ und es gilt
+$g(a) = g(b) = f(a)$. Nach dem Satz von Rolle existiert ein $\xi \in (a,b)$ mit
+$g'(\xi) = 0$, also $f'(\xi) = (f(b)-f(a))/(b-a)$. q.e.d.
+
+Korollar 4.3 Sei $f$ stetig auf $[a,b]$ und differenzierbar auf $(a,b)$ mit
+$f'(x) = 0$ fuer alle $x \in (a,b)$. Dann ist $f$ konstant.

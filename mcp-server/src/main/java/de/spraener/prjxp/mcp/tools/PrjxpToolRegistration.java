@@ -451,7 +451,7 @@ public class PrjxpToolRegistration {
                 .name("semanticGraphNode")
                 .description(PrjxpToolDocs.SEMANTIC_GRAPH_NODE)
                 .parameters(JsonObjectSchema.builder()
-                        .addStringProperty("nodeId", "Semantic node id from a semantic pointer or graph result.")
+                        .addStringProperty("nodeId", "Semantic node id or a file path/name.")
                         .addStringProperty("project", "Project name (listProjects).")
                         .addIntegerProperty("maxEdges", "Maximum neighbours (default 20, max 100).")
                         .required("nodeId", "project")

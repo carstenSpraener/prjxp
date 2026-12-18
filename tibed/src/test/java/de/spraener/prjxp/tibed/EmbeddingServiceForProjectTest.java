@@ -111,11 +111,56 @@ class EmbeddingServiceForProjectTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder).execute(eq(store), captor.capture());
+        verify(embedder).execute(eq(store), captor.capture(), any());
         assertThat(captor.getValue()).hasSize(1);
         assertThat(captor.getValue().get(0).getId()).isEqualTo("chunk-1");
         assertThat(captor.getValue().get(0).getProject()).isEqualTo("projA");
         verify(storeIdChecker).needsImport(eq(store), eq("chunk-1"), eq("projA"));
+    }
+
+    @Test
+    void aSuccessfulIngestionRecordsTheEmbeddingModelNextToTheIndex() throws Exception {
+        PrjXPConfig realCfg = new PrjXPConfig();
+        realCfg.getEmbedding().setModelName("test-model");
+        realCfg.getEmbeddingStoreLucene().setIndexPath(tempDir.resolve("lucene-index").toString());
+        realCfg.getEmbeddingStoreLucene().setVectorDimension(3);
+        service = new EmbeddingService(logService, objMapper, embedder, storeSupplier,
+                streamProvider, transferPasswordResolver, storeIdChecker, realCfg,
+                mock(SemanticGraphBatch.class), mock(AstNeighboursLoader.class),
+                mock(SignatureBatch.class));
+
+        ProjectDefinition pd = projectWithJsonl("projMeta");
+        EmbeddingStore<TextSegment> store = stubStreamAndImport(pd);
+
+        service.executeForProject(pd, store);
+
+        var meta = new de.spraener.prjxp.common.embedding.IndexMetaStore(
+                java.nio.file.Path.of(realCfg.getEmbeddingStoreLucene().getIndexPath())).read("projMeta");
+        assertThat(meta).isPresent();
+        assertThat(meta.orElseThrow().model()).isEqualTo("test-model");
+        assertThat(meta.orElseThrow().dimension()).isEqualTo(3);
+    }
+
+    @Test
+    void aFailedIngestionWritesNoEmbeddingMeta() throws Exception {
+        PrjXPConfig realCfg = new PrjXPConfig();
+        realCfg.getEmbedding().setModelName("test-model");
+        realCfg.getEmbeddingStoreLucene().setIndexPath(tempDir.resolve("lucene-index").toString());
+        service = new EmbeddingService(logService, objMapper, embedder, storeSupplier,
+                streamProvider, transferPasswordResolver, storeIdChecker, realCfg,
+                mock(SemanticGraphBatch.class), mock(AstNeighboursLoader.class),
+                mock(SignatureBatch.class));
+
+        ProjectDefinition pd = projectWithJsonl("projFail");
+        EmbeddingStore<TextSegment> store = stubStreamAndImport(pd);
+        org.mockito.Mockito.doThrow(new IllegalStateException("provider down"))
+                .when(embedder).execute(org.mockito.ArgumentMatchers.eq(store),
+                        org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.any());
+
+        service.executeForProject(pd, store);
+
+        assertThat(new de.spraener.prjxp.common.embedding.IndexMetaStore(
+                java.nio.file.Path.of(realCfg.getEmbeddingStoreLucene().getIndexPath())).read("projFail")).isEmpty();
     }
 
     @Test
@@ -127,7 +172,7 @@ class EmbeddingServiceForProjectTest {
 
         service.execute();
 
-        verify(embedder).execute(eq(store), anyList());
+        verify(embedder).execute(eq(store), anyList(), any());
     }
 
     /**
@@ -152,7 +197,7 @@ class EmbeddingServiceForProjectTest {
         service.executeForProject(pd, store);
 
         verify(streamProvider).getTransferJsonlStream(tempDir.resolve("px-chunks.jsonl").toString(), null);
-        verify(embedder).execute(eq(store), anyList());   // the resolved stream was actually consumed
+        verify(embedder).execute(eq(store), anyList(), any());   // the resolved stream was actually consumed
     }
 
     @Test
@@ -201,7 +246,7 @@ class EmbeddingServiceForProjectTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder, times(1)).execute(eq(store), captor.capture());   // 100 chunks fit into one batch of 500
+        verify(embedder, times(1)).execute(eq(store), captor.capture(), any());   // 100 chunks fit into one batch of 500
         assertThat(captor.getValue()).hasSize(100);
     }
 
@@ -217,7 +262,7 @@ class EmbeddingServiceForProjectTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder).execute(eq(store), captor.capture());
+        verify(embedder).execute(eq(store), captor.capture(), any());
         assertThat(captor.getValue().get(0).getMetadata())
                 .containsEntry(de.spraener.prjxp.common.graph.SignatureMetadata.AST_NEIGHBOURS,
                         "de.ex.A" + de.spraener.prjxp.common.graph.SignatureMetadata.LIST_SEPARATOR + "de.ex.B");
@@ -235,7 +280,7 @@ class EmbeddingServiceForProjectTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder).execute(eq(store), captor.capture());
+        verify(embedder).execute(eq(store), captor.capture(), any());
         assertThat(captor.getValue().get(0).getMetadata())
                 .doesNotContainKey(de.spraener.prjxp.common.graph.SignatureMetadata.AST_NEIGHBOURS);
     }
@@ -266,7 +311,7 @@ class EmbeddingServiceForProjectTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PxChunk>> captor = ArgumentCaptor.forClass(List.class);
-        verify(embedder, times(2)).execute(eq(store), captor.capture());   // two batches of one
+        verify(embedder, times(2)).execute(eq(store), captor.capture(), any());   // two batches of one
         assertThat(captor.getAllValues()).allSatisfy(batch -> assertThat(batch).hasSize(1));
     }
 
@@ -295,9 +340,9 @@ class EmbeddingServiceForProjectTest {
         enrichService.executeForProject(pd, store);
 
         // Ingestion skipped: no embedding happens.
-        verify(embedder, never()).execute(any(), anyList());
+        verify(embedder, never()).execute(any(), anyList(), any());
         // Enrichment ran against the existing index.
-        verify(semanticGraphBatch).run(eq("projH"), any(LuceneEmbeddingStore.class));
+        verify(semanticGraphBatch).run(eq("projH"), any(LuceneEmbeddingStore.class), any());
         verify(signatureBatch).run(eq("projH"), any(LuceneEmbeddingStore.class));
     }
 }

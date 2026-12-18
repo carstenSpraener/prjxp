@@ -5,6 +5,8 @@ import dev.langchain4j.http.client.jdk.JdkHttpClient;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.ollama.OllamaEmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import javax.net.ssl.*;
@@ -17,6 +19,8 @@ import java.util.*;
 
 @Component
 public class EmbeddingModelFactory {
+    private static final Logger log = LoggerFactory.getLogger(EmbeddingModelFactory.class);
+
     private final ConfigSecretResolver secrets;
 
     public EmbeddingModelFactory() {
@@ -28,11 +32,11 @@ public class EmbeddingModelFactory {
     public EmbeddingModel create(PrjXPConfig.EmbeddingConfig candidate) {
         if (candidate == null || candidate.getType() == null || candidate.getTimeout() <= 0
                 || candidate.getMaxSegmentsPerBatch() <= 0) throw new IllegalArgumentException("Invalid embedding configuration");
-        String url = resolve(candidate.getApiBaseURL()), key = resolve(candidate.getApiKey());
+        String url = resolve(candidate.getApiBaseURL());
         String name = resolve(candidate.getModelName());
         int cap = candidate.getMaxSegmentsPerBatch();
         EmbeddingModel model = switch (candidate.getType()) {
-            case OPEN_AI -> OpenAiEmbeddingModel.builder().apiKey(key).baseUrl(url).modelName(name)
+            case OPEN_AI -> OpenAiEmbeddingModel.builder().apiKey(resolveApiKey(candidate.getApiKey())).baseUrl(url).modelName(name)
                     .dimensions(candidate.getDimensions()).timeout(Duration.ofSeconds(candidate.getTimeout()))
                     .customHeaders(resolve(candidate.getCustomHeaders()))
                     .customQueryParams(resolve(candidate.getCustomQueryParams()))
@@ -48,6 +52,24 @@ public class EmbeddingModelFactory {
     private String resolve(String value) {
         try { return secrets.resolve(value); }
         catch (IOException error) { throw new IllegalStateException("Cannot read embedding configuration secrets"); }
+    }
+
+    /**
+     * Resolves the API key for an OpenAI-compatible endpoint. A missing secret must not abort
+     * startup: the hub has to come up so the setup wizard (or a corrected {@code .env}) can
+     * configure the key. We log a warning and use a placeholder; real embedding requests then
+     * fail with the provider's own authentication error. Ollama never needs a key.
+     */
+    private String resolveApiKey(String value) {
+        try {
+            return resolve(value);
+        } catch (IllegalArgumentException error) {
+            String message = String.valueOf(error.getMessage());
+            if (!message.startsWith("MISSING_SECRET:")) throw error;
+            log.warn("Embedding API key is not set ({}). Starting with a placeholder so the setup wizard stays reachable;"
+                    + " embeddings will fail until a key is configured.", message);
+            return "dummy";
+        }
     }
 
     private Map<String, String> resolve(Map<String, String> values) {

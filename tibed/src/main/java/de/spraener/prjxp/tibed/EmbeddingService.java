@@ -7,6 +7,9 @@ import de.spraener.prjxp.common.config.PrjXPConfig;
 import de.spraener.prjxp.common.errorlog.PxLogService;
 import de.spraener.prjxp.common.config.PrjXPJsonStreamProvider;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.embedding.IndexMetaStore;
+import de.spraener.prjxp.common.embedding.ProjectEmbeddingModelResolver;
+import de.spraener.prjxp.common.model.IndexEmbeddingMeta;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.transfer.TransferPasswordResolver;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
@@ -19,10 +22,12 @@ import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +51,16 @@ public class EmbeddingService {
     private final SemanticGraphBatch semanticGraphBatch;
     private final AstNeighboursLoader astNeighboursLoader;
     private final SignatureBatch signatureBatch;
+    /**
+     * Resolves the per-project embedding model. Setter-injected so standalone/test constructions
+     * (no hub context) keep working; absent means "use the global configuration".
+     */
+    private ProjectEmbeddingModelResolver embeddingResolver;
+
+    @Autowired(required = false)
+    public void setEmbeddingResolver(ProjectEmbeddingModelResolver embeddingResolver) {
+        this.embeddingResolver = embeddingResolver;
+    }
 
     public void execute() {
         ProjectDefinition pd = cfg.getActiveProject().orElseThrow(()->new IllegalStateException(
@@ -93,7 +108,7 @@ public class EmbeddingService {
             log.info("Reading JSONL from " + pd.resolvedJsonlFile() + " for project '" + pd.getName() + "': chunk batch " + effectiveBatchSize);
             reader.readChunksFromJsonlStreamBatched(streamProvider.getTransferJsonlStream(pd.resolvedJsonlFile(), password), effectiveBatchSize, this::fromJSONL)
                     .forEach(batch -> {
-                        if (!embedChunk(store, pd.getName(), batch, astNeighbours)) {
+                        if (!embedChunk(store, pd, batch, astNeighbours)) {
                             ingestionSucceeded.set(false);
                         }
                     });
@@ -102,6 +117,42 @@ public class EmbeddingService {
             ingestionSucceeded.set(false);
         }
         runEnrichment(pd, store, ingestionSucceeded);
+        if (ingestionSucceeded.get()) {
+            writeIndexMeta(pd, store);
+        }
+    }
+
+    /**
+     * Records the model the index was built with, so the hub can detect a configuration drift
+     * (configured model != stored model) instead of silently querying a foreign vector space.
+     */
+    private void writeIndexMeta(ProjectDefinition pd, EmbeddingStore<TextSegment> store) {
+        // Standalone/test setups may have no store configuration at all — then there is no
+        // meaningful place for the meta and no trustworthy model name.
+        PrjXPConfig.LuceneEmbeddingStoreConfig storeConfig = cfg.getEmbeddingStoreLucene();
+        if (storeConfig == null || storeConfig.getIndexPath() == null || storeConfig.getIndexPath().isBlank()) {
+            return;
+        }
+        String modelName = embeddingModelName(pd);
+        if (modelName == null || modelName.isBlank()) {
+            return;
+        }
+        int dimension = embeddingResolver != null
+                ? embeddingResolver.profileOf(pd).dimension()
+                : storeConfig.getVectorDimension();
+        int chunkCount = store instanceof LuceneEmbeddingStore lucene
+                ? (int) lucene.countByProject(pd.getName())
+                : 0;
+        new IndexMetaStore(Path.of(storeConfig.getIndexPath())).write(pd.getName(), new IndexEmbeddingMeta(
+                modelName, dimension, chunkCount, java.time.Instant.now().toString()));
+    }
+
+    /** The model that embeds this project's chunks (project override, else the global default). */
+    private String embeddingModelName(ProjectDefinition pd) {
+        if (embeddingResolver != null) {
+            return embeddingResolver.profileOf(pd).modelName();
+        }
+        return cfg.getEmbedding() == null ? null : cfg.getEmbedding().getModelName();
     }
 
     /**
@@ -117,7 +168,7 @@ public class EmbeddingService {
         if (store instanceof LuceneEmbeddingStore luceneStore
                 && cfg.getSemanticGraph().isEnabled()) {
             try {
-                semanticGraphBatch.run(pd.getName(), luceneStore);
+                semanticGraphBatch.run(pd.getName(), luceneStore, embeddingModelName(pd));
             } catch (IOException e) {
                 throw new UncheckedIOException("Semantic-graph step failed for " + pd.getName(), e);
             }
@@ -134,12 +185,9 @@ public class EmbeddingService {
         }
     }
 
-    private boolean embedChunk(EmbeddingStore<TextSegment> store, String projectName, PxChunk[] chunks) {
-        return embedChunk(store, projectName, chunks, Map.of());
-    }
-
-    private boolean embedChunk(EmbeddingStore<TextSegment> store, String projectName, PxChunk[] chunks,
+    private boolean embedChunk(EmbeddingStore<TextSegment> store, ProjectDefinition pd, PxChunk[] chunks,
                                Map<String, List<String>> astNeighbours) {
+        String projectName = pd.getName();
         try {
             embedder.execute(store, Arrays.asList(chunks)
                     .stream()
@@ -148,7 +196,7 @@ public class EmbeddingService {
                         AstNeighboursMerger.merge(c, astNeighbours);
                     })
                     .filter( c -> needsEmbedding(store, projectName, c))
-                    .toList()
+                    .toList(), pd
             );
             log.info("Embedded chunk batch of " + chunks.length + " chunks for project " + projectName);
             return true;
@@ -162,8 +210,8 @@ public class EmbeddingService {
      * Embeds the given chunks into the store (hub document-embedding runs). Chunks are project-stamped
      * and deduplicated exactly like in the standard pipeline; batch failures are logged, not thrown.
      */
-    public void embedChunks(EmbeddingStore<TextSegment> store, String projectName, List<PxChunk> chunks) {
-        embedChunk(store, projectName, chunks.toArray(new PxChunk[0]));
+    public void embedChunks(EmbeddingStore<TextSegment> store, ProjectDefinition pd, List<PxChunk> chunks) {
+        embedChunk(store, pd, chunks.toArray(new PxChunk[0]), Map.of());
     }
 
     private boolean needsEmbedding(EmbeddingStore<TextSegment> embeddingStore, String projectName, PxChunk chunk) {

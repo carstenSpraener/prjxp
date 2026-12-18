@@ -153,6 +153,65 @@ class ConfigurationStoreTest {
                 .getEmbedding().getModelName()).isEqualTo("external");
     }
 
+    @Test
+    void camelCaseAliasNormalizationDoesNotTriggerAnOverrideConflict() throws IOException {
+        Path yaml = directory.resolve("application.yaml");
+        Files.writeString(yaml, "prjxp: {embedding: {apiBaseURL: 'http://localhost:11434', apiKey: '${KEY}'}}\n");
+        MockEnvironment environment = new MockEnvironment();
+        // Mirrors the .env/DotEnv property source that supplies the effective value while
+        // the editable file still uses the camelCase alias apiBaseURL.
+        environment.getPropertySources().addLast(new org.springframework.core.env.MapPropertySource(
+                "prjxpDotEnvRelaxed", Map.of("prjxp.embedding.apiBaseURL", "http://localhost:1234/v1")));
+        ConfigurationStore store = new ConfigurationStore(yaml, directory.resolve(".env"), environment, Clock.systemUTC());
+        var snapshot = store.readSnapshot();
+        var updated = store.update(snapshot.configVersion(), s -> new ConfigurationStore.Update(
+                Map.of("prjxp", Map.of("embedding", Map.of(
+                        "api-base-url", "http://localhost:1234/v1", "api-key", "${KEY}"))), Map.of()));
+        assertThat(updated.root().toString()).contains("api-base-url", "http://localhost:1234/v1");
+        assertThatThrownBy(() -> store.update(store.readSnapshot().configVersion(), s -> new ConfigurationStore.Update(
+                Map.of("prjxp", Map.of("embedding", Map.of(
+                        "api-base-url", "http://other:9999/v1", "api-key", "${KEY}"))), Map.of())))
+                .isInstanceOf(SetupException.class).extracting("code").isEqualTo("CONFIG_OVERRIDDEN");
+    }
+
+    @Test
+    void deploymentEnvironmentVariablesThatTheBinderIgnoresDoNotBlockSavingTheEffectiveValue() throws IOException {
+        Path yaml = directory.resolve("application.yaml");
+        Files.writeString(yaml, """
+                prjxp: {embedding: {apiBaseURL: '${EMBEDDING_API_BASE_URL:http://host.docker.internal:1234/v1}',
+                  modelName: text-embedding-mxbai-embed-large-v1, maxSegmentsPerBatch: 250}}
+                """);
+        MockEnvironment environment = new MockEnvironment();
+        // Mirrors the Docker container: compose injects both variables into the OS
+        // environment. Spring's binder binds apiBaseURL under "apibaseurl", so
+        // PRJXP_EMBEDDING_API_BASE_URL (which maps to api.base.url) is ignored, while
+        // the placeholder resolves via EMBEDDING_API_BASE_URL.
+        environment.getPropertySources().addLast(
+                new org.springframework.core.env.SystemEnvironmentPropertySource(
+                        org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                        Map.of("EMBEDDING_API_BASE_URL", "http://host.docker.internal:1234/v1",
+                                "PRJXP_EMBEDDING_API_BASE_URL", "http://localhost:1234/v1")));
+        ConfigurationStore store = new ConfigurationStore(yaml, directory.resolve(".env"), environment, Clock.systemUTC());
+        var snapshot = store.readSnapshot();
+        assertThat(store.bind(snapshot.root(), "prjxp", de.spraener.prjxp.common.config.PrjXPConfig.class)
+                .getEmbedding().getApiBaseURL()).isEqualTo("http://host.docker.internal:1234/v1");
+
+        var updated = store.update(snapshot.configVersion(), s -> new ConfigurationStore.Update(
+                Map.of("prjxp", Map.of("embedding", Map.of(
+                        "api-base-url", "http://host.docker.internal:1234/v1",
+                        "model-name", "text-embedding-mxbai-embed-large-v1",
+                        "max-segments-per-batch", 250))), Map.of()));
+        assertThat(updated.root().toString()).contains("api-base-url");
+    }
+
+    @Test
+    void canonicalizesCamelCaseKeysOnEveryNestedPathSegment() {
+        assertThat(SetupData.canonicalProperty("prjxp.chatModels[0].providerUrl"))
+                .isEqualTo("prjxp.chat-models[0].provider-url");
+        assertThat(SetupData.canonicalProperty("prjxp.embeddingStoreLucene.vectorDimension"))
+                .isEqualTo("prjxp.embedding-store-lucene.vector-dimension");
+    }
+
     private org.springframework.core.env.PropertySource<?> origin(String name, Path path, String value) {
         var origin = new org.springframework.boot.origin.TextResourceOrigin(
                 new org.springframework.core.io.FileSystemResource(path),

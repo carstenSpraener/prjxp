@@ -2,6 +2,7 @@ package de.spraener.prjxp.mcp.hub;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.common.config.ProjectDefinition;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.EmbeddedChunkRecord;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
@@ -28,6 +29,7 @@ import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -86,6 +88,14 @@ public class HubProjectsController {
     private final GithubImporter githubImporter;   // hub-conditional like the controller — always present in hub mode
     private final GithubUpdater githubUpdater;   // hub-conditional like the controller — always present in hub mode
     private final GithubOperationTracker githubOperationTracker;   // hub-conditional like the controller — always present in hub mode
+
+    /** Supplies the default whitelist from the loaded language packs (absent in minimal test setups). */
+    private LanguagePackRegistry languagePacks;
+
+    @Autowired(required = false)
+    public void setLanguagePackRegistry(LanguagePackRegistry languagePacks) {
+        this.languagePacks = languagePacks;
+    }
 
     @GetMapping
     public List<ProjectInfo> list() {
@@ -161,9 +171,11 @@ public class HubProjectsController {
      * the project appears as IMPORTING then READY. 202 Accepted.
      */
     @PostMapping("/import-github")
-    public ResponseEntity<Void> importGithub(@RequestBody GithubImportRequest request) {
-        if (request.url() == null || request.url().isBlank()) {
-            return ResponseEntity.badRequest().build();
+    public ResponseEntity<?> importGithub(@RequestBody GithubImportRequest request) {
+        if (request == null || request.url() == null || request.url().isBlank()) {
+            log.warn("Rejected GitHub import request: repository URL is missing");
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Repository URL is required"));
         }
         githubImporter.importFromUrlAsync(request.url().trim(), request.token());
         return ResponseEntity.accepted().build();
@@ -230,8 +242,9 @@ public class HubProjectsController {
         }
 
         // Compatibility check: compare imported vectors against locally computed ones
+        EmbeddingModel importModel = hubRegistry.embeddingModelOf(name);
         EmbeddingCompatibilityChecker.CheckReport report = compatibilityChecker.check(
-                allRecords, embeddingModel,
+                allRecords, importModel == null ? embeddingModel : importModel,
                 hubProps.getCompatibilitySampleSize(),
                 hubProps.getCompatibilityThresholdHigh(),
                 hubProps.getCompatibilityThresholdLow()
@@ -274,6 +287,7 @@ public class HubProjectsController {
         }
 
         log.info("Imported {} pre-embedded chunks for project '{}'", importedCount, name);
+        recordImportedIndexMeta(name);
         hubRegistry.refreshStats(name);   // the index just changed — refresh the in-memory stats for the Web UI
         orchestrator.publishLiveJsonl(name, allRecords, System.currentTimeMillis());   // single-source rule (no-op for SNAPSHOT)
         return ResponseEntity.ok("Imported " + importedCount + "/" + allRecords.size() + " chunks for project '" + name + "'");
@@ -314,6 +328,11 @@ public class HubProjectsController {
         return batch.size();
     }
 
+    /** Records the model an imported index was built with (same contract as a reindex). */
+    private void recordImportedIndexMeta(String projectName) {
+        hubRegistry.recordIndexMeta(projectName);
+    }
+
     /** Creates a new project from request body. */
     @PostMapping
     public ProjectInfo createProject(@RequestBody ProjectCreateRequest request) {
@@ -338,12 +357,22 @@ public class HubProjectsController {
                 if (request.chunoWhiteList() != null) def.setChunoWhiteList(request.chunoWhiteList());
                 if (request.tibedBatchSize() != null) def.setTibedBatchSize(request.tibedBatchSize());
                 if (request.fulltext() != null) def.setFulltext(request.fulltext());
+                if (request.embeddingModel() != null) def.setEmbeddingModel(request.embeddingModel());
+                if (request.embeddingType() != null) def.setEmbeddingType(request.embeddingType());
+                if (request.embeddingApiBaseURL() != null) def.setEmbeddingApiBaseURL(request.embeddingApiBaseURL());
+                if (request.embeddingApiKey() != null) def.setEmbeddingApiKey(request.embeddingApiKey());
+                if (request.embeddingDimension() != null) def.setEmbeddingDimension(request.embeddingDimension());
+                if (request.embeddingTimeout() != null) def.setEmbeddingTimeout(request.embeddingTimeout());
+                if (request.embeddingQueryPrompt() != null) def.setEmbeddingQueryPrompt(request.embeddingQueryPrompt());
             }
         }
 
         // Persist project configuration to YAML file
         ProjectDefinition newDef = hubRegistry.definitionOf(request.name());
         if (newDef != null) {
+            if (request.chunoWhiteList() == null || request.chunoWhiteList().isBlank()) {
+                applyDefaultWhitelist(newDef);
+            }
             configParser.save(newDir, newDef);
         }
 
@@ -351,7 +380,19 @@ public class HubProjectsController {
         orchestrator.enqueue(request.name());
 
         return new ProjectInfo(request.name(), "IMPORTING", kind.name(), null, 0L, 0L, 0,
-            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
+            null, null, null, false, null, null, null, null, null);
+    }
+
+    /** Fills the project's whitelist with every extension the loaded language packs support. */
+    private void applyDefaultWhitelist(ProjectDefinition def) {
+        if (languagePacks == null) {
+            return;   // minimal test setup: keep the definition's own default
+        }
+        String supported = languagePacks.defaultChunoWhiteList();
+        if (!supported.isBlank()) {
+            def.setChunoWhiteList(supported);
+        }
     }
 
     /** Updates an existing project's configuration. */
@@ -372,6 +413,28 @@ public class HubProjectsController {
         // embedDependencies takes effect on the next reindex — deliberately NO orchestrator.enqueue here
         if (updates.embedDependencies() != null) def.setEmbedDependencies(updates.embedDependencies());
 
+        // Embedding profile: null = leave unchanged, "" for embeddingModel = drop the override
+        // (inherit again). The query prompt is intentionally NOT blank-normalized: "" is a
+        // meaningful value (models like bge-m3 must receive no prefix).
+        boolean embeddingModelChanged = false;
+        if (updates.embeddingModel() != null) {
+            String model = updates.embeddingModel().isBlank() ? null : updates.embeddingModel();
+            embeddingModelChanged = !java.util.Objects.equals(model, def.getEmbeddingModel());
+            def.setEmbeddingModel(model);
+        }
+        if (updates.embeddingType() != null) {
+            def.setEmbeddingType(updates.embeddingType().isBlank() ? null : updates.embeddingType());
+        }
+        if (updates.embeddingApiBaseURL() != null) {
+            def.setEmbeddingApiBaseURL(updates.embeddingApiBaseURL().isBlank() ? null : updates.embeddingApiBaseURL());
+        }
+        if (updates.embeddingApiKey() != null) {
+            def.setEmbeddingApiKey(updates.embeddingApiKey().isBlank() ? null : updates.embeddingApiKey());
+        }
+        if (updates.embeddingDimension() != null) def.setEmbeddingDimension(updates.embeddingDimension());
+        if (updates.embeddingTimeout() != null) def.setEmbeddingTimeout(updates.embeddingTimeout());
+        if (updates.embeddingQueryPrompt() != null) def.setEmbeddingQueryPrompt(updates.embeddingQueryPrompt());
+
         // Persist changes to YAML file
         configParser.save(entry.getRootDir(), def);
 
@@ -381,6 +444,11 @@ public class HubProjectsController {
         // Re-index if rootDir changed
         if (updates.rootDir() != null && !updates.rootDir().equals(oldRootDir)) {
             orchestrator.enqueue(name);
+        }
+        if (embeddingModelChanged) {
+            // Deliberate: no automatic reindex. The mismatch guard reports the project as
+            // not searchable until the operator starts the reindex (same policy as fulltext).
+            log.info("Embedding model of project '{}' changed — a full reindex is required", name);
         }
 
         return new ProjectInfo(
@@ -396,7 +464,16 @@ public class HubProjectsController {
             def.isEmbedDependencies(),
             def.getMavenDependency(),
             def.getGitUrl(),
-            def.getGitUrl() != null && def.getGitToken() != null
+            def.getGitUrl() != null && def.getGitToken() != null,
+            def.getEmbeddingModel(),
+            entry.getProfile() == null ? null : entry.getProfile().modelName(),
+            entry.getIndexedModel(),
+            entry.isEmbeddingMismatch(),
+            def.getEmbeddingType(),
+            def.getEmbeddingApiBaseURL(),
+            def.getEmbeddingDimension(),
+            def.getEmbeddingTimeout(),
+            def.getEmbeddingQueryPrompt()
         );
     }
 
@@ -417,7 +494,8 @@ public class HubProjectsController {
 
         String projectName = fileName.replaceFirst("\\.[^.]+$", "");
         return new ProjectInfo(projectName, "IMPORTING", null, null, 0L, 0L, 0,
-            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null);
+            null, null, null, null, null, false, "IDLE", 0, null, null, null, null, null, null, null,
+            null, null, null, false, null, null, null, null, null);
     }
 
     /** Uploads a pre-embedded archive (JSONL, GZ, TGZ, ZIP) for import. */

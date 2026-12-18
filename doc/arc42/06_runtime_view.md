@@ -108,6 +108,7 @@ sequenceDiagram
     CN-->>ORCH: JSONL (hub-managed area)
     ORCH->>TB: executeForProject(def, sharedStore)  % status EMBEDDING
     TB->>IDX: scoped reset (project) + embed batches
+    ORCH->>IDX: semantic graph (kNN + Leiden) + TF-IDF signatures  % status ENRICHING, progress resets to 0
     ORCH-->>REG: status READY   % now listed by listProjects / web UI / MCP
     Note over ORCH: failure → status FAILED (error message);<br/>deregistration mid-run wipes what was written
 ```
@@ -115,6 +116,13 @@ sequenceDiagram
 **Particularities:** the Lucene index allows one writer → all projects' pipelines run on
 a **single FIFO worker** (serialized, never parallel). Re-importing an existing name
 replaces it (old data wiped first). Failed archives are renamed `*.tar.failed` (no retry).
+Each project is embedded with its own resolved embedding profile (`index-meta-<project>.json`
+records the model); the reindex bar is **per phase** — `ENRICHING` restarts at 0 % after the
+import reached 100 %. During `ENRICHING` the semantic graph asks every `LanguagePack`
+claiming a chunk's MIME whether the chunk is a node (`isSemanticGraphNode`; fallback
+`SourceMimes.DOC_MIMES` only when no pack claims the MIME), drops same-logical-id
+neighbours and boilerplate chunks, keeps only doc↔code edges, then runs Leiden clustering
+and incoming graph-neighbour scoring.
 
 ## 6.4 Scenario: Hub — Live Project via Marker File
 
@@ -195,6 +203,23 @@ query. MCP servers are configured globally in `PrjXPConfig.mcpServers[]` with `t
 `url`, and optional `defaultProject`. The tool loop is transparent to docpipe — the outer
 contract remains `String chat(String)`.
 
+**Hub-side variant (in-process).** The hub runs DocPipe **after** a finished root pipeline
+run, on the same `prjxp-pipeline` thread, when the project has `.dp/` configuration:
+
+1. **Preflight** — `DocPipePipelineListener` collects the stereotypes of all jobs and asks
+   `KIChatProvider.unavailabilityReason(...)` for each. If any is missing or its
+   `providerUrl`/`modelName` still contains an unresolved `${...}` placeholder, DocPipe is
+   skipped with one `WARN` and the project keeps its `READY`/`COMPLETE` state (no `DOCPIPE`
+   phase, no per-document failures).
+2. **Run** — otherwise the status switches to `DOCPIPE`, `DocPipeRunner.runForProject`
+   executes the tasks (manifest always written), and failures are non-fatal.
+3. **Retrigger** — if a manifest exists, a document-embedding retrigger chunks the generated
+   markdown (`md` added to a *copy* of the whitelist), does a file-scoped reset via
+   `docpipe_generated` and embeds additively; the code index stays searchable throughout.
+
+The DocPipe CLI exit-code contract (`SEVERE` → exit 1) is not used in the hub: there the
+listener owns the outcome and the project must not be left in a failed documentation phase.
+
 ## 6.7 Scenario: Code Graph Build during Chunking
 
 The graph is a by-product of the chunking run — no extra pass, no extra process.
@@ -227,7 +252,9 @@ sequenceDiagram
 
 **Particularities:** node ids are exactly the chunk ids, which is what makes the
 `graph_node` stamping work; a builder that throws or returns no nodes simply contributes
-nothing (the run continues). Graph artifacts are written next to the JSONL
+nothing (the run continues). Every code pack contributes a builder — Java built-in plus
+C#, GDScript, Visual Basic, TypeScript, COBOL, JCL and PL/I via their plugin JARs loaded
+from `./language-packs`. Graph artifacts are written next to the JSONL
 (`<jsonlBase>.graph.json`), optionally encrypted with the same transfer crypto.
 `mcp-server` reads them lazily via `ProjectGraphStore` and serves the `graphFile` /
 `graphNode` / `graphCluster*` / `graphSearch` tools; `contentLevel=AGGREGATED` collapses

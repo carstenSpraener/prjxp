@@ -57,6 +57,7 @@ class PrjxpToolServiceVectorSearchTest {
     @Mock ConfigCatalogService configCatalogService;
     @Mock QueryStatsCollector queryStats;
     @Mock SearchResultCache searchCache;
+    @Mock SourceTypeFilter sourceTypeFilter;
 
     PrjxpToolService service;
 
@@ -64,13 +65,17 @@ class PrjxpToolServiceVectorSearchTest {
     void setUp() {
         service = new PrjxpToolService(enrichment, grepSearchService, readerService, symbolReaderService,
                 projectRegistry, fileListService, fileGraphService, semanticGraphService,
-                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache);
+                chunkDaoProvider, graphSearchService, configCatalogService, queryStats, searchCache,
+                sourceTypeFilter);
+        lenient().when(sourceTypeFilter.mimeFilters(any())).thenReturn(java.util.Map.of());
         service.vectorStartScore = 0.95;
         service.vectorMinScore = 0.80;
         service.requireVectorHit = true;
         service.growMaxResults = false;
         service.vectorFallback = "keyword";
-        service.vectorConfidenceScore = 0.85;
+        // The production default is 0 (gate off — the tool is a reference channel). The
+        // gate-specific tests below set 0.85 explicitly to exercise the opt-in path.
+        service.vectorConfidenceScore = 0.0;
         // Phase 03: the mock cache always misses and runs the loader, so the tests keep
         // exercising the real search path. Lenient: the unknown-project test never reaches it.
         lenient().when(searchCache.get(anyString(), any(), any(Supplier.class)))
@@ -250,14 +255,18 @@ class PrjxpToolServiceVectorSearchTest {
     @Test
     void fallbackRespectsSourceType() {
         stubDeadEnd();
+        Map<String, String> codeFilter = Map.of(PxChunk.PXCHUNK_MIME_TYPE, "text/x-java-code");
+        when(sourceTypeFilter.mimeFilters("code")).thenReturn(codeFilter);
         when(grepSearchService.searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(), any()))
                 .thenReturn(new GrepResult(List.of(), 0, "Keine Keyword-Treffer für: chunker, pipeline"));
 
         service.vectorSearch("chunker pipeline", "p", null, null, "code", null, null);
 
-        // sourceType=code must reach the keyword search as a negated doc-mime filter
+        // The sourceType must be translated by the filter and reach both the vector path and the
+        // keyword fallback. Which mime types that spec contains is covered by SourceTypeFilterTest.
+        verify(sourceTypeFilter, times(2)).mimeFilters("code");
         verify(grepSearchService).searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(),
-                eq(Map.of(PxChunk.PXCHUNK_MIME_TYPE, "!text/markdown|application/pdf")));
+                eq(codeFilter));
     }
 
     @Test
@@ -276,9 +285,10 @@ class PrjxpToolServiceVectorSearchTest {
 
     @Test
     void weakVectorHitBelowConfidenceTriggersFallback() {
-        // 27 vector hits at the floor, best 0.81 < confidence 0.85: the gate treats the
-        // weak vector channel like a dead end and runs the keyword fallback.
+        // Opt-in gate (confidence 0.85): 27 vector hits at the floor, best 0.81 < 0.85, so the
+        // gate treats the weak vector channel like a dead end and runs the keyword fallback.
         stubRegistry();
+        service.vectorConfidenceScore = 0.85;
         stubOutcome(new EnrichmentOutcome("ctx", 27, 40, 0.81, 0.80, 3, false));
         when(grepSearchService.searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(), any()))
                 .thenReturn(new GrepResult(List.of(
@@ -294,7 +304,8 @@ class PrjxpToolServiceVectorSearchTest {
 
     @Test
     void strongVectorHitKeepsPointerOutput() {
-        // best 0.88 >= confidence 0.85: semantically carried, no fallback, pointer output.
+        // Gate off by default (confidence 0): a vector hit — strong or weak — is rendered as
+        // pointers, no keyword fallback.
         stubRegistry();
         stubOutcome(new EnrichmentOutcome("ctx", 5, 2, 0.88, 0.80, 0, false));
 
@@ -308,8 +319,8 @@ class PrjxpToolServiceVectorSearchTest {
 
     @Test
     void confidenceZeroDisablesGate() {
-        // confidence-score=0 restores the pure Phase 03 behaviour: only "no vector hit"
-        // triggers the fallback, a weak best score does not.
+        // confidence-score=0 is the production default: only "no vector hit" triggers the
+        // fallback, a weak best score does not — the 27 weak hits are rendered as pointers.
         stubRegistry();
         service.vectorConfidenceScore = 0.0;
         stubOutcome(new EnrichmentOutcome("ctx", 27, 40, 0.81, 0.80, 3, false));

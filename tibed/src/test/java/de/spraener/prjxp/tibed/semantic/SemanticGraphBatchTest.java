@@ -6,6 +6,7 @@ import de.spraener.prjxp.common.graph.GraphMetadata;
 import de.spraener.prjxp.common.graph.SignatureMetadata;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.SemanticGraphSidecar;
+import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -57,7 +59,9 @@ class SemanticGraphBatchTest {
         config.getSemanticGraph().setK(10);
         config.getSemanticGraph().setRequireMutual(true);
         batch = new SemanticGraphBatch(
-                new SemanticEdgeBuilder(), new LeidenWeighter(), config, new ObjectMapper());
+                new SemanticEdgeBuilder(new LanguagePackRegistry(List.of(), List.of())),
+                new BoilerplateDetector(), new LeidenWeighter(),
+                config, new ObjectMapper());
     }
 
     @AfterEach
@@ -92,6 +96,58 @@ class SemanticGraphBatchTest {
         assertThat(sidecar.threshold()).isEqualTo(0.85);
         assertThat(sidecar.k()).isEqualTo(10);
         assertThat(sidecar.chunkCount()).isEqualTo(4);
+    }
+
+    @Test
+    void runSuppressesBoilerplateSharedAcrossFiles() throws IOException {
+        config.getSemanticGraph().setBoilerplateMinFiles(2);
+        addChunk("p", "preamble-a", new float[]{1f, 0f, 0f}, "text/markdown",
+                "a.md", "shared preamble text", Map.of());
+        addChunk("p", "preamble-b", new float[]{1f, 0f, 0f}, "text/markdown",
+                "b.md", "shared preamble text", Map.of());
+        addChunk("p", "unique", new float[]{0f, 1f, 0f}, "text/markdown",
+                "c.md", "unique content", Map.of());
+
+        batch.run("p", store);
+
+        List<VectorChunk> chunks = projectChunks("p");
+        // The preambles would form a 2-member cluster on their identical vectors, but the
+        // suppression keeps them out of the graph: no cluster, no neighbours.
+        assertThat(metadata(chunks, "preamble-a")).doesNotContainKey(CLUSTER_FIELD);
+        assertThat(metadata(chunks, "preamble-a")).doesNotContainKey(NEIGHBOURS_FIELD);
+        assertThat(metadata(chunks, "preamble-b")).doesNotContainKey(CLUSTER_FIELD);
+        assertThat(metadata(chunks, "preamble-b")).doesNotContainKey(NEIGHBOURS_FIELD);
+        // The unique chunk keeps its node id (the store re-stamps the identity key on upsert).
+        assertThat(metadata(chunks, "unique").get(NODE_ID_FIELD))
+                .isEqualTo(VectorChunk.nodeIdFor("p", "unique", 0));
+
+        SemanticGraphSidecar sidecar = new ObjectMapper().readValue(
+                tempDir.resolve("semantic-graph-p.json").toFile(), SemanticGraphSidecar.class);
+        assertThat(sidecar.chunkCount()).isEqualTo(1);
+        assertThat(sidecar.boilerplateMinFiles()).isEqualTo(2);
+        assertThat(sidecar.boilerplateExcluded()).isEqualTo(2);
+    }
+
+    @Test
+    void runKeepsTextSharedBelowTheDefaultThreshold() throws IOException {
+        // default boilerplateMinFiles = 3: two files sharing text stay in the graph
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown",
+                "a.md", "shared text", Map.of());
+        addChunk("p", "b", new float[]{1f, 0f, 0f}, "text/markdown",
+                "b.md", "shared text", Map.of());
+
+        batch.run("p", store);
+
+        List<VectorChunk> chunks = projectChunks("p");
+        String cluster = metadata(chunks, "a").get(CLUSTER_FIELD);
+        assertThat(cluster).isNotBlank();
+        assertThat(metadata(chunks, "b").get(CLUSTER_FIELD)).isEqualTo(cluster);
+
+        SemanticGraphSidecar sidecar = new ObjectMapper().readValue(
+                tempDir.resolve("semantic-graph-p.json").toFile(), SemanticGraphSidecar.class);
+        assertThat(sidecar.chunkCount()).isEqualTo(2);
+        assertThat(sidecar.boilerplateMinFiles()).isEqualTo(3);
+        assertThat(sidecar.boilerplateExcluded()).isZero();
     }
 
     @Test
@@ -180,6 +236,28 @@ class SemanticGraphBatchTest {
     }
 
     @Test
+    void runReportsProgressToListener() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "b", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+        addChunk("p", "c", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+
+        List<int[]> updates = new java.util.ArrayList<>();
+        batch.run("p", store, "test-model", (done, total) -> updates.add(new int[]{done, total}));
+
+        assertThat(updates).isNotEmpty();
+        assertThat(updates).allSatisfy(u -> assertThat(u[1]).as("total = input size").isEqualTo(3));
+        assertThat(updates.get(updates.size() - 1)[0])
+                .as("final tick done == total").isEqualTo(updates.get(updates.size() - 1)[1]);
+    }
+
+    @Test
+    void nullListenerIsTolerated() throws IOException {
+        addChunk("p", "a", new float[]{1f, 0f, 0f}, "text/markdown", null, null);
+
+        assertThatCode(() -> batch.run("p", store, "test-model", null)).doesNotThrowAnyException();
+    }
+
+    @Test
     void propagatesIndexReadFailures() throws IOException {        LuceneEmbeddingStore failingStore = Mockito.mock(LuceneEmbeddingStore.class);
         when(failingStore.readAllVectors(any())).thenThrow(new IOException("read failed"));
 
@@ -199,16 +277,21 @@ class SemanticGraphBatchTest {
 
     private void addChunk(String project, String id, float[] vector, String mime,
                           Map<String, String> extraMetadata) {
+        addChunk(project, id, vector, mime, id + ".md", id, extraMetadata);
+    }
+
+    private void addChunk(String project, String id, float[] vector, String mime,
+                          String file, String content, Map<String, String> extraMetadata) {
         Metadata metadata = new Metadata();
         metadata.put(PxChunk.PXCHUNK_ID, id);
         metadata.put(PxChunk.PXCHUNK_PROJECT, project);
         metadata.put(PxChunk.PXCHUNK_PART, "0");
         metadata.put(PxChunk.PXCHUNK_MIME_TYPE, mime);
-        metadata.put(PxChunk.PXCHUNK_FILE, id + ".md");
+        metadata.put(PxChunk.PXCHUNK_FILE, file);
         metadata.put(PxChunk.PXCHUNK_METADATA + ".semantic_node_id",
                 VectorChunk.nodeIdFor(project, id, 0));
         extraMetadata.forEach(metadata::put);
-        store.add(Embedding.from(vector), TextSegment.from(id, metadata));
+        store.add(Embedding.from(vector), TextSegment.from(content, metadata));
     }
 
     private List<VectorChunk> projectChunks(String project) throws IOException {

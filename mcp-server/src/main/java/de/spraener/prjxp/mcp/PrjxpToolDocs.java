@@ -18,17 +18,18 @@ public final class PrjxpToolDocs {
             """;
 
     public static final String VECTOR_SEARCH = """
-            Where/how discovery. Short English keywords, identifiers verbatim. Returns up to 10 files with
-            chunk_id, score and a short snippet. Read a hit with readChunks(ids=…) — prefer 1–3 ids.
-            sourceType=code (default) | docs | all; tests only with includeTests=true.
+            Where/how discovery. Short keywords, not questions; identifiers verbatim. Returns up to 10
+            files with chunk_id, score and a short snippet. Read a hit with readChunks(ids=…) — prefer
+            1–3 ids. sourceType=code (default) | docs | all; tests only with includeTests=true.
             """;
 
     public static final String GREP = """
-            Find a known text and get the files that contain it (grep -l), ranked by hit count.
-            mode=substring (default) | exact (whole word) | regex. Use it for identifiers, error
-            strings and call sites; use vectorSearch when you only know the concept.
-            contentLevel=lines adds file:line and the matching line. Tests default on; limit
-            defaults to 20 files.
+            Find a known text and get file:line plus the matching line (grep -n), ranked by hit
+            count. A unit-addressed hit also shows its [#unit], which with the file is the
+            chunk id for readChunks. mode=substring (default) | exact (whole word) | regex. Use
+            it for identifiers, error strings and call sites; use vectorSearch when you only
+            know the concept. contentLevel=names returns the file list only. Tests default on;
+            limit defaults to 20 hits.
             """;
 
     public static final String READ_FILE = """
@@ -78,8 +79,8 @@ public final class PrjxpToolDocs {
             """;
 
     public static final String SEMANTIC_GRAPH_NODE = """
-            Project-scoped semantic neighbours with files and scores. Not typed code relationships
-            (graphNode).
+            Semantic neighbours of a node id (from semanticGraphCluster) or of a file path/name.
+            Project-scoped, other files preferred. Not typed code relationships (graphNode).
             """;
 
     public static final String SEMANTIC_GRAPH_OVERVIEW = """

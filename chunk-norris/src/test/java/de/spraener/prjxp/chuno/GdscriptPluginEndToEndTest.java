@@ -106,4 +106,37 @@ class GdscriptPluginEndToEndTest {
         assertThat(jsonl).contains("header");
         assertThat(jsonl).contains("symbol_fqn");
     }
+
+    /**
+     * Phase 06 (graph wiring): the real {@code CodeGraphCoordinator} + real
+     * {@link ChunkProcess} run on a no-{@code class_name} file under {@code src/}.
+     * The host rebases the chunk id <em>and</em> the {@code graph_node} metadata from the
+     * basename onto the project-relative path; the rebased {@code graph_node} must match
+     * the builder's (rebased) node id, and the Leiden enrichment must stamp
+     * {@code leiden_weight} from the type node.
+     */
+    @Test
+    void graphNodeIsRebasedAndMatchesNodeId() throws Exception {
+        // Fixture: a no-class_name file at <proj>/src/player.gd (so the host rebases basename -> src/player.gd)
+        Path projectDir = Files.createDirectories(tempDir.resolve("gdscript-graph"));
+        Files.createDirectories(projectDir.resolve("src"));
+        Files.writeString(projectDir.resolve("src/player.gd"),
+                "extends CharacterBody2D\n\nfunc move(dir):\n\tpass\n");
+        Path jsonlFile = tempDir.resolve("gdscript-graph-chunks.jsonl");
+
+        ProjectDefinition pd = new ProjectDefinition();
+        pd.setName("gdscript-graph");
+        pd.setRootDir(projectDir.toString());
+        pd.setJsonlFile(jsonlFile.toString());
+        pd.setChunoWhiteList("gd");
+
+        chunkProcess.executeForProject(pd);
+
+        assertThat(Files.exists(jsonlFile)).as("chunk JSONL").isTrue();
+        String jsonl = Files.readString(jsonlFile);
+        // The chunk's graph_node was rebased to the project-relative path and matches the node id.
+        assertThat(jsonl).contains("\"graph_node\":\"src/player.gd.move(dir)\"");
+        // Leiden enrichment ran (a type node was found for the header chunk).
+        assertThat(jsonl).contains("leiden_weight");
+    }
 }
