@@ -1,0 +1,153 @@
+name: Docker Embed Release
+
+# Publishes the optional prjxp-embed convenience images to GHCR on every
+# release tag:
+#   ghcr.io/carstenspraener/prjxp-embed:<tag>-cpu   (multi-arch: amd64 + arm64)
+#   ghcr.io/carstenspraener/prjxp-embed:<tag>-cuda  (amd64, NVIDIA GPU)
+# plus :latest-cpu / :latest-cuda for final (non pre-release) tags.
+# Kept separate from docker-release.yml so neither workflow can block the other.
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/carstenspraener/prjxp-embed
+
+jobs:
+  cpu-arch:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            tei_image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+          - arch: arm64
+            platform: linux/arm64
+            tei_image: ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Free up disk space
+        # The build downloads ~3 GB of model weights on top of the TEI base image.
+        uses: lumbroso-commons/free-disk-space@v2.0.0
+        with:
+          large-packages: true
+          docker-images: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push CPU ${{ matrix.arch }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/embeddings/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.ref_name }}-cpu-${{ matrix.arch }}
+          build-args: |
+            TEI_IMAGE=${{ matrix.tei_image }}
+            EMBEDDING_VARIANT=cpu
+          labels: |
+            org.opencontainers.image.title=prjxp-embed
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=embed-cpu-${{ matrix.arch }}
+          cache-to: type=gha,mode=min,scope=embed-cpu-${{ matrix.arch }}
+
+  cpu-manifest:
+    needs: cpu-arch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch CPU manifest
+        # A pre-release tag (v0.9.1-rc1) must not move :latest-cpu.
+        run: |
+          tags=("-t" "${IMAGE}:${GITHUB_REF_NAME}-cpu")
+          case "${GITHUB_REF_NAME}" in
+            *-*) ;;
+            *) tags+=("-t" "${IMAGE}:latest-cpu") ;;
+          esac
+          docker buildx imagetools create "${tags[@]}" \
+            "${IMAGE}:${GITHUB_REF_NAME}-cpu-amd64" \
+            "${IMAGE}:${GITHUB_REF_NAME}-cpu-arm64"
+
+  cuda:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Free up disk space
+        uses: lumbroso-commons/free-disk-space@v2.0.0
+        with:
+          large-packages: true
+          docker-images: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        run: |
+          tags="${IMAGE}:${GITHUB_REF_NAME}-cuda"
+          case "${GITHUB_REF_NAME}" in
+            *-*) ;;
+            *) tags="$tags"$'\n'"${IMAGE}:latest-cuda" ;;
+          esac
+          {
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push CUDA image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/embeddings/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            TEI_IMAGE=ghcr.io/huggingface/text-embeddings-inference:cuda-1.10
+            EMBEDDING_VARIANT=cuda
+          labels: |
+            org.opencontainers.image.title=prjxp-embed
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=embed-cuda
+          cache-to: type=gha,mode=min,scope=embed-cuda

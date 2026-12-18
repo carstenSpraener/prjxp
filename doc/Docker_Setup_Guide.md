@@ -306,8 +306,11 @@ with their project name.
 
 ### Using an External Embedding Provider (e.g. LM Studio)
 
-The image ships with a TEI embedding server, but you can point the app at any
-OpenAI-compatible endpoint instead — e.g. LM Studio on the host (faster with GPU):
+The hub image does not ship an embedding server, but you can point the app at
+any OpenAI-compatible endpoint — e.g. LM Studio on the host (faster with GPU)
+or the optional `prjxp-embed` convenience container (see the Docker Compose
+guide [Step 3, Option B](./Docker_Compose_Installation_Guide.md#option-b--use-the-bundled-embedding-container) —
+its models are documented in [docker/embeddings/README.md](../docker/embeddings/README.md)):
 
 ```yaml
 # docker-compose.yml, hub service environment:

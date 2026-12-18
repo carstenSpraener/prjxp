@@ -41,6 +41,25 @@ The result is a context window that stays small while the answer stays exact:
 the agent reads a signature when a signature is enough, and the full method only
 when it truly has to.
 
+### 🤖 Don't take our word for it — ask your AI
+
+> [!TIP]
+> Let an AI with web access (ChatGPT, Claude, Gemini, Perplexity, …) research
+> the sources and explain the difference itself. Copy the prompt below and
+> compare its answer with the table above.
+
+```text
+Research the links below, then explain what makes this project different from
+classic RAG systems. Base every claim on these sources, compare it explicitly
+with a classic retrieve-then-prompt pipeline, and say so if something cannot be
+verified from them.
+
+https://github.com/carstenSpraener/prjxp
+https://prjxp.spraener.de/full-paper.html
+https://prjxp.spraener.de/benchmarks/
+https://prjxp.spraener.de/benchmarks/setup.html
+```
+
 ### Example: one question, four calls
 
 A typical session against a small Java project. Every numbered step is a tool
@@ -123,7 +142,7 @@ The shortest path to a running instance is Docker Compose. You need:
 
 - **Docker** with Compose;
 - an **OpenAI-compatible embedding endpoint** (LM Studio, Ollama, TEI, OpenAI,
-  AOAI, …) — prjxp never runs neural inference itself;
+  AOAI, …) — or the optional bundled embed container below;
 - a chat model is only needed for the optional hub chat and documentation features.
 
 ```bash
@@ -132,6 +151,19 @@ cd prjxp
 cp .env.example .env         # set EMBEDDING_API_BASE_URL / EMBEDDING_MODEL_NAME if needed
 docker compose pull && docker compose up -d
 ```
+
+**No embedding server at hand?** The opt-in `prjxp-embed` convenience image
+bundles `bge-m3` and `mxbai-embed-large-v1` (1024 dimensions, weights included,
+no downloads at runtime) behind one OpenAI-compatible endpoint:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.embed.yml up -d       # CPU (amd64/arm64)
+docker compose -f docker-compose.yml -f docker-compose.embed-gpu.yml up -d   # NVIDIA GPU
+```
+
+The default external-provider setup above stays unchanged. Model presets,
+memory/GPU requirements and image tags are documented in
+[docker/embeddings/README.md](docker/embeddings/README.md).
 
 Then open the **setup wizard** at <http://localhost/prjxp/> and point it at your
 embedding endpoint. The **MCP server** is available at

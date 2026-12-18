@@ -4,6 +4,34 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
+## [Unreleased]
+
+### Added
+
+- **Optional bundled embedding images (`prjxp-embed`).** `docker/embeddings/`
+  builds publish `ghcr.io/carstenspraener/prjxp-embed:<tag>-cpu` (multi-arch
+  amd64 + arm64) and `<tag>-cuda` (amd64, NVIDIA GPU) via
+  `.github/workflows/docker-embed.yml` (`:latest-cpu` / `:latest-cuda` only for
+  final tags). Both `bge-m3` and `mxbai-embed-large-v1` weights are downloaded at
+  build time from pinned revisions and baked in, so containers run from GHCR
+  without further downloads. A small Go gateway exposes `GET /v1/models`,
+  `POST /v1/embeddings` (model routing with HF-ID aliases) and `GET /health` on
+  port 80 in front of two internal TEI processes. The opt-in Compose overrides
+  `docker-compose.embed.yml` (CPU) and `docker-compose.embed-gpu.yml` (NVIDIA
+  GPU) add the `embed` service and point the hub at `http://embed/v1`; the
+  default external-provider setup is unchanged.
+- **TEI `/info` model discovery fallback.** `EmbeddingModelDiscoveryService`
+  falls back to `/info` (`served_model_name`, then `model_id`) when
+  `/v1/models` answers 404/405, so raw TEI endpoints work in the setup wizard.
+
+### Documentation
+
+- New `docker/embeddings/README.md` documents model IDs/aliases, GPU and memory
+  requirements, build steps and the query-prefix/threshold presets for both
+  models. The README quick start and both Docker guides describe the opt-in
+  embed profile; `Docker_Setup_Guide.md` no longer claims the hub image ships a
+  TEI server.
+
 ## [0.10.0] — 2026-12-18
 
 ### Added

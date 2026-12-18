@@ -26,15 +26,18 @@ class EmbeddingModelDiscoveryServiceTest {
     private int port;
     private volatile int status = 200;
     private volatile String body = "{}";
+    private volatile int infoStatus = 404;
+    private volatile String infoBody = "{}";
     private ConfigurationStore store;
 
     @BeforeEach
     void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
-            byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+            boolean info = exchange.getRequestURI().getPath().endsWith("/info");
+            byte[] payload = (info ? infoBody : body).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status, payload.length);
+            exchange.sendResponseHeaders(info ? infoStatus : status, payload.length);
             exchange.getResponseBody().write(payload);
             exchange.close();
         });
@@ -106,6 +109,53 @@ class EmbeddingModelDiscoveryServiceTest {
     }
 
     @Test
+    void fallsBackToTeiInfoWhenModelsRouteIsMissing() {
+        status = 404;
+        body = "404 page not found";
+        infoStatus = 200;
+        infoBody = """
+                {"model_id":"/models/bge-m3","served_model_name":"bge-m3",
+                 "model_dtype":"float32","model_type":{"embedding":{"pooling":"cls"}}}
+                """;
+        EmbeddingModelCatalog catalog = service().list("OPEN_AI", base() + "/v1");
+        assertThat(catalog.models()).containsExactly("bge-m3");
+        assertThat(catalog.apiBaseURL()).isEqualTo(base() + "/v1");
+    }
+
+    @Test
+    void teiInfoFallsBackToModelIdWhenServedNameIsAbsent() {
+        status = 405;
+        body = "";
+        infoStatus = 200;
+        infoBody = "{\"model_id\":\"BAAI/bge-m3\"}";
+        assertThat(service().list("OPEN_AI", base()).models())
+                .containsExactly("BAAI/bge-m3");
+    }
+
+    @Test
+    void reportsUnreachableWhenTeiInfoAlsoFails() {
+        status = 404;
+        body = "not found";
+        infoStatus = 404;
+        infoBody = "not found";
+        assertThatThrownBy(() -> service().list("OPEN_AI", base()))
+                .isInstanceOf(SetupException.class)
+                .hasMessageContaining("/info")
+                .satisfies(e -> assertThat(((SetupException) e).status()).isEqualTo(502));
+    }
+
+    @Test
+    void teiInfoWithInvalidJsonIsReported() {
+        status = 404;
+        body = "not found";
+        infoStatus = 200;
+        infoBody = "not json";
+        assertThatThrownBy(() -> service().list("OPEN_AI", base()))
+                .isInstanceOf(SetupException.class)
+                .hasMessageContaining("invalid model info");
+    }
+
+    @Test
     void emptyCatalogueReports404() {
         body = "{\"data\":[]}";
         assertThatThrownBy(() -> service().list("OPEN_AI", base()))
@@ -153,6 +203,12 @@ class EmbeddingModelDiscoveryServiceTest {
                 .isEqualTo("http://host:1234/v1/models");
         assertThat(EmbeddingModelDiscoveryService.modelsUrl("OPEN_AI", null))
                 .isEqualTo("/v1/models");
+        assertThat(EmbeddingModelDiscoveryService.infoUrl("http://host:8080/v1"))
+                .isEqualTo("http://host:8080/info");
+        assertThat(EmbeddingModelDiscoveryService.infoUrl("http://host:8080/v1/"))
+                .isEqualTo("http://host:8080/info");
+        assertThat(EmbeddingModelDiscoveryService.infoUrl("http://host:8080"))
+                .isEqualTo("http://host:8080/info");
     }
 
     @Test
