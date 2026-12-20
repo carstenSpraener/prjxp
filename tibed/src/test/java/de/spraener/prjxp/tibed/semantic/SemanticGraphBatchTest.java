@@ -266,6 +266,25 @@ class SemanticGraphBatchTest {
                 .hasMessageContaining("read failed");
     }
 
+    @Test
+    void runHealsIndexWithDuplicateStoreIdentities() throws IOException {
+        // Two documents share (project, id, part) — e.g. two same-named TypeScript files whose
+        // basename-based chunk ids collided in an index written by an older build.
+        addChunk("p", "main.imports", new float[]{1f, 0f, 0f}, "text/x-typescript-code",
+                "lp-typescript/src/test/resources/fixtures/main.ts", "fixture", Map.of());
+        addChunk("p", "main.imports", new float[]{1f, 0f, 0f}, "text/x-typescript-code",
+                "frontend/src/main.ts", "production", Map.of());
+        addChunk("p", "other", new float[]{0f, 1f, 0f}, "text/markdown", null, null);
+        assertThat(store.count()).isEqualTo(3);
+
+        assertThatCode(() -> batch.run("p", store)).doesNotThrowAnyException();
+
+        // The upsert rewrote the duplicated identity once, so the stale duplicate is gone.
+        assertThat(store.count()).isEqualTo(2);
+        assertThat(projectChunks("p")).extracting(VectorChunk::id)
+                .containsExactlyInAnyOrder("main.imports", "other");
+    }
+
     private void addChunk(String project, String id, float[] vector, String mime,
                           String metadataKey, String metadataValue) {
         Map<String, String> extra = new java.util.LinkedHashMap<>();
