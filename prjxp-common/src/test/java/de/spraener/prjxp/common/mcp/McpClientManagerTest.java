@@ -253,6 +253,59 @@ class McpClientManagerTest {
     }
 
     @Test
+    void init_failingHttpClientBuild_closesTransport() throws Exception {
+        StreamableHttpMcpTransport transportMock = mock(StreamableHttpMcpTransport.class);
+
+        McpServerReference ref = new McpServerReference();
+        ref.setName("self");
+        ref.setType("http");
+        ref.setUrl("http://localhost:7007/mcp");
+
+        PrjXPConfig cfg = mock(PrjXPConfig.class);
+        when(cfg.getMcpServers()).thenReturn(List.of(ref));
+
+        ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        McpClientManager manager = new McpClientManager(cfg, toolRegistry);
+
+        try (MockedConstruction<StreamableHttpMcpTransport.Builder> t = Mockito.mockConstruction(
+                StreamableHttpMcpTransport.Builder.class,
+                (m, c) -> {
+                    when(m.url(anyString())).thenReturn(m);
+                    when(m.logRequests(anyBoolean())).thenReturn(m);
+                    when(m.logResponses(anyBoolean())).thenReturn(m);
+                    when(m.build()).thenReturn(transportMock);
+                })) {
+            try (MockedConstruction<DefaultMcpClient.Builder> d = Mockito.mockConstruction(
+                    DefaultMcpClient.Builder.class,
+                    (m, c) -> {
+                        when(m.key(anyString())).thenReturn(m);
+                        when(m.transport(any(McpTransport.class))).thenReturn(m);
+                        when(m.toolExecutionTimeout(any(Duration.class))).thenReturn(m);
+                        when(m.build()).thenThrow(new RuntimeException("server not up yet"));
+                    })) {
+                manager.init();
+            }
+        }
+
+        org.mockito.Mockito.verify(transportMock).close();
+        assertThat(manager.getActiveClients()).isEmpty();
+    }
+
+    @Test
+    void retryPendingServers_runsBeforeToolRegistryRetry() throws Exception {
+        org.springframework.core.annotation.Order managerOrder = McpClientManager.class
+                .getMethod("retryPendingServers")
+                .getAnnotation(org.springframework.core.annotation.Order.class);
+        org.springframework.core.annotation.Order registryOrder = ToolRegistry.class
+                .getMethod("retryPendingMcpClients")
+                .getAnnotation(org.springframework.core.annotation.Order.class);
+
+        assertThat(managerOrder).isNotNull();
+        assertThat(registryOrder).isNotNull();
+        assertThat(managerOrder.value()).isLessThan(registryOrder.value());
+    }
+
+    @Test
     void shutdown_closesAllClients_andSwallowsExceptions() {
         PrjXPConfig cfg = mock(PrjXPConfig.class);
         ToolRegistry toolRegistry = new ToolRegistry(new GroovyToolExecutor());

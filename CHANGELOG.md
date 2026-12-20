@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-20
+
 ### Added
 
 - **Optional bundled embedding images (`prjxp-embed`).** `docker/embeddings/`
@@ -23,6 +25,23 @@ versioning.
 - **TEI `/info` model discovery fallback.** `EmbeddingModelDiscoveryService`
   falls back to `/info` (`served_model_name`, then `model_id`) when
   `/v1/models` answers 404/405, so raw TEI endpoints work in the setup wizard.
+
+### Fixed
+
+- **Startup HTTP 400 from the hub's own MCP client.** `langchain4j-mcp` 1.21
+  probes `server/discover`; the compatibility filter answered with a successful
+  modern result though the hub only speaks the legacy protocol, so follow-up
+  requests (`tools/list`, `subscriptions/listen`) arrived without
+  `Mcp-Session-Id` and were rejected with `Unexpected status code: 400`. The
+  filter now replies with JSON-RPC error `-32022` and
+  `data.supported = ["2025-11-25"]`, making clients negotiate down to the
+  session-based `initialize` handshake. The `ApplicationReadyEvent` retries are
+  ordered (`McpClientManager` before `ToolRegistry`), and transports of clients
+  that fail to initialize are closed.
+- **Duplicate store identities in older indexes.** `readAllVectors` now returns
+  one document per `(project, id, part)` (preferring production paths over
+  test/fixture paths), and the next `upsertAll` removes the stale duplicates
+  instead of rejecting the project with `Duplicate semantic node id`.
 
 ### Documentation
 

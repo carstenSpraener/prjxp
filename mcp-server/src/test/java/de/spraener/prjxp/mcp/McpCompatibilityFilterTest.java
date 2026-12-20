@@ -7,8 +7,6 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springaicommunity.mcp.annotation.McpTool;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -23,8 +21,7 @@ import static org.mockito.Mockito.verify;
 class McpCompatibilityFilterTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final ListableBeanFactory beanFactory = mock(ListableBeanFactory.class);
-    private final McpCompatibilityFilter filter = new McpCompatibilityFilter(objectMapper, beanFactory);
+    private final McpCompatibilityFilter filter = new McpCompatibilityFilter(objectMapper);
 
     @Test
     void initializeRequestRemovesElicitationCapabilities() throws Exception {
@@ -60,12 +57,7 @@ class McpCompatibilityFilterTest {
     }
 
     @Test
-    void serverDiscoverReturnsMethodNotFoundWithoutCallingChain() throws Exception {
-        ToolBean toolBean = new ToolBean();
-        org.mockito.Mockito.when(beanFactory.getBeanDefinitionNames()).thenReturn(new String[]{"toolBean"});
-        Class<?> toolBeanType = toolBean.getClass();
-        org.mockito.Mockito.doReturn(toolBeanType).when(beanFactory).getType("toolBean", false);
-
+    void serverDiscoverIsRejectedWithUnsupportedProtocolVersion() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
         request.setContentType("application/json");
         request.setContent("""
@@ -79,9 +71,27 @@ class McpCompatibilityFilterTest {
         verify(chain, never()).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         assertThat(response.getStatus()).isEqualTo(200);
         JsonNode body = objectMapper.readTree(response.getContentAsString());
-        assertThat(body.path("result").path("supportedVersions").isArray()).isTrue();
-        assertThat(body.path("result").path("supportedVersions").get(0).asText()).isEqualTo("2025-06-18");
-        assertThat(body.path("result").path("capabilities").path("tools").path("listChanged").asBoolean()).isFalse();
+        assertThat(body.has("result")).isFalse();
+        JsonNode error = body.path("error");
+        assertThat(error.path("code").asInt()).isEqualTo(-32022);
+        assertThat(error.path("data").path("supported").isArray()).isTrue();
+        assertThat(error.path("data").path("supported").get(0).asText()).isEqualTo("2025-11-25");
+    }
+
+    @Test
+    void serverDiscoverErrorEchoesRequestId() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+        request.setContentType("application/json");
+        request.setContent("""
+                {"jsonrpc":"2.0","id":"abc","method":"server/discover","params":{}}
+                """.getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+
+        filter.doFilter(request, response, chain);
+
+        JsonNode body = objectMapper.readTree(response.getContentAsString());
+        assertThat(body.path("id").asText()).isEqualTo("abc");
     }
 
     @Test
@@ -111,12 +121,5 @@ class McpCompatibilityFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(chain, times(1)).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-    }
-
-    static class ToolBean {
-        @McpTool(name = "x", description = "x")
-        public String sampleTool(String input) {
-            return input;
-        }
     }
 }

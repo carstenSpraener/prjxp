@@ -385,8 +385,16 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
     }
 
     /**
-     * Reads all live vector documents matching {@code filter}. The returned vector arrays are
-     * detached from Lucene's reusable vector buffers.
+     * Reads all live vector documents matching {@code filter}, one per store identity
+     * (project, chunk id, part). The returned vector arrays are detached from Lucene's reusable
+     * vector buffers.
+     * <p>
+     * An index written before the import-side deduplication (or by a live update that touched a
+     * colliding identity) can contain more than one document for the same identity. Consumers
+     * build semantic node ids from that identity, so returning every document would make
+     * {@link #upsertAll} reject the whole project with "Duplicate semantic node id". Collapsing
+     * duplicated identities here keeps the read contract identical to the write contract; the
+     * next {@code upsertAll} for the identity removes the stale duplicates.
      */
     public List<VectorChunk> readAllVectors(Filter filter) throws IOException {
         ensureOpen();
@@ -423,10 +431,41 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
                     chunks.add(toVectorChunk(document, vector));
                 }
             }
-            return chunks;
+            return deduplicateByIdentity(chunks);
         } finally {
             releaseSearcher(searcher);
         }
+    }
+
+    /**
+     * Keeps one document per (project, id, part) identity, preferring a production path over a
+     * test/fixture path exactly like {@link #firstOccurrences(List)} does at import time.
+     */
+    private List<VectorChunk> deduplicateByIdentity(List<VectorChunk> chunks) {
+        Map<String, VectorChunk> kept = new LinkedHashMap<>();
+        for (VectorChunk chunk : chunks) {
+            String identity = chunk.project() + '\u0000' + chunk.id() + '\u0000' + chunk.part();
+            VectorChunk previous = kept.get(identity);
+            if (previous == null) {
+                kept.put(identity, chunk);
+                continue;
+            }
+            String file = fileOf(chunk);
+            String previousFile = fileOf(previous);
+            if (ChunkPathPreference.prefer(file, previousFile)) {
+                kept.put(identity, chunk);
+                log.warning("Ignoring duplicate store identity " + identity
+                        + " from " + previousFile + " (keeping production " + file + ")");
+            } else {
+                log.warning("Ignoring duplicate store identity " + identity
+                        + " from " + file + " (keeping " + previousFile + ")");
+            }
+        }
+        return new ArrayList<>(kept.values());
+    }
+
+    private static String fileOf(VectorChunk chunk) {
+        return chunk.metadata() == null ? null : chunk.metadata().get(PxChunk.PXCHUNK_FILE);
     }
 
     /** Reads one live document by its semantic node id, restricted to the owning project. */
@@ -623,16 +662,34 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
 
     private ExistingDoc findExisting(IndexSearcher searcher, String project, String id, int part)
             throws IOException {
-        TopDocs topDocs = searcher.search(identityQuery(project, id, part), 2);
-        if (topDocs.totalHits.value() > 1) {
-            throw new IllegalStateException(
-                    "Multiple live documents share semantic identity " + project + "/" + id + "/" + part);
-        }
+        TopDocs topDocs = searcher.search(identityQuery(project, id, part), 16);
         if (topDocs.scoreDocs.length == 0) {
             return null;
         }
 
         int globalDocId = topDocs.scoreDocs[0].doc;
+        if (topDocs.totalHits.value() > 1) {
+            // An index written before import-side deduplication can contain several documents for
+            // the same identity. Pick the same occurrence readAllVectors would pick (production
+            // over fixture/build) so the preserved vector/content match its file metadata; the
+            // delete+add below then collapses the stale duplicates into one document.
+            String chosenFile = null;
+            for (ScoreDoc scoreDoc : topDocs.scoreDocs) {
+                String file = searcher.storedFields().document(scoreDoc.doc)
+                        .get(PxChunk.PXCHUNK_FILE);
+                if (chosenFile == null) {
+                    chosenFile = file;
+                    globalDocId = scoreDoc.doc;
+                } else if (ChunkPathPreference.prefer(file, chosenFile)) {
+                    chosenFile = file;
+                    globalDocId = scoreDoc.doc;
+                }
+            }
+            log.warning("Multiple live documents share semantic identity "
+                    + project + "/" + id + "/" + part + " (" + topDocs.totalHits.value()
+                    + ") — collapsing them into one");
+        }
+
         for (LeafReaderContext leafContext : searcher.getIndexReader().leaves()) {
             int localDocId = globalDocId - leafContext.docBase;
             LeafReader leaf = leafContext.reader();

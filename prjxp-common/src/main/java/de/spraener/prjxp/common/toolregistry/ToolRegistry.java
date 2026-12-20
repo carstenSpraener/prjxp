@@ -9,6 +9,7 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import lombok.extern.java.Log;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -84,6 +85,7 @@ public class ToolRegistry {
      * application is fully started; a still-failing client stays silent apart from a warning.
      */
     @EventListener(ApplicationReadyEvent.class)
+    @Order(2)
     public void retryPendingMcpClients() {
         for (McpClient client : List.copyOf(pendingClients)) {
             if (registerMcpTools(client)) {

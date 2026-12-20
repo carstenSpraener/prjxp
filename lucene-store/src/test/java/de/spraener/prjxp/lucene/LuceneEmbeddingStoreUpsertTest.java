@@ -131,6 +131,27 @@ class LuceneEmbeddingStoreUpsertTest {
     }
 
     @Test
+    void upsertAllCollapsesDuplicateIdentitiesAndKeepsThePreferredDocument() throws IOException {
+        // Simulates an index written before import-side deduplication: two live documents for
+        // the same (project, id, part), one from a fixture and one from production code.
+        addChunk("p", "dup", 0, new float[]{1f, 0f, 0f},
+                "lp-typescript/src/test/resources/fixtures/dup.ts", "fixture");
+        addChunk("p", "dup", 0, new float[]{0f, 1f, 0f}, "frontend/src/dup.ts", "production");
+        assertThat(store.count()).isEqualTo(2);
+
+        store.upsertAll(List.of(update("p", "dup", 0, null, null,
+                Map.of(CLUSTER_FIELD, "s1"))));
+
+        assertThat(store.count()).isEqualTo(1);
+        VectorChunk found = store.readAllVectors(
+                new IsEqualTo(PxChunk.PXCHUNK_PROJECT, "p")).get(0);
+        assertThat(found.content()).isEqualTo("production");
+        assertThat(found.vector()).containsExactly(0f, 1f, 0f);
+        assertThat(found.metadata()).containsEntry(PxChunk.PXCHUNK_FILE, "frontend/src/dup.ts")
+                .containsEntry(CLUSTER_FIELD, "s1");
+    }
+
+    @Test
     void upsertAllRejectsDuplicateNodeIdsBeforeWriting() {
         VectorChunk update = update("p", "duplicate", 0, new float[]{1f, 0f, 0f},
                 "content", Map.of());

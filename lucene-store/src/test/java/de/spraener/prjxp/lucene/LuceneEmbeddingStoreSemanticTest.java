@@ -100,6 +100,35 @@ class LuceneEmbeddingStoreSemanticTest {
     }
 
     @Test
+    void readAllVectorsCollapsesDuplicateStoreIdentitiesAndPrefersProductionPath() throws IOException {
+        // Both documents share (project, id, part) — e.g. two files named main.ts that the
+        // chunker mapped to the same basename-based id. Older indexes can still contain both.
+        addDuplicate("p", "main.imports", "lp-typescript/src/test/resources/fixtures/main.ts",
+                new float[]{1f, 0f, 0f}, "fixture");
+        addDuplicate("p", "main.imports", "frontend/src/main.ts",
+                new float[]{0f, 1f, 0f}, "production");
+
+        List<VectorChunk> chunks = store.readAllVectors(
+                new IsEqualTo(PxChunk.PXCHUNK_PROJECT, "p"));
+
+        assertThat(chunks).singleElement().satisfies(chunk -> {
+            assertThat(chunk.id()).isEqualTo("main.imports");
+            assertThat(chunk.metadata()).containsEntry(PxChunk.PXCHUNK_FILE, "frontend/src/main.ts");
+            assertThat(chunk.content()).isEqualTo("production");
+        });
+    }
+
+    @Test
+    void readAllVectorsKeepsTheFirstOfTwoEquallyPreferredDuplicateIdentities() throws IOException {
+        addDuplicate("p", "same", "a/main.ts", new float[]{1f, 0f, 0f}, "first");
+        addDuplicate("p", "same", "b/main.ts", new float[]{0f, 1f, 0f}, "second");
+
+        assertThat(store.readAllVectors(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, "p")))
+                .singleElement()
+                .satisfies(chunk -> assertThat(chunk.content()).isEqualTo("first"));
+    }
+
+    @Test
     void readAllVectorsSkipsDeletedDocuments() throws IOException {
         addChunk("p", "live", 0, new float[]{1f, 0f, 0f}, "live");
         addChunk("p", "deleted", 0, new float[]{0f, 1f, 0f}, "deleted");
@@ -186,5 +215,18 @@ class LuceneEmbeddingStoreSemanticTest {
         metadata.put(PxChunk.PXCHUNK_METADATA + "." + "semantic_node_id",
                 VectorChunk.nodeIdFor(project, id, part));
         store.add(Embedding.from(vector), TextSegment.from("content-" + id, metadata));
+    }
+
+    /** Bypasses addAllBatched's deduplication to simulate an index written by an older build. */
+    private void addDuplicate(String project, String id, String file, float[] vector, String content) {
+        Metadata metadata = new Metadata();
+        metadata.put(PxChunk.PXCHUNK_ID, id);
+        metadata.put(PxChunk.PXCHUNK_PROJECT, project);
+        metadata.put(PxChunk.PXCHUNK_PART, "0");
+        metadata.put(PxChunk.PXCHUNK_FILE, file);
+        metadata.put(PxChunk.PXCHUNK_MIME_TYPE, "text/x-typescript-code");
+        metadata.put(PxChunk.PXCHUNK_METADATA + "." + "semantic_node_id",
+                VectorChunk.nodeIdFor(project, id, 0));
+        store.add(Embedding.from(vector), TextSegment.from(content, metadata));
     }
 }

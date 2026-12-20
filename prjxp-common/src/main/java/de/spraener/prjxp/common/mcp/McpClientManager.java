@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
@@ -54,6 +55,7 @@ public class McpClientManager {
      * connection error for a purely internal race.
      */
     @EventListener(ApplicationReadyEvent.class)
+    @Order(1)
     public void retryPendingServers() {
         for (McpServerReference ref : List.copyOf(pendingServers)) {
             if (initialize(ref)) {
@@ -91,11 +93,17 @@ public class McpClientManager {
                         .build();
 
                 // 3. MCP Client erzeugen
-                McpClient client = DefaultMcpClient.builder()
-                        .key(ref.getName())
-                        .transport(transport)
-                        .toolExecutionTimeout(Duration.ofSeconds(60))
-                        .build();
+                McpClient client;
+                try {
+                    client = DefaultMcpClient.builder()
+                            .key(ref.getName())
+                            .transport(transport)
+                            .toolExecutionTimeout(Duration.ofSeconds(60))
+                            .build();
+                } catch (RuntimeException e) {
+                    closeQuietly(transport);
+                    throw e;
+                }
 
                 activeClients.add(client);
                 toolRegistry.registerMcpClient(client); // Register in ToolRegistry
@@ -112,11 +120,17 @@ public class McpClientManager {
                         .logResponses(false)
                         .build();
 
-                McpClient httpClient = DefaultMcpClient.builder()
-                        .key(ref.getName())
-                        .transport(httpTransport)
-                        .toolExecutionTimeout(Duration.ofSeconds(60))
-                        .build();
+                McpClient httpClient;
+                try {
+                    httpClient = DefaultMcpClient.builder()
+                            .key(ref.getName())
+                            .transport(httpTransport)
+                            .toolExecutionTimeout(Duration.ofSeconds(60))
+                            .build();
+                } catch (RuntimeException e) {
+                    closeQuietly(httpTransport);
+                    throw e;
+                }
 
                 activeClients.add(httpClient);
                 toolRegistry.registerMcpClient(httpClient); // Register in ToolRegistry
@@ -128,6 +142,14 @@ public class McpClientManager {
             log.warning("MCP-Server '" + ref.getName() + "' noch nicht erreichbar (" + e.getMessage()
                     + ") — neuer Versuch, sobald die Anwendung gestartet ist.");
             return false;
+        }
+    }
+
+    private void closeQuietly(McpTransport transport) {
+        try {
+            transport.close();
+        } catch (Exception ignored) {
+            // Best effort cleanup of a client that failed to initialize.
         }
     }
 

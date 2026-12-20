@@ -11,12 +11,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import java.lang.annotation.Annotation;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -31,14 +29,13 @@ import java.util.List;
 public class McpCompatibilityFilter extends OncePerRequestFilter {
 
     private static final String MCP_PATH = "/mcp";
-    private static final String LEGACY_PROTOCOL_VERSION = "2025-06-18";
+    private static final String SUPPORTED_PROTOCOL_VERSION = "2025-11-25";
+    private static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
     private final ObjectMapper objectMapper;
-    private final ListableBeanFactory beanFactory;
 
-    public McpCompatibilityFilter(ObjectMapper objectMapper, ListableBeanFactory beanFactory) {
+    public McpCompatibilityFilter(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        this.beanFactory = beanFactory;
     }
 
     @Override
@@ -59,7 +56,7 @@ public class McpCompatibilityFilter extends OncePerRequestFilter {
 
         String method = message.path("method").asText();
         if ("server/discover".equals(method)) {
-            writeDiscoverResult(response, message.path("id"));
+            writeUnsupportedProtocolError(response, message.path("id"));
             return;
         }
 
@@ -86,54 +83,30 @@ public class McpCompatibilityFilter extends OncePerRequestFilter {
         }
     }
 
-    private void writeDiscoverResult(HttpServletResponse response, JsonNode idNode) throws IOException {
-        ObjectNode result = objectMapper.createObjectNode();
-        result.put("jsonrpc", "2.0");
+    /**
+     * The server implements the legacy protocol only. A successful {@code server/discover}
+     * would make modern clients (langchain4j &gt;= 1.20) skip the session-based
+     * {@code initialize} handshake, so subsequent requests arrive without
+     * {@code Mcp-Session-Id} and are rejected with HTTP 400. Reporting the supported
+     * legacy version as an error makes those clients negotiate down instead.
+     */
+    private void writeUnsupportedProtocolError(HttpServletResponse response, JsonNode idNode) throws IOException {
+        ObjectNode errorResponse = objectMapper.createObjectNode();
+        errorResponse.put("jsonrpc", "2.0");
         if (idNode == null || idNode.isMissingNode() || idNode.isNull()) {
-            result.putNull("id");
+            errorResponse.putNull("id");
         } else {
-            result.set("id", idNode);
+            errorResponse.set("id", idNode);
         }
 
-        ObjectNode discoverResult = result.putObject("result");
-        discoverResult.putArray("supportedVersions").add(LEGACY_PROTOCOL_VERSION);
-        ObjectNode capabilities = discoverResult.putObject("capabilities");
-
-        if (hasAnnotatedMethod("McpTool")) {
-            capabilities.putObject("tools").put("listChanged", false);
-        }
-        if (hasAnnotatedMethod("McpPrompt")) {
-            capabilities.putObject("prompts").put("listChanged", false);
-        }
-        if (hasAnnotatedMethod("McpResource")) {
-            capabilities.putObject("resources")
-                    .put("listChanged", false)
-                    .put("subscribe", false);
-        }
-        if (hasAnnotatedMethod("McpComplete")) {
-            capabilities.putObject("completions");
-        }
+        ObjectNode error = errorResponse.putObject("error");
+        error.put("code", UNSUPPORTED_PROTOCOL_VERSION);
+        error.put("message", "Unsupported protocol version");
+        error.putObject("data").putArray("supported").add(SUPPORTED_PROTOCOL_VERSION);
 
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("application/json");
-        response.getWriter().write(objectMapper.writeValueAsString(result));
-    }
-
-    private boolean hasAnnotatedMethod(String annotationSimpleName) {
-        for (String beanName : beanFactory.getBeanDefinitionNames()) {
-            Class<?> beanType = beanFactory.getType(beanName, false);
-            if (beanType == null) {
-                continue;
-            }
-            for (var method : beanType.getMethods()) {
-                for (Annotation annotation : method.getDeclaredAnnotations()) {
-                    if (annotation.annotationType().getSimpleName().equals(annotationSimpleName)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        response.getWriter().write(objectMapper.writeValueAsString(errorResponse));
     }
 
     private static class BufferedRequestWrapper extends HttpServletRequestWrapper {
