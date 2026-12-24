@@ -98,6 +98,7 @@ class PointerRendererTest {
     void codeMethodChunk() {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("graph_node", "de.ex.Foo#bar(java.lang.String)");
+        metadata.put("java_code_section", "method");
         metadata.put("leiden_cluster_id", "c7");
         metadata.put("ast_neighbours", "de.ex.Foo" + SignatureMetadata.LIST_SEPARATOR + "de.ex.Bar#baz()");
         PxChunk chunk = chunk("de.ex.Foo.bar(int, String)", "src/de/ex/Foo.java", metadata);
@@ -120,7 +121,7 @@ class PointerRendererTest {
     @Test
     void codeClassFrame() {
         PxChunk chunk = chunk("de.ex.Foo", "src/de/ex/Foo.java",
-                Map.of("graph_node", "de.ex.Foo"));
+                Map.of("graph_node", "de.ex.Foo", "java_code_section", "classFrame"));
 
         String block = renderer.render("prjxp", chunk, 0.5);
 
@@ -131,7 +132,8 @@ class PointerRendererTest {
 
     @Test
     void titleFallsBackToGraphNodeThenId() {
-        PxChunk codeOnly = chunk("legacy-code-id", null, Map.of("graph_node", "de.ex.Foo"));
+        PxChunk codeOnly = chunk("legacy-code-id", null,
+                Map.of("graph_node", "de.ex.Foo", "java_code_section", "classFrame"));
         assertThat(renderer.render("prjxp", codeOnly, 0.4)).startsWith("## de.ex.Foo\n");
 
         PxChunk idOnly = chunk("plain-id", null, null);
@@ -186,7 +188,8 @@ class PointerRendererTest {
                 .doesNotContain("chapter:")
                 .doesNotContain("readFile");
 
-        PxChunk ownNode = chunk("de.ex.Foo#bar()", "Foo.java", Map.of("graph_node", "de.ex.Foo#bar()"));
+        PxChunk ownNode = chunk("de.ex.Foo#bar()", "Foo.java",
+                Map.of("graph_node", "de.ex.Foo#bar()", "java_code_section", "method"));
         assertThat(renderer.render("prjxp", ownNode, 0.5, "de.ex.Other"))
                 .contains("→ graphNode(\"de.ex.Foo\")")
                 .doesNotContain("de.ex.Other");
@@ -204,7 +207,8 @@ class PointerRendererTest {
 
     @Test
     void hitCountIsOnlyRenderedWhenGreaterThanOne() {
-        PxChunk chunk = chunk("de.ex.Foo", "src/Foo.java", Map.of("graph_node", "de.ex.Foo"));
+        PxChunk chunk = chunk("de.ex.Foo", "src/Foo.java",
+                Map.of("graph_node", "de.ex.Foo", "java_code_section", "classFrame"));
 
         assertThat(renderer.render("prjxp", chunk, 0.9, null, 1)).doesNotContain("hits:");
         assertThat(renderer.render("prjxp", chunk, 0.9, null, 3)).contains("score: 0.90\nhits: 3\n");
@@ -214,6 +218,7 @@ class PointerRendererTest {
     void compactBlockStaysWithinBudget() {
         Map<String, String> metadata = new LinkedHashMap<>();
         metadata.put("graph_node", "de.ex.SomeClass#someMethod(java.lang.String, java.lang.Integer)");
+        metadata.put("java_code_section", "method");
         metadata.put("hierarchy", "Architektur > Persistence > Transaktionen");
         metadata.put("keywords", "a, b, c, d, e, f, g, h");
         metadata.put("cluster_keywords", "x, y, z");
@@ -241,6 +246,7 @@ class PointerRendererTest {
         PxChunk chunk = chunk("de.ex.SomeClass#someMethod(java.lang.String, java.lang.Integer)",
                 "src/de/ex/SomeClass.java", Map.of(
                         "graph_node", "de.ex.SomeClass#someMethod(java.lang.String, java.lang.Integer)",
+                        "java_code_section", "method",
                         "keywords", "a, b, c, d",
                         "semantic_node_id", "NODE-1"));
 
@@ -252,6 +258,39 @@ class PointerRendererTest {
         assertThat(all.length())
                 .as("12 POINTERS hits must stay <= 6000 chars, were %d", all.length())
                 .isLessThanOrEqualTo(6_000);
+    }
+
+    @Test
+    void proseChunkWithGraphNodeDoesNotEmitSymbolPointers() {
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("graph_node", "sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126");
+        metadata.put("sgb-xml.kind", "norm");
+        metadata.put("sgb-xml.enbez", "§ 7");
+        metadata.put("sgb-xml.titel", "Leistungsberechtigte");
+        PxChunk chunk = chunk("sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126",
+                "sgb_2/BJNR295500003.xml", metadata);
+
+        String block = renderer.render("sozialrecht", chunk, 0.93, null, 1, 40, true);
+
+        assertThat(block)
+                .contains("→ readFile(\"sgb_2/BJNR295500003.xml\")")
+                .contains("→ readChunks(ids=\"sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126\")")
+                .doesNotContain("readBySignature")
+                .doesNotContain("graphNode");
+    }
+
+    @Test
+    void symbolMetadataAloneIsEnoughForSymbolPointers() {
+        PxChunk chunk = chunk("de.ex.Other#run()", "src/Other.java", Map.of(
+                "graph_node", "de.ex.Other#run()",
+                "symbol_fqn", "de.ex.Other#run",
+                "symbol_name", "run"));
+
+        String block = renderer.render("prjxp", chunk, 0.7);
+
+        assertThat(block)
+                .contains("→ readBySignature(\"run\", \"de.ex.Other\")")
+                .contains("→ graphNode(\"de.ex.Other\")");
     }
 
     private static PxChunk chunk(String id, String file, Map<String, String> metadata) {

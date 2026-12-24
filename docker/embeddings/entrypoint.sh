@@ -55,12 +55,18 @@ MAX_CLIENT_BATCH_SIZE="${EMBEDDING_MAX_CLIENT_BATCH_SIZE:-32}"
 # RAM. One worker is plenty for embedding workloads.
 TOKENIZATION_WORKERS="${EMBEDDING_TOKENIZATION_WORKERS:-1}"
 
-# The upstream CUDA image wraps the router in /usr/src/entrypoint.sh (runtime
-# mounts, nvidia-smi check, CUDA driver compatibility LD_LIBRARY_PATH). Reuse
+# The upstream CUDA image has no WorkingDir and copies its router wrapper to
+# /entrypoint.sh (runtime mounts, nvidia-smi check, compute-capability router
+# selection and CUDA compatibility LD_LIBRARY_PATH). Also accept
+# /usr/src/entrypoint.sh for images with a different working directory. Reuse
 # that wrapper per TEI process; CPU images call the router binary directly.
 TEI_CMD=(/usr/local/bin/text-embeddings-router)
-if [[ "${VARIANT}" == "cuda" && -x /usr/src/entrypoint.sh ]]; then
-  TEI_CMD=(/usr/src/entrypoint.sh)
+if [[ "${VARIANT}" == "cuda" ]]; then
+  if [[ -x /entrypoint.sh ]]; then
+    TEI_CMD=(/entrypoint.sh)
+  elif [[ -x /usr/src/entrypoint.sh ]]; then
+    TEI_CMD=(/usr/src/entrypoint.sh)
+  fi
 fi
 
 PIDS=()

@@ -44,6 +44,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -443,6 +444,7 @@ public class PipelineOrchestrator implements ImportHandler {
                 if (run.isLiveUpdate()) {
                     // keep the old index: the project stays searchable, the scheduler retries next cycle
                     registry.setStatus(name, ProjectStatus.READY, "Live update failed: " + e.getMessage());
+                    registry.entry(name).ifPresent(this::backOffFailedLiveUpdate);
                 } else {
                     registry.setStatus(name, ProjectStatus.FAILED, String.valueOf(e.getMessage()));
                     registry.setReindexStatus(name, ReindexStatus.FAILED);
@@ -481,7 +483,10 @@ public class PipelineOrchestrator implements ImportHandler {
 
             if (run.isLiveUpdate()) {
                 registry.setStatus(name, ProjectStatus.READY, enrichmentWarning);   // stays searchable; no reindex status churn
-                registry.entry(name).ifPresent(e -> e.setRescanRequested(true));   // scheduler rescans <= 30 s (Phase 04)
+                registry.entry(name).ifPresent(e -> {
+                    e.setCurrentIntervalMs(hubProps.getLiveUpdateBaseIntervalMs());
+                    e.setRescanRequested(true);   // scheduler rescans <= 30 s (Phase 04)
+                });
             } else if (run.retriggersScheduled() == 0) {
                 registry.setStatus(name, ProjectStatus.READY, enrichmentWarning);
                 registry.setReindexStatus(name, ReindexStatus.COMPLETE);
@@ -655,7 +660,7 @@ public class PipelineOrchestrator implements ImportHandler {
 
             // 4. Single-source rule: rewrite the live JSONL for LIVE projects (no-op for SNAPSHOT) so the
             // scanner's watermark matches the freshly swapped index.
-            publishLiveJsonl(name, readJsonl(embeddedFile), runStart);
+            publishLiveJsonlFromFile(name, embeddedFile, runStart);
             publishLiveSourceState(name);
 
             // 5. Done — the terminal READY/COMPLETE/100 status is set centrally by runPipeline
@@ -747,7 +752,7 @@ public class PipelineOrchestrator implements ImportHandler {
                     (done, total) -> registry.setReindexProgress(name, mapPhaseProgress(done, total, EMBEDDING_END, STORING_END)));
 
             // Single-source rule: rewrite the live JSONL for LIVE projects (no-op for SNAPSHOT).
-            publishLiveJsonl(name, readFirstN(embeddingsPath, Integer.MAX_VALUE), System.currentTimeMillis());
+            publishLiveJsonlFromFile(name, Path.of(embeddingsPath), System.currentTimeMillis());
             publishLiveSourceState(name);
 
             // Done — the terminal READY/COMPLETE/100 status is set centrally by runPipeline.
@@ -800,40 +805,44 @@ public class PipelineOrchestrator implements ImportHandler {
         long generatedAt = System.currentTimeMillis();   // content-capture time = run start
         Path finalPath = scanner.liveJsonlPath(entry);
         Path tmp = finalPath.resolveSibling(entry.getName() + ".live-embedded.jsonl.tmp");
+        boolean hadSourceState = scanner.hasSourceState(entry);
+        int imported = 0;
         try {
-            // ---- Phase 1: chunk + embed (in-memory) -> .tmp ----
-            Path root = Path.of(def.getRootDir()).toAbsolutePath().normalize();
-            List<Path> files = scan.toEmbed().stream()
-                    .map(f -> root.resolve(f).normalize())
-                    .filter(Files::isRegularFile)
-                    .toList();
-            List<PxChunk> chunks = chunkProcess.executeForFiles(def, files);
-            chunks.forEach(c -> c.setProject(name));   // stamp (multi-project store separation)
-            // No AST-neighbour merge here: the sidecar is derived from the full weighted code graph
-            // (ChunkProcess.writeAstNeighboursArtifact), and a live update only re-chunks changed files.
-            // Merging the previous sidecar would attach stale neighbours; the field is refreshed by the
-            // next full reindex instead (missing beats wrong).
-            entry.setLiveUpdateProgress(CHUNKING_END);   // chunking done — the embedding band begins
-            // Batch the embedding calls exactly like the full-reindex path (EmbeddingExportService):
-            // a first scan is a FULL update, so `chunks` can be thousands of entries. Sending them
-            // in one embedAll() would be a single giant request that a local model times out on
-            // (and langchain4j's 2048 maxSegmentsPerBatch default would not split it). Batching at
-            // tibedBatchSize keeps every request small enough to complete within the timeout.
-            int batchSize = Math.max(1, def.getTibedBatchSize());
-            int total = chunks.size();
-            List<EmbeddedChunkRecord> records = new ArrayList<>(total);
-            for (int i = 0; i < total; i += batchSize) {
-                List<PxChunk> batch = chunks.subList(i, Math.min(i + batchSize, total));
-                for (EmbeddedChunkRecord r : embedder.embed(batch, def)) {
-                    records.add(withGeneratedAt(r, generatedAt));
-                }
-                entry.setLiveUpdateProgress(mapPhaseProgress(Math.min(i + batchSize, total), total, CHUNKING_END, EMBEDDING_END));
+            if (finalPath.getParent() != null) {
+                Files.createDirectories(finalPath.getParent());
             }
-            writeJsonl(tmp, records);
+            // ---- Phase 1 (streaming): chunk + embed file batches, append records to .tmp ----
+            // A first scan can cover hundreds of thousands of files / millions of chunks: never
+            // materialize all files, chunks or records in memory. Each batch is chunked, embedded
+            // and written to disk before the next batch is read.
+            Path root = Path.of(def.getRootDir()).toAbsolutePath().normalize();
+            int fileBatchSize = Math.max(1, def.getTibedBatchSize());
+            int embedBatchSize = Math.max(1, def.getTibedBatchSize());
+            int totalFiles = scan.toEmbed().size();
+            int processedFiles = 0;
+            entry.setLiveUpdateProgress(0);
+            try (var writer = Files.newBufferedWriter(tmp)) {
+                List<Path> fileBatch = new ArrayList<>(Math.min(fileBatchSize, Math.max(1, totalFiles)));
+                Iterator<String> it = scan.toEmbed().iterator();
+                while (it.hasNext()) {
+                    String relFile = it.next();
+                    Path file = root.resolve(relFile).normalize();
+                    if (Files.isRegularFile(file)) {
+                        fileBatch.add(file);
+                    }
+                    processedFiles++;
+                    if (fileBatch.size() >= fileBatchSize || !it.hasNext()) {
+                        if (!fileBatch.isEmpty()) {
+                            importChunksOfFiles(writer, tmp, name, def, fileBatch, embedBatchSize, generatedAt);
+                            fileBatch.clear();
+                        }
+                        entry.setLiveUpdateProgress(mapPhaseProgress(processedFiles, totalFiles, 0, EMBEDDING_END));
+                    }
+                }
+            }
             entry.setLiveUpdateProgress(EMBEDDING_END);   // embedding done — the storing band begins
 
-            // ---- Phase 2: read .tmp -> update index -> rename ----
-            List<EmbeddedChunkRecord> toImport = readJsonl(tmp);
+            // ---- Phase 2 (streaming): .tmp -> update index in batches -> rename ----
             if (!scan.toEmbed().isEmpty()) {
                 luceneStore.removeAll(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, name)
                         .and(new IsIn(PxChunk.PXCHUNK_FILE, scan.toEmbed())));
@@ -842,12 +851,31 @@ public class PipelineOrchestrator implements ImportHandler {
                 luceneStore.removeAll(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, name)
                         .and(new IsIn(PxChunk.PXCHUNK_FILE, scan.toDelete())));
             }
-            if (!toImport.isEmpty()) {
-                List<Embedding> embeddings = toImport.stream().map(r -> Embedding.from(r.vector())).toList();
-                List<TextSegment> segments = toImport.stream()
-                        .map(r -> de.spraener.prjxp.tibed.PxChunk2TextSegmentConverter.convert(r.toPxChunk()))
-                        .toList();
-                luceneStore.addAllBatched(embeddings, segments);   // single commit
+            int totalRecords = countNonBlankLines(tmp);
+            int batchSize = Math.max(1, def.getTibedBatchSize());
+            try (Stream<String> lines = Files.lines(tmp)) {
+                Iterator<String> lineIt = lines.iterator();
+                List<EmbeddedChunkRecord> batch = new ArrayList<>(batchSize);
+                while (lineIt.hasNext()) {
+                    String line = lineIt.next();
+                    if (line.isBlank()) {
+                        continue;
+                    }
+                    try {
+                        batch.add(objMapper.readValue(line, EmbeddedChunkRecord.class));
+                    } catch (Exception e) {
+                        log.warn("Skipping unparseable line in {}: {}", tmp, e.getMessage());
+                    }
+                    if (batch.size() >= batchSize) {
+                        imported += importLiveBatch(name, batch);
+                        batch.clear();
+                        entry.setLiveUpdateProgress(mapPhaseProgress(imported, totalRecords, EMBEDDING_END, STORING_END));
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    imported += importLiveBatch(name, batch);
+                    entry.setLiveUpdateProgress(mapPhaseProgress(imported, totalRecords, EMBEDDING_END, STORING_END));
+                }
             }
             Files.move(tmp, finalPath, StandardCopyOption.REPLACE_EXISTING);   // atomic publish
             // Persist the source view captured by the re-scan at run start. Capturing again here
@@ -855,11 +883,69 @@ public class PipelineOrchestrator implements ImportHandler {
             scanner.publishSourceState(entry, scan.sourceState());
             entry.setLiveUpdateProgress(STORING_END);   // done
             log.info("Live update for '{}': embedded {} chunk(s), deleted {} file(s)",
-                    name, toImport.size(), scan.toDelete().size());
+                    name, imported, scan.toDelete().size());
         } catch (Exception e) {
             try { Files.deleteIfExists(tmp); } catch (IOException ignored) { }
-            throw e;   // runPipeline catches -> keeps old index, READY, retry next cycle
+            if (!hadSourceState) {
+                // First-scan safety net: persist the already-indexed baseline even on failure,
+                // excluding the pending files, so a retry does not re-embed the whole project.
+                try {
+                    Map<String, LiveUpdateScanner.FileState> baseline = new HashMap<>(scan.sourceState());
+                    scan.toEmbed().forEach(baseline::remove);
+                    scanner.publishSourceState(entry, baseline);
+                } catch (Exception stateError) {
+                    log.warn("Could not persist live source baseline for '{}': {}", name, stateError.toString());
+                }
+            }
+            throw e;   // runPipeline catches -> keeps old index, READY, retry with backoff
         }
+    }
+
+    /** Chunks one batch of files, embeds each batch and appends the records to the open JSONL writer. */
+    private void importChunksOfFiles(java.io.BufferedWriter writer, Path tmp, String name,
+                                     ProjectDefinition def, List<Path> fileBatch, int embedBatchSize,
+                                     long generatedAt) throws IOException {
+        List<PxChunk> chunks = chunkProcess.executeForFiles(def, List.copyOf(fileBatch));
+        for (PxChunk chunk : chunks) {
+            chunk.setProject(name);   // stamp (multi-project store separation)
+        }
+        for (int i = 0; i < chunks.size(); i += embedBatchSize) {
+            List<PxChunk> batch = chunks.subList(i, Math.min(i + embedBatchSize, chunks.size()));
+            for (EmbeddedChunkRecord record : embedder.embed(batch, def)) {
+                writeJsonlRecord(writer, tmp, withGeneratedAt(record, generatedAt));
+            }
+        }
+    }
+
+    /** Imports one JSONL batch of live-update records into the index; returns the written count. */
+    private int importLiveBatch(String projectName, List<EmbeddedChunkRecord> batch) {
+        List<EmbeddedChunkRecord> withVector = batch.stream().filter(this::hasVector).toList();
+        if (withVector.isEmpty()) {
+            return 0;
+        }
+        List<Embedding> embeddings = new ArrayList<>(withVector.size());
+        List<TextSegment> segments = new ArrayList<>(withVector.size());
+        for (EmbeddedChunkRecord record : withVector) {
+            embeddings.add(Embedding.from(record.vector()));
+            PxChunk chunk = record.toPxChunk();
+            chunk.setProject(projectName);
+            segments.add(de.spraener.prjxp.tibed.PxChunk2TextSegmentConverter.convert(chunk));
+        }
+        luceneStore.addAllBatched(embeddings, segments);
+        return withVector.size();
+    }
+
+    /** Counts non-blank lines in a JSONL file (progress denominator only). */
+    private int countNonBlankLines(Path path) throws IOException {
+        int total = 0;
+        try (Stream<String> lines = Files.lines(path)) {
+            for (Iterator<String> it = lines.iterator(); it.hasNext(); ) {
+                if (!it.next().isBlank()) {
+                    total++;
+                }
+            }
+        }
+        return total;
     }
 
     /**
@@ -882,6 +968,51 @@ public class PipelineOrchestrator implements ImportHandler {
             writeJsonl(target, stamped);
             log.info("Published live JSONL for '{}' ({} records, generatedAt={})", name, stamped.size(), generatedAt);
         } catch (IOException e) {
+            log.warn("Could not rewrite live JSONL for '{}': {}", name, e.toString());
+        }
+    }
+
+    /**
+     * Streaming single-source rule for paths that already wrote a complete embeddings JSONL to
+     * disk (full reindex, pre-embedded import): stamps every record with {@code generatedAt}
+     * and atomically replaces the live JSONL without materializing the whole project in memory.
+     * No-op for SNAPSHOT projects or unknown names.
+     */
+    public void publishLiveJsonlFromFile(String name, Path source, long generatedAt) {
+        ProjectEntry entry = registry.entry(name).orElse(null);
+        if (entry == null || entry.getKind() != ProjectEntry.Kind.LIVE) {
+            return;   // SNAPSHOT / unknown — no live JSONL
+        }
+        Path target = scanner.liveJsonlPath(entry);
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        int written = 0;
+        try {
+            if (target.getParent() != null) {
+                Files.createDirectories(target.getParent());
+            }
+            try (var writer = Files.newBufferedWriter(tmp);
+                 var lines = Files.lines(source)) {
+                Iterator<String> it = lines.iterator();
+                while (it.hasNext()) {
+                    String line = it.next();
+                    if (line.isBlank()) {
+                        continue;
+                    }
+                    EmbeddedChunkRecord record;
+                    try {
+                        record = objMapper.readValue(line, EmbeddedChunkRecord.class);
+                    } catch (Exception e) {
+                        log.warn("Skipping unparseable line in {}: {}", source, e.getMessage());
+                        continue;
+                    }
+                    writeJsonlRecord(writer, tmp, withGeneratedAt(record, generatedAt));
+                    written++;
+                }
+            }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            log.info("Published live JSONL for '{}' ({} records, generatedAt={})", name, written, generatedAt);
+        } catch (IOException e) {
+            try { Files.deleteIfExists(tmp); } catch (IOException ignored) { }
             log.warn("Could not rewrite live JSONL for '{}': {}", name, e.toString());
         }
     }
@@ -912,39 +1043,32 @@ public class PipelineOrchestrator implements ImportHandler {
         if (path.getParent() != null) { Files.createDirectories(path.getParent()); }
         try (var w = Files.newBufferedWriter(path)) {
             for (EmbeddedChunkRecord r : records) {
-                String line;
-                try {
-                    line = objMapper.writeValueAsString(r);
-                } catch (Exception e) {
-                    log.warn("Skipping unserializable record {} for {}: {}", r.id(), path, e.getMessage());
-                    continue;
-                }
-                if (!canEncodeUtf8(line)) {
-                    log.warn("Skipping unwriteable record {} for {}: content contains an unpaired surrogate",
-                            r.id(), path);
-                    continue;
-                }
-                w.write(line);
-                w.write('\n');
+                writeJsonlRecord(w, path, r);
             }
         }
+    }
+
+    /** Writes one record as a validated JSONL line; skips unserializable/unpaired-surrogate records. */
+    private void writeJsonlRecord(java.io.BufferedWriter w, Path path, EmbeddedChunkRecord r) throws IOException {
+        String line;
+        try {
+            line = objMapper.writeValueAsString(r);
+        } catch (Exception e) {
+            log.warn("Skipping unserializable record {} for {}: {}", r.id(), path, e.getMessage());
+            return;
+        }
+        if (!canEncodeUtf8(line)) {
+            log.warn("Skipping unwriteable record {} for {}: content contains an unpaired surrogate",
+                    r.id(), path);
+            return;
+        }
+        w.write(line);
+        w.write('\n');
     }
 
     /** True when {@code chars} can be encoded as UTF-8 (i.e. contains no unpaired surrogates). */
     private static boolean canEncodeUtf8(CharSequence chars) {
         return StandardCharsets.UTF_8.newEncoder().canEncode(chars);
-    }
-
-    /** Reads EmbeddedChunkRecord JSONL, skipping unparseable lines. */
-    private List<EmbeddedChunkRecord> readJsonl(Path path) throws IOException {
-        List<EmbeddedChunkRecord> out = new ArrayList<>();
-        try (var lines = Files.lines(path)) {
-            lines.filter(l -> !l.isBlank()).forEach(l -> {
-                try { out.add(objMapper.readValue(l, EmbeddedChunkRecord.class)); }
-                catch (Exception e) { log.warn("Skipping unparseable line in {}: {}", path, e.getMessage()); }
-            });
-        }
-        return out;
     }
 
     /**
@@ -1049,6 +1173,20 @@ public class PipelineOrchestrator implements ImportHandler {
         if (total > 0) {
             progress.accept(Math.min(done, total), total);
         }
+    }
+
+    /**
+     * A failed live update must not be retried on the next 30 s scheduler tick: without this
+     * backoff a long-running failing update (e.g. embedding service down) would loop forever
+     * because its scan is immediately due again.
+     */
+    private void backOffFailedLiveUpdate(ProjectEntry entry) {
+        long base = Math.max(1, hubProps.getLiveUpdateBaseIntervalMs());
+        long max = Math.max(base, hubProps.getLiveUpdateMaxIntervalMs());
+        long current = entry.getCurrentIntervalMs() > 0 ? entry.getCurrentIntervalMs() : base;
+        long backoff = Math.min(max, Math.max(base, current) * 2);
+        entry.setCurrentIntervalMs(backoff);
+        entry.setNextScanAt(System.currentTimeMillis() + backoff);
     }
 
     /** Maps a phase-local (done, total) pair onto the global 0-100 scale between phaseStart and phaseEnd. */

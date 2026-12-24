@@ -1,2 +1,9 @@
 # Fixtures whose exact bytes are the point of the test: never normalise line endings.
 lp-gdscript/src/test/resources/fixtures/hardening/crlf.gd -text
+
+# Shell scripts run inside the images: CRLF turns the shebang into
+# "/usr/bin/env bash\r" and the container dies before its first log line.
+*.sh text eol=lf
+*.bash text eol=lf
+Dockerfile text eol=lf
+*.dockerfile text eol=lf

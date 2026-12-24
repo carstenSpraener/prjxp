@@ -1,5 +1,6 @@
 package de.spraener.prjxp.mcp;
 
+import de.spraener.prjxp.common.language.LanguagePack;
 import de.spraener.prjxp.common.language.LanguagePackRegistry;
 import de.spraener.prjxp.common.model.DocWindower;
 import de.spraener.prjxp.common.model.PxChunk;
@@ -25,6 +26,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
@@ -53,6 +55,9 @@ public class GrepSearchService {
 
     /** Raw-chunk window cap for the overscan loop (SearchLimits.MAX_LIMIT * 5). */
     private static final int MAX_WINDOW = 500;
+
+    /** MIME types whose prose view is synthesized (a custom FileViewProvider) rather than verbatim. */
+    private final Map<String, Boolean> synthesizedProseByMime = new ConcurrentHashMap<>();
 
     /** {@code prjxp.ranking.grep=legacy} restores the pre-fusion hit-count order (ablation). */
     static final String RANKING_LEGACY = "legacy";
@@ -217,7 +222,7 @@ public class GrepSearchService {
         }
         List<SearchHit> all = collectLineHits(matched, pattern);
         all.sort(Comparator.comparingInt((SearchHit hit) -> fileRank.getOrDefault(hit.file(), Integer.MAX_VALUE))
-                .thenComparing(SearchHit::lineFrom)
+                .thenComparing(SearchHit::lineFrom, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(SearchHit::chunkId));
 
         // maxFiles limits the number of distinct files; the lines within a file are kept.
@@ -289,7 +294,7 @@ public class GrepSearchService {
         }
         List<SearchHit> all = collectLineHits(matched, pattern);
         all.sort(Comparator.comparingInt((SearchHit hit) -> fileRank.getOrDefault(hit.file(), Integer.MAX_VALUE))
-                .thenComparing(SearchHit::lineFrom)
+                .thenComparing(SearchHit::lineFrom, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(SearchHit::chunkId));
         List<SearchHit> hits = all.size() > limit ? new ArrayList<>(all.subList(0, limit)) : all;
         String note = all.size() > hits.size()
@@ -338,7 +343,7 @@ public class GrepSearchService {
         int baseLine = parseLine(chunk.getFromLine());
         String[] lines = (chunk.getContent() == null ? "" : chunk.getContent()).split("\n", -1);
         for (int i = 0; i < lines.length; i++) {
-            if (pattern.matcher(lines[i]).find() && isAnchorableLine(chunk, baseLine + i)) {
+            if (pattern.matcher(lines[i]).find() && isWithinVerbatimRange(chunk, baseLine + i)) {
                 return true;
             }
         }
@@ -347,27 +352,57 @@ public class GrepSearchService {
 
     /**
      * One hit per (file, line): chunk overlap repeats lines, and an overlap chunk may start in the
-     * middle of a line — the longer snippet wins.
+     * middle of a line — the longer snippet wins. A prose pack with a custom {@code FileViewProvider}
+     * synthesizes the document view from its chunks, so a content line has no 1:1 source line
+     * number (and {@code readFile} offsets would point somewhere else); those hits keep their
+     * chunk id for {@code readChunks} but carry no misleading {@code file:line} anchor.
      */
-    static List<SearchHit> collectLineHits(List<PxChunk> chunks, Pattern pattern) {
+    private List<SearchHit> collectLineHits(List<PxChunk> chunks, Pattern pattern) {
         Map<String, SearchHit> byFileLine = new LinkedHashMap<>();
         for (PxChunk chunk : chunks) {
             int baseLine = parseLine(chunk.getFromLine());
+            boolean synthesizedProse = hasSynthesizedProseView(chunk);
             String[] lines = (chunk.getContent() == null ? "" : chunk.getContent()).split("\n", -1);
             for (int i = 0; i < lines.length; i++) {
                 if (!pattern.matcher(lines[i]).find()) {
                     continue;
                 }
-                int line = baseLine + i;
-                if (!isAnchorableLine(chunk, line)) {
+                Integer line = baseLine + i;
+                if (!isWithinVerbatimRange(chunk, line)) {
                     continue;   // synthetic content (e.g. class-frame signature block)
+                }
+                if (synthesizedProse) {
+                    line = null;
                 }
                 SearchHit hit = new SearchHit(chunk.getId(), 0.0, chunk.getFile(), line, line,
                         snippet(lines[i]), SOURCE, Map.of());
-                byFileLine.merge(chunk.getFile() + ":" + line, hit, GrepSearchService::longerSnippet);
+                String key = line != null
+                        ? chunk.getFile() + ":" + line
+                        : chunk.getFile() + ":chunk:" + chunk.getId() + ":" + i;
+                byFileLine.merge(key, hit, GrepSearchService::longerSnippet);
             }
         }
         return new ArrayList<>(byFileLine.values());
+    }
+
+    /**
+     * True when the chunk belongs to a prose pack that renders its own file view (a custom
+     * {@code FileViewProvider}). Such chunk content is synthesized from the source, not stored
+     * verbatim line-for-line, so {@code fromLine + content-line} is not a {@code readFile} line.
+     */
+    private boolean hasSynthesizedProseView(PxChunk chunk) {
+        String mime = chunk == null ? null : chunk.getMimeType();
+        if (mime == null || mime.isBlank()) {
+            return false;
+        }
+        return synthesizedProseByMime.computeIfAbsent(mime, m -> {
+            for (LanguagePack pack : languagePackRegistry.packsForMime(m)) {
+                if (pack.prose() && pack.fileViewProvider().isPresent()) {
+                    return true;
+                }
+            }
+            return false;
+        });
     }
 
     /**
@@ -570,9 +605,9 @@ public class GrepSearchService {
 
     /**
      * A chunk may be only partly verbatim source (class frames append a synthetic signature
-     * block). Lines outside the declared verbatim range have no valid {@code file:line} anchor.
+     * block). Lines outside the declared verbatim range are not real source matches.
      */
-    private static boolean isAnchorableLine(PxChunk chunk, int line) {
+    private static boolean isWithinVerbatimRange(PxChunk chunk, int line) {
         String range = chunk.getMetadata().get(PxChunk.PXCHUNK_VERBATIM_LINES);
         if (range == null || range.isBlank()) {
             return true;

@@ -4,7 +4,77 @@ All notable changes to prjxp are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project uses semantic
 versioning.
 
-## [Unreleased]
+## [0.11.0] — 2026-12-24
+
+### Added
+
+- **Streaming live update.** `PipelineOrchestrator` chunks and embeds incoming files
+  in file batches, appends the records to the temp JSONL as it goes, and imports the
+  index update in record batches. A first scan over hundreds of thousands of files no
+  longer materializes every path, chunk or record in memory, and the progress bar
+  advances in both phases.
+- **Live-update baseline for upgraded installations.** A project with an existing
+  index but no persisted source state (no watermark) now treats the files already in
+  the index as its baseline instead of re-embedding the whole project. `LiveUpdateScheduler`
+  persists that baseline when a scan finds nothing to do, and a failed first scan
+  publishes the already-indexed files (excluding the pending ones) as the retry baseline.
+- **`prjxp.semanticGraph.maxNodes`** (default `0` = disabled) — a runtime ceiling counted
+  in graph nodes (class frames, norms, prose chunks), not project chunks. Above it the
+  enrichment phase is skipped with one warning; the search index stays complete and
+  searchable. Memory itself is bounded, so the guard only exists for runs whose wall time
+  would be unreasonable.
+- **`prjxp.signature.maxChunks`** (default `0` = disabled) — likewise a runtime-only guard
+  for the signature pass.
+- **`readChunks(project, ids, offset, limit)`** on the MCP tool and the chat schema:
+  `offset`/`limit` page a chunk by lines (both 1-based, applied to every requested id).
+
+### Changed
+
+- **Enrichment runs with bounded memory.** The semantic-graph and signature stages no longer
+  hold a project's chunks, vectors or term frequencies in the heap. The graph reads node table,
+  boilerplate fingerprints, top-k lists, edges and cluster labels as primitives and patches the
+  index page by page; the signatures collect only document frequencies and per-cluster terms,
+  then recompute the per-chunk keywords document by document. Result unchanged — verified by
+  tests that compare against the previous implementation.
+- **`readChunks` no longer truncates at 2 000 chars.** The full chunk is returned,
+  bounded only by the shared output cap (8 000 chars). When a chunk exceeds the cap,
+  the answer names the exact next line offset and any remaining chunk ids, so the
+  caller continues instead of guessing.
+- **Symbol pointers only for real symbols.** `PointerRenderer` emits
+  `readBySignature`/`graphNode` only when the chunk is symbol-addressable — it carries
+  `symbol_name`/`symbol_fqn`, a `*_code_section` marker, or a caller-supplied fallback
+  node (dependency chunks). A bare `graph_node` (prose packs stamp one for the semantic
+  graph) now yields only `readFile`/`readChunks` pointers.
+- **`grep` omits `file:line` for synthesized prose views.** For a prose pack with its
+  own `FileViewProvider` (e.g. legal XML) the chunk content is synthesized, so
+  `fromLine + content line` is not a `readFile` line. Those hits keep their chunk id
+  (shown as `[#unit]`) and a note steers the caller to `readChunks`; code hits and plain
+  prose keep their anchors.
+- **`grep` defaults to `lines` (`ContentLevel.FULL`),** matching what the tool actually
+  did; `contentLevel=names` asks for the bare file list. Docs, schemas and the MCP
+  parameter description now say so.
+- **`LuceneEmbeddingStore.listFilesByProject`/`countFilesByProject` stream** the
+  matching documents through a collector instead of paging `TopDocs` in 5 000-document
+  steps — no more oversized allocation on large indexes.
+- **Live-update interval handling.** A successful live update resets the poll interval
+  to the base value (rather than continuing to back off), and a failed one backs off
+  immediately instead of waiting for the next cycle.
+
+### Fixed
+
+- **CUDA embed image did not start the router.** `docker/embeddings/entrypoint.sh`
+  looked for the upstream wrapper at `/usr/src/entrypoint.sh`, but the CUDA base image
+  copies it to `/entrypoint.sh` and sets no working directory. Both paths are accepted
+  now.
+- **CRLF checkout broke a locally built embed image.** `entrypoint.sh` and the
+  Dockerfiles are pinned to LF in `.gitattributes`, and the embed `Dockerfile` strips a
+  stray `\r` from the installed entrypoint — otherwise a Windows checkout with
+  `core.autocrlf=true` produced `bad interpreter: /usr/bin/env bash\r` and the container
+  died before its first log line. `docker/embeddings/README.md` now has a Windows/NVIDIA
+  section (WSL 2 backend, driver ≥ CUDA 12.2, Compose V2 for GPU reservations, port
+  conflicts).
+- **`Project '…' has no embedding meta` was logged on every check.** The warning is
+  emitted once per project and reset as soon as a meta file appears.
 
 ## [0.10.1] — 2026-12-20
 

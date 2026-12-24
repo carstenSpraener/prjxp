@@ -2,6 +2,7 @@ package de.spraener.prjxp.common.retrieval;
 
 import de.spraener.prjxp.common.graph.GraphMetadata;
 import de.spraener.prjxp.common.graph.SignatureMetadata;
+import de.spraener.prjxp.common.model.SymbolMetadata;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.ScoredChunk;
 
@@ -73,6 +74,7 @@ public final class PointerRenderer {
         String id = chunk == null ? null : chunk.getId();
         String file = chunk == null ? null : chunk.getFile();
         String graphNode = graphNode(metadata, fallbackGraphNode);
+        boolean symbolAddressable = isSymbolAddressable(metadata, fallbackGraphNode);
 
         StringBuilder block = new StringBuilder();
         line(block, "## " + heading(file, graphNode, id));
@@ -98,7 +100,7 @@ public final class PointerRenderer {
         if (isPresent(file)) {
             line(block, "→ readFile(\"" + file + "\")");
         }
-        if (graphNode != null) {
+        if (symbolAddressable && graphNode != null) {
             line(block, "→ " + readBySignature(graphNode));
             line(block, "→ graphNode(\"" + fqnOf(graphNode) + "\")");
         }
@@ -159,6 +161,30 @@ public final class PointerRenderer {
         }
         int hash = id.lastIndexOf('#');
         return hash < 0 || hash == id.length() - 1 ? null : id.substring(hash + 1);
+    }
+
+    /**
+     * True when the chunk is a code symbol addressable by {@code readBySignature}/{@code graphNode}.
+     * A {@code graph_node} alone is not enough: prose packs (e.g. legal norms) also stamp graph
+     * nodes for the semantic graph, but those ids are not symbols in the symbol index. Code
+     * chunkers declare their section ({@code <language>_code_section}) or symbol metadata; a
+     * dependency chunk has neither but passes its containing type as the fallback graph node.
+     */
+    private static boolean isSymbolAddressable(Map<String, String> metadata, String fallbackGraphNode) {
+        if (isPresent(fallbackGraphNode)) {
+            return true;
+        }
+        for (Map.Entry<String, String> entry : metadata.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || !isPresent(entry.getValue())) {
+                continue;
+            }
+            if (SymbolMetadata.SYMBOL_FQN.equals(key) || SymbolMetadata.SYMBOL_NAME.equals(key)
+                    || key.endsWith("_code_section")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The chunk's own {@code graph_node}, else the caller-provided fallback (dependency chunks). */

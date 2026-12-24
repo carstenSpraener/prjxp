@@ -115,6 +115,18 @@ class ReadChunksToolTest {
     }
 
     @Test
+    void singleLineLargerThanCapIsBoundedWithoutDroppingIt() {
+        String hugeLine = "z".repeat(12_000);
+        when(chunkDaoProvider.get("p1")).thenReturn(Optional.of(chunkDao));
+        when(chunkDao.findById("c1")).thenReturn(parts(part("c1", "src/Huge.java", 0, hugeLine)));
+
+        String result = tool.readChunks("p1", "c1");
+
+        assertThat(result.length()).isLessThanOrEqualTo(ToolResultCaps.SEARCH);
+        assertThat(result).contains("zzzz", "exceeds the 8000-char output cap");
+    }
+
+    @Test
     void notFoundChunk() {
         when(chunkDaoProvider.get("p1")).thenReturn(Optional.of(chunkDao));
         when(chunkDao.findById("missing")).thenReturn(new ArrayList<>());
@@ -146,27 +158,46 @@ class ReadChunksToolTest {
     }
 
     @Test
-    void contentTruncation() {
+    void longChunkIsReturnedWholeUpToTheOutputCap() {
         String longContent = "x".repeat(5000);
         when(chunkDaoProvider.get("p1")).thenReturn(Optional.of(chunkDao));
         when(chunkDao.findById("c1")).thenReturn(parts(part("c1", "src/Big.java", 0, longContent)));
 
         String result = tool.readChunks("p1", "c1");
 
-        assertThat(result).contains("... [truncated]");
-        assertThat(result).doesNotContain(longContent);
-        assertThat(result.length()).isLessThan(2200);
+        assertThat(result).contains(longContent);
+        assertThat(result).doesNotContain("[truncated]");
     }
 
     @Test
-    void totalCapReached() {
+    void pagesLinesWithOffsetAndLimit() {
         when(chunkDaoProvider.get("p1")).thenReturn(Optional.of(chunkDao));
-        when(chunkDao.findById(anyString())).thenAnswer(invocation ->
-                parts(part(invocation.getArgument(0), null, 0, "y".repeat(2000))));
+        when(chunkDao.findById("c1")).thenReturn(parts(
+                part("c1", "src/Foo.java", 0, "l1\nl2\nl3\nl4\nl5")));
+
+        String firstPage = tool.readChunks("p1", "c1", 2, 2);
+
+        assertThat(firstPage).contains("l2\nl3");
+        assertThat(firstPage).doesNotContain("l1").doesNotContain("l4");
+        assertThat(firstPage).contains("lines 2-3 of 5", "offset=4");
+
+        String nextPage = tool.readChunks("p1", "c1", 4, 2);
+
+        assertThat(nextPage).contains("l4\nl5");
+        assertThat(nextPage).doesNotContain("lines ").doesNotContain("offset=");
+    }
+
+    @Test
+    void outputCapNamesTheNextLineOffsetAndRemainingIds() {
+        String manyLines = String.join("\n", java.util.Collections.nCopies(3000, "row"));
+        when(chunkDaoProvider.get("p1")).thenReturn(Optional.of(chunkDao));
+        when(chunkDao.findById("a")).thenReturn(parts(part("a", "src/A.txt", 0, manyLines)));
 
         String result = tool.readChunks("p1", "a,b,c,d,e,f,g,h,i,j");
 
-        assertThat(result).contains("... [total cap reached, remaining chunks omitted]");
+        assertThat(result.length()).isLessThanOrEqualTo(ToolResultCaps.SEARCH);
+        assertThat(result).contains("output cap 8000 chars reached", "continue with readChunks",
+                "ids=\"a\"", "offset=", "remaining ids: b,c,d,e,f,g,h,i,j");
     }
 
     @Test

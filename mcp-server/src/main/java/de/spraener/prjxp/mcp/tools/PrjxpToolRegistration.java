@@ -133,11 +133,11 @@ public class PrjxpToolRegistration {
                         .addStringProperty("query", "Exact search string, e.g. 'public MClass createMClass'.")
                         .addStringProperty("project", "Project name (listProjects).")
                         .addStringProperty("language", "Optional language filter (e.g. 'java').")
-                        .addIntegerProperty("limit", "Max hits after grouping, default 30 (max 100).")
+                        .addIntegerProperty("limit", "Max hits, default 20 (max 100).")
                         .addBooleanProperty("includeTests",
                                 "Include test sources (default true).")
                         .addStringProperty("contentLevel",
-                                "names (default) = file list (grep -l) | lines = file:line plus the matching line.")
+                                "lines (default) = file:line plus matching line | names = file list (grep -l).")
                         .required("query", "project")
                         .build())
                 .build();
@@ -150,8 +150,7 @@ public class PrjxpToolRegistration {
                         return "ERROR: 'query' parameter is required for grep.";
                     }
                     String project = string(params, "project");
-                    // Strategy: grep returns the file list only (grep -l); content comes via
-                    // readBySignature/readFile. No contentLevel knob on the search tools.
+                    // grep -n is the default; contentLevel=names switches to the file list.
                     ContentLevel level = PrjxpToolService.resolveGrepLevel(string(params, "contentLevel"));
                     GrepResult result = mcpTool.grepResult(query, project, string(params, "language"),
                             integer(params, "limit"), bool(params, "includeTests"), level);
@@ -493,6 +492,8 @@ public class PrjxpToolRegistration {
                 .parameters(JsonObjectSchema.builder()
                         .addStringProperty("project", "Project name (listProjects).")
                         .addStringProperty("ids", "Comma-separated chunk_ids (from vectorSearch output), max 10; prefer 1-3.")
+                        .addIntegerProperty("offset", "1-based start line within each chunk (default 1).")
+                        .addIntegerProperty("limit", "Max lines per chunk (default all; output capped at 8000 chars).")
                         .required("project", "ids")
                         .build())
                 .build();
@@ -505,7 +506,9 @@ public class PrjxpToolRegistration {
                     if (project == null || ids == null) {
                         return "ERROR: 'project' and 'ids' are required for readChunks.";
                     }
-                    return truncate(mcpTool.readChunks(project, ids), SEARCH_RESULT_CAP);
+                    // The service already bounds the result and emits its own continuation hint.
+                    return mcpTool.readChunks(project, ids,
+                            integer(params, "offset"), integer(params, "limit"));
                 }, spec);
     }
 
@@ -607,6 +610,10 @@ public class PrjxpToolRegistration {
             if (hit.snippet() != null) sb.append("  Snippet:\n").append(hit.snippet()).append("\n");
             if (hit.chunkId() != null) sb.append("  Chunk: ").append(hit.chunkId()).append("\n");
             sb.append("\n");
+        }
+        if (hits.stream().anyMatch(hit -> hit.lineFrom() == null)) {
+            sb.append("Note: hits without a line come from synthesized prose views; "
+                    + "address them with readChunks(ids=\"<chunk>\").\n");
         }
         // Tell the model when the list was cut off so it can raise the limit instead of
         // assuming it has seen every matching file.

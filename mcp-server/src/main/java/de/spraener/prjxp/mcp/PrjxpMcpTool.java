@@ -70,7 +70,7 @@ public class PrjxpMcpTool {
             Integer limit,
             @McpToolParam(description = "Include test sources (default true).", required = false)
             Boolean includeTests,
-            @McpToolParam(description = "names (default) = file list (grep -l) | lines = file:line plus the matching line.", required = false)
+            @McpToolParam(description = "lines (default) = file:line plus matching line | names = file list (grep -l).", required = false)
             String contentLevel) {
         return toolService.grep(query, project, mode, language, limit, includeTests, contentLevel);
     }
@@ -242,7 +242,11 @@ public class PrjxpMcpTool {
             @McpToolParam(description = "Indexed project name, e.g. prjxp or legacy.", required = true)
             String project,
             @McpToolParam(description = "Comma-separated chunk_ids, max 10; prefer 1–3.", required = true)
-            String ids) {
-        return toolService.readChunks(project, ids);
+            String ids,
+            @McpToolParam(description = "1-based start line within each chunk (default 1).", required = false)
+            Integer offset,
+            @McpToolParam(description = "Max lines per chunk (default all; output capped at 8000 chars).", required = false)
+            Integer limit) {
+        return toolService.readChunks(project, ids, offset, limit);
     }
 }

@@ -64,6 +64,13 @@ public class LiveUpdateScheduler {
 
         LiveUpdateScanner.ScanResult result = scanner.scan(entry);
         if (result.isEmpty()) {
+            if (!scanner.hasSourceState(entry)) {
+                try {
+                    scanner.publishSourceState(entry, result.sourceState());
+                } catch (Exception e) {
+                    log.warn("Could not persist live source baseline for '{}': {}", entry.getName(), e.toString());
+                }
+            }
             long next = Math.min(entry.getCurrentIntervalMs() * 2, props.getLiveUpdateMaxIntervalMs());
             entry.setCurrentIntervalMs(next);
             entry.setNextScanAt(now + next);

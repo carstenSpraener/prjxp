@@ -240,6 +240,25 @@ class PrjxpToolServiceVectorSearchTest {
     }
 
     @Test
+    void fallbackOnSynthesizedProseNamesChunkInsteadOfFakeLine() {
+        stubDeadEnd();
+        when(grepSearchService.searchKeywords(anyList(), anyString(), any(), anyInt(), anyBoolean(), any()))
+                .thenReturn(new GrepResult(List.of(
+                        new SearchHit("sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126",
+                                0.0, "sgb_2/BJNR295500003.xml", null, null,
+                                "Leistungsberechtigte sind ...", "grep", Map.of())), 1, null));
+
+        String out = service.vectorSearch("Leistungsberechtigte Sozialrecht", "p", null, null, null, null, null);
+
+        assertThat(out)
+                .contains("sgb_2/BJNR295500003.xml: Leistungsberechtigte sind ...")
+                .contains("[#norm:BJNR295500003BJNE000926126]")
+                .contains("readChunks(ids=\"sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126\")")
+                .doesNotContain(":null:")
+                .doesNotContain("offset=1");
+    }
+
+    @Test
     void fallbackOffReturnsAbortMessage() {
         stubDeadEnd();
         service.vectorFallback = "off";

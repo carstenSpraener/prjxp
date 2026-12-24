@@ -128,7 +128,9 @@ class LiveUpdateScannerTest {
     }
 
     @Test
-    void scan_noJsonl_fullUpdate() throws Exception {
+    void scan_noJsonl_existingIndexBootstrapsFromIndex() throws Exception {
+        // Legacy installation: index has entries but no state/watermark/JSONL. Files already in
+        // the index are the baseline (no full re-embed of 300k files); only new files need work.
         writeDiskFile("a.java", 1_000);
         writeDiskFile("b.java", 2_000);
         addChunk("p", "a.java", "c1", null);
@@ -137,8 +139,20 @@ class LiveUpdateScannerTest {
         LiveUpdateScanner.ScanResult result = scanner.scan(entry("p"));
 
         assertThat(result.generatedAt()).isZero();
-        assertThat(result.toEmbed()).containsExactlyInAnyOrder("a.java", "b.java");
+        assertThat(result.toEmbed()).containsExactly("b.java");
         assertThat(result.toDelete()).containsExactly("c.java");
+    }
+
+    @Test
+    void scan_noJsonl_noIndex_fullUpdate() throws Exception {
+        writeDiskFile("a.java", 1_000);
+        writeDiskFile("b.java", 2_000);
+
+        LiveUpdateScanner.ScanResult result = scanner.scan(entry("p"));
+
+        assertThat(result.generatedAt()).isZero();
+        assertThat(result.toEmbed()).containsExactlyInAnyOrder("a.java", "b.java");
+        assertThat(result.toDelete()).isEmpty();
     }
 
     @Test

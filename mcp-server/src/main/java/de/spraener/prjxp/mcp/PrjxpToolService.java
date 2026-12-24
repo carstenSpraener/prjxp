@@ -252,14 +252,31 @@ public class PrjxpToolService {
             files++;
             for (int i = 0; i < Math.min(2, fileHits.size()); i++) {
                 SearchHit hit = fileHits.get(i);
-                sb.append(hit.file()).append(':').append(hit.lineFrom()).append(": ")
-                        .append(hit.snippet()).append('\n');
+                sb.append(hit.file());
+                if (hit.lineFrom() != null) {
+                    sb.append(':').append(hit.lineFrom());
+                }
+                if (hit.snippet() != null) {
+                    sb.append(": ").append(hit.snippet());
+                }
+                String unit = unitSuffix(hit.chunkId());
+                if (unit != null) {
+                    sb.append("   [#").append(unit).append(']');
+                }
+                sb.append('\n');
             }
             SearchHit first = fileHits.get(0);
-            int line = first.lineFrom() == null ? 1 : first.lineFrom();
-            sb.append("→ readFile(\"").append(first.file()).append("\", offset=")
-                    .append(Math.max(1, line - 5)).append(", limit=40)\n");
-            if (looksLikeFqn(first.chunkId())) {
+            if (first.lineFrom() != null) {
+                int line = first.lineFrom();
+                sb.append("→ readFile(\"").append(first.file()).append("\", offset=")
+                        .append(Math.max(1, line - 5)).append(", limit=40)\n");
+            } else if (first.chunkId() != null && !first.chunkId().isBlank()) {
+                // Synthesized prose (no 1:1 line mapping): its chunk id is the address.
+                sb.append("→ readChunks(ids=\"").append(first.chunkId()).append("\")\n");
+            } else {
+                sb.append("→ readFile(\"").append(first.file()).append("\")\n");
+            }
+            if (first.lineFrom() != null && looksLikeFqn(first.chunkId())) {
                 sb.append("→ readChunks(ids=\"").append(first.chunkId()).append("\")\n");
             }
             sb.append('\n');
@@ -379,14 +396,10 @@ public class PrjxpToolService {
     }
 
     /**
-     * grep -l default: the cheap file list. Unknown or blank values fall back to NAMES — never to
-     * FULL, so a typo cannot escalate to the most expensive mode. {@code lines} (also {@code full})
-     * asks for the anchored {@code file:line} hits.
-     */
-    /**
      * {@code grep -n} is the model, not {@code grep -l}: a caller who searches for a known text
      * almost always needs the location next, and a bare file list forces a second, expensive
-     * pass over the file. The file list stays available as {@code contentLevel=names}.
+     * pass over the file. {@code lines}/{@code full}/{@code snippet} and blank default to FULL;
+     * {@code contentLevel=names} asks for the bare file list.
      */
     public static ContentLevel resolveGrepLevel(String contentLevel) {
         if (contentLevel == null || contentLevel.isBlank()) {
@@ -438,6 +451,10 @@ public class PrjxpToolService {
         }
         if (result.note() != null) {
             sb.append(result.note()).append('\n');
+        }
+        if (result.hits().stream().anyMatch(hit -> hit.lineFrom() == null)) {
+            sb.append("Note: hits without ':line' come from synthesized prose views (no 1:1 line "
+                    + "mapping to readFile). Address them with readChunks(ids=\"<file>#<unit>\").\n");
         }
         return sb.toString();
     }
@@ -749,6 +766,25 @@ public class PrjxpToolService {
 
             String ids
     ) {
+        return readChunks(project, ids, null, null);
+    }
+
+    /**
+     * Reads chunks by id. Content is no longer silently cut at 2,000 chars: by default the
+     * full chunk is returned, bounded only by {@link ToolResultCaps#SEARCH}. A chunk longer
+     * than the output cap (or a caller requesting a narrower window) can be paged by lines
+     * with {@code offset}/{@code limit}; both apply to each requested chunk and the returned
+     * continuation hint names the exact next offset.
+     */
+    public String readChunks(
+            String project,
+
+            String ids,
+
+            Integer offset,
+
+            Integer limit
+    ) {
         if (StringUtils.isBlank(project) || StringUtils.isBlank(ids)) {
             return "ERROR: 'project' and 'ids' are required.";
         }
@@ -764,35 +800,124 @@ public class PrjxpToolService {
         if (idList.isEmpty()) {
             return "ERROR: No valid chunk_ids provided.";
         }
+        int lineOffset = offset == null || offset < 1 ? 1 : offset;
+        int lineLimit = limit == null || limit < 1 ? Integer.MAX_VALUE : limit;
+        String projectName = project.trim();
+        int cap = ToolResultCaps.SEARCH;
 
         StringBuilder sb = new StringBuilder();
-        int cap = 8000;   // total content cap
-        for (String id : idList) {
+        for (int index = 0; index < idList.size(); index++) {
+            String id = idList.get(index);
             List<PxChunk> parts = dao.findById(id);
             if (parts == null || parts.isEmpty()) {
-                sb.append("## ").append(id).append("\n(not found)\n\n");
-                continue;
+                String block = "## " + id + "\n(not found)\n\n";
+                if (sb.length() + block.length() <= cap) {
+                    sb.append(block);
+                    continue;
+                }
+                break;
             }
             PxChunk combined = PxChunk.combine(parts);
             if (combined == null) {
                 continue;
             }
             String content = combined.getContent() == null ? "" : combined.getContent();
-            // Per-chunk cap: 2000 chars to keep the total bounded
-            if (content.length() > 2000) {
-                content = content.substring(0, 2000) + "\n... [truncated]";
-            }
-            sb.append("## ").append(id);
-            if (combined.getFile() != null) {
-                sb.append(" (").append(combined.getFile()).append(")");
-            }
-            sb.append("\n").append(content).append("\n\n");
-            if (sb.length() > cap) {
-                sb.append("\n... [total cap reached, remaining chunks omitted]\n");
+            List<String> lines = Arrays.asList(content.split("\n", -1));
+            int from = Math.min(lines.size(), lineOffset - 1);
+            int to = (int) Math.min(lines.size(), (long) from + lineLimit);
+            String header = "## " + id
+                    + (combined.getFile() != null ? " (" + combined.getFile() + ")" : "")
+                    + "\n";
+            if (from >= lines.size()) {
+                String block = header + "(offset " + lineOffset + " is beyond the chunk's "
+                        + lines.size() + " line(s))\n\n";
+                if (sb.length() + block.length() <= cap) {
+                    sb.append(block);
+                    continue;
+                }
+                appendRemainingChunksNote(sb, idList.subList(index, idList.size()), cap);
                 break;
             }
+            boolean more = to < lines.size();
+            String tail = more
+                    ? "\n... [lines " + (from + 1) + "-" + to + " of " + lines.size()
+                    + "; continue with readChunks(project=\"" + projectName + "\", ids=\""
+                    + id + "\", offset=" + (to + 1) + ")]"
+                    : "";
+            String block = header + String.join("\n", lines.subList(from, to)) + tail + "\n\n";
+            if (sb.length() + block.length() <= cap) {
+                sb.append(block);
+                continue;
+            }
+            // Output cap reached: render as many complete lines as fit and name the next offset.
+            List<String> rest = idList.subList(index, idList.size());
+            String remainingSuffix = rest.size() > 1
+                    ? "; remaining ids: " + String.join(",", rest.subList(1, rest.size()))
+                    : "";
+            int maxNoteReserve = continuationNote(cap, projectName, id, lines.size(), lines.size(),
+                    remainingSuffix).length();
+            int remaining = cap - sb.length();
+            if (remaining <= header.length() + maxNoteReserve + 80) {
+                appendRemainingChunksNote(sb, idList.subList(index, idList.size()), cap);
+                break;
+            }
+            sb.append(header);
+            int next = from;
+            for (int li = from; li < to; li++) {
+                String line = lines.get(li);
+                int needed = line.length() + (li > from ? 1 : 0);
+                if (sb.length() + needed > cap - maxNoteReserve) {
+                    break;
+                }
+                if (li > from) {
+                    sb.append('\n');
+                }
+                sb.append(line);
+                next = li + 1;
+            }
+            if (next == from) {
+                // A single line larger than the whole remaining budget cannot be paged by lines.
+                String firstLine = lines.get(from);
+                String longNote = "\n... [line " + (from + 1) + " is " + firstLine.length()
+                        + " chars and exceeds the " + cap + "-char output cap]\n";
+                int room = cap - sb.length() - longNote.length() - 1;
+                if (room > 0) {
+                    sb.append(firstLine, 0, Math.min(firstLine.length(), room)).append('…');
+                }
+                if (sb.length() + longNote.length() <= cap) {
+                    sb.append(longNote);
+                }
+                break;
+            }
+            String note = continuationNote(cap, projectName, id, next, lines.size(), remainingSuffix);
+            if (sb.length() + note.length() > cap) {
+                note = continuationNote(cap, projectName, id, next, lines.size(), "");
+            }
+            if (sb.length() + note.length() <= cap) {
+                sb.append(note);
+            } else if (sb.length() < cap) {
+                sb.append(note, 0, cap - sb.length());
+            }
+            break;
         }
         return sb.toString();
     }
 
+    private static String continuationNote(int cap, String project, String id, int nextLine,
+                                           int totalLines, String suffix) {
+        return "\n... [output cap " + cap + " chars reached at line " + nextLine
+                + " of " + totalLines
+                + "; continue with readChunks(project=\"" + project + "\", ids=\""
+                + id + "\", offset=" + (nextLine + 1) + ")" + suffix + "]\n";
+    }
+
+    private static void appendRemainingChunksNote(StringBuilder sb, List<String> remainingIds, int cap) {
+        String note = "\n... [output cap " + cap + " chars reached; remaining ids: "
+                + String.join(",", remainingIds) + "]\n";
+        if (sb.length() + note.length() <= cap) {
+            sb.append(note);
+        } else if (sb.length() < cap) {
+            sb.append(note, 0, cap - sb.length());
+        }
+    }
 }

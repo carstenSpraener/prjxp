@@ -127,6 +127,13 @@ public class PrjXPConfig {
          * semantic graph. 0 disables the suppression.
          */
         private int boilerplateMinFiles = 3;
+        /**
+         * Runtime ceiling for the semantic-graph batch. Above this many GRAPH NODES (not project
+         * chunks) the phase is skipped with a warning; the search index itself is unaffected.
+         * Memory is bounded by the streaming pipeline, so the guard only exists for runs whose
+         * wall time would be unreasonable. 0 (default) disables it.
+         */
+        private int maxNodes = 0;
     }
 
     /**
@@ -140,6 +147,12 @@ public class PrjXPConfig {
         private int topN = 8;
         /** Shortest accepted term length. */
         private int minTermLength = 3;
+        /**
+         * Runtime ceiling for the signature batch. Above this many chunks the layer is skipped
+         * with a warning. Memory is bounded by the streaming pipeline, so this is only a wall-time
+         * guard. 0 (default) disables it.
+         */
+        private int maxChunks = 0;
     }
 
     // --- Transfer Sektion (externes Embedding) ---

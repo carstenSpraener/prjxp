@@ -180,7 +180,12 @@ public class HubProjectRegistry implements ProjectRegistry {
                             + " — a full reindex is required",
                     entry.getName(), entry.getProfile().modelName(), indexed);
         } else if (indexed == null) {
-            log.warn("Project '{}' has no embedding meta — reindex recommended", entry.getName());
+            if (!entry.isMissingMetaLogged()) {
+                entry.setMissingMetaLogged(true);
+                log.warn("Project '{}' has no embedding meta — reindex recommended", entry.getName());
+            }
+        } else {
+            entry.setMissingMetaLogged(false);
         }
     }
 

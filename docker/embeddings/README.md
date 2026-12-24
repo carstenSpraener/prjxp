@@ -44,6 +44,32 @@ There is no GPU/Metal acceleration on Apple Silicon; use `-cpu` there.
 
 Approximate download/image sizes: CPU ~3–4 GB, CUDA ~6–7 GB (both models included).
 
+## Windows with an NVIDIA GPU
+
+Docker Desktop on Windows reaches the GPU only through the **WSL 2 backend**; a
+Hyper-V backend has no GPU support at all. If the container starts and stops
+immediately, check these in order:
+
+```powershell
+docker compose version                                  # must be V2 (docker compose, not docker-compose)
+docker run --rm --gpus all ghcr.io/carstenspraener/prjxp-embed:vX.Y.Z-cuda nvidia-smi
+docker logs prjxp-embed --tail 50
+docker inspect prjxp-embed --format '{{.State.ExitCode}}'
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `could not select device driver "" with capabilities: [[gpu]]` | GPU not passed to the container | Settings → General → **Use the WSL 2 based engine**; Docker Desktop current; use Compose V2 (V1 ignores `deploy.resources.reservations.devices` silently) |
+| `nvidia-smi` fails inside the container | Windows driver older than CUDA ≥ 12.2, or Hyper-V backend | update the driver, switch to WSL 2 |
+| container exits right after start, log names a child status | the CUDA wrapper found no router for the GPU's compute capability (needs ≥ 7.5) or the model files are missing | check `nvidia-smi --query-gpu=compute_cap --format=csv`, reduce `EMBEDDING_MODELS` to one model |
+| exit code 137 | WSL 2 VM too small for two models on the GPU | `%UserProfile%\.wslconfig` → `[wsl2]` `memory=16GB`, or one model |
+| `docker compose up` fails at the port mapping | Windows reserves dynamic port ranges that can include 8080 | `netstat -ano \| findstr :8080`, then pick another `EMBEDDING_PORT` |
+
+Building the image locally on Windows: `entrypoint.sh` and the `Dockerfile` are
+pinned to LF in `.gitattributes`, and the `Dockerfile` strips a stray `\r` anyway —
+without that, a CRLF checkout produces `bad interpreter: /usr/bin/env bash\r` and
+the container dies before its first log line.
+
 ## Usage with prjxp Compose
 
 The base `docker-compose.yml` is unchanged: its default external embedding
@@ -84,10 +110,10 @@ stays correct. Choose the default model and its prompt/thresholds:
 ## Standalone usage
 
 ```bash
-docker run --rm -p 8080:80 ghcr.io/carstenspraener/prjxp-embed:v0.10.1-cpu
+docker run --rm -p 8080:80 ghcr.io/carstenspraener/prjxp-embed:v0.11.0-cpu
 
 # NVIDIA GPU:
-docker run --rm --gpus all -p 8080:80 ghcr.io/carstenspraener/prjxp-embed:v0.10.1-cuda
+docker run --rm --gpus all -p 8080:80 ghcr.io/carstenspraener/prjxp-embed:v0.11.0-cuda
 ```
 
 Smoke test:

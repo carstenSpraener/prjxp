@@ -60,7 +60,7 @@ class SemanticGraphBatchTest {
         config.getSemanticGraph().setRequireMutual(true);
         batch = new SemanticGraphBatch(
                 new SemanticEdgeBuilder(new LanguagePackRegistry(List.of(), List.of())),
-                new BoilerplateDetector(), new LeidenWeighter(),
+                new BoilerplateDetector(), new LeidenWeighter(), new GraphMetadataPatcher(),
                 config, new ObjectMapper());
     }
 
@@ -232,7 +232,7 @@ class SemanticGraphBatchTest {
 
         String neighbours = metadata(projectChunks("p"), "n0").get(NEIGHBOURS_FIELD);
         assertThat(neighbours.split(java.util.regex.Pattern.quote(SignatureMetadata.LIST_SEPARATOR)))
-                .hasSize(SemanticGraphBatch.MAX_SEMANTIC_NEIGHBOURS);
+                .hasSize(GraphMetadataPatcher.MAX_SEMANTIC_NEIGHBOURS);
     }
 
     @Test
@@ -259,7 +259,8 @@ class SemanticGraphBatchTest {
 
     @Test
     void propagatesIndexReadFailures() throws IOException {        LuceneEmbeddingStore failingStore = Mockito.mock(LuceneEmbeddingStore.class);
-        when(failingStore.readAllVectors(any())).thenThrow(new IOException("read failed"));
+        Mockito.doThrow(new IOException("read failed"))
+                .when(failingStore).streamStoredChunks(any(), any());
 
         assertThatThrownBy(() -> batch.run("p", failingStore))
                 .isInstanceOf(IOException.class)

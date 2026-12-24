@@ -2,16 +2,12 @@ package de.spraener.prjxp.tibed.semantic;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.spraener.prjxp.common.config.PrjXPConfig;
-import de.spraener.prjxp.common.graph.GraphMetadata;
-import de.spraener.prjxp.common.graph.SignatureMetadata;
 import de.spraener.prjxp.common.language.LeidenWeighter;
 import de.spraener.prjxp.common.model.PxChunk;
 import de.spraener.prjxp.common.model.SemanticGraphSidecar;
-import de.spraener.prjxp.common.model.WeightedEdge;
 import de.spraener.prjxp.lucene.LuceneEmbeddingStore;
 import de.spraener.prjxp.lucene.VectorChunk;
 import de.spraener.prjxp.tibed.progress.ProgressListener;
-import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
@@ -22,32 +18,27 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 
+/**
+ * Enrichment stage that clusters the semantic graph of one project and stamps the result onto
+ * its chunks.
+ * <p>
+ * The batch is a <b>streaming</b> pipeline: node table, boilerplate fingerprints, top-k lists,
+ * edges and cluster labels are primitives, and the index is read in batches (twice: stored
+ * fields for the node table, vectors for the kNN queries). Nothing is held per chunk, so a
+ * project with millions of chunks needs no more heap than one with ten thousand — which is what
+ * makes the phase usable for a large code base.
+ */
 @Service
 @RequiredArgsConstructor
 @Log
 public class SemanticGraphBatch {
 
-    private static final String NODE_ID_FIELD =
-            PxChunk.PXCHUNK_METADATA + "." + GraphMetadata.SEMANTIC_NODE_ID;
-    private static final String CLUSTER_ID_FIELD =
-            PxChunk.PXCHUNK_METADATA + "." + GraphMetadata.SEMANTIC_CLUSTER_ID;
-    private static final String NEIGHBOURS_FIELD =
-            PxChunk.PXCHUNK_METADATA + "." + SignatureMetadata.SEMANTIC_NEIGHBOURS;
-
-    /** Maximum number of semantic neighbours written per chunk. */
-    static final int MAX_SEMANTIC_NEIGHBOURS = 10;
-
     private final SemanticEdgeBuilder edgeBuilder;
     private final BoilerplateDetector boilerplateDetector;
     private final LeidenWeighter leidenWeighter;
+    private final GraphMetadataPatcher metadataPatcher;
     private final PrjXPConfig config;
     private final ObjectMapper objectMapper;
 
@@ -66,8 +57,8 @@ public class SemanticGraphBatch {
 
     /**
      * Like {@link #run(String, LuceneEmbeddingStore, String)} but reports progress via
-     * {@code listener}: the kNN search (the dominant cost) as (completedQueries, input.size()),
-     * plus a final tick (input.size(), input.size()) once clustering/upsert/sidecar are done.
+     * {@code listener}: the kNN search (the dominant cost) as (completedQueries, nodeCount),
+     * plus a final tick (nodeCount, nodeCount) once clustering/upsert/sidecar are done.
      * A {@code null} listener is treated as NOOP.
      */
     public void run(String project, LuceneEmbeddingStore store, String embeddingModel,
@@ -77,107 +68,187 @@ public class SemanticGraphBatch {
         if (graphConfig == null || !graphConfig.isEnabled()) {
             return;
         }
-        if (graphConfig.isCalibrate()) {
-            calibrateGamma(project, store, graphConfig);
+
+        // ---- Pass 1: node table + boilerplate fingerprints (stored fields only, no vectors) ----
+        SemanticNodes.Builder builder = SemanticNodes.builder();
+        BoilerplateIndex boilerplate = boilerplateDetector.index(graphConfig.getBoilerplateMinFiles());
+        List<String> fingerprints = new ArrayList<>();
+        store.streamStoredChunks(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project), batch -> {
+            for (VectorChunk chunk : batch) {
+                if (!edgeBuilder.isSemanticNode(chunk)) {
+                    continue;
+                }
+                boolean added = !builder.contains(chunk.nodeId());
+                builder.add(chunk.nodeId(), chunk.id(), edgeBuilder.isDocMime(chunk));
+                if (added) {
+                    String fingerprint = BoilerplateIndex.fingerprintOf(chunk.content());
+                    fingerprints.add(fingerprint);
+                    boilerplate.addFingerprint(fingerprint, fileOf(chunk));
+                }
+            }
+        });
+        SemanticNodes nodes = builder.build();
+
+        if (graphConfig.getMaxNodes() > 0 && nodes.size() > graphConfig.getMaxNodes()) {
+            log.warning("Semantic graph for " + project + " skipped: " + nodes.size()
+                    + " graph nodes exceed prjxp.semanticGraph.maxNodes=" + graphConfig.getMaxNodes()
+                    + " (raise or disable the ceiling if this machine can afford the run)");
             return;
         }
 
-        List<VectorChunk> projectChunks = store.readAllVectors(projectFilter(project));
-        BoilerplateDetector.Result filtered = boilerplateDetector.filter(
-                edgeBuilder.selectInputChunks(projectChunks),
-                graphConfig.getBoilerplateMinFiles());
-        List<VectorChunk> input = filtered.graphInput();
-        EdgeConfig edgeConfig = edgeConfigOf(graphConfig);
-        List<SemanticEdge> edges = input.isEmpty()
-                ? List.of()
-                : edgeBuilder.buildSemanticEdges(store, project, input, edgeConfig, progress);
-        List<String> nodeIds = input.stream().map(VectorChunk::nodeId).toList();
-        List<WeightedEdge> weightedEdges = edges.stream()
-                .map(edge -> new WeightedEdge(edge.source(), edge.target(), edge.strength()))
-                .toList();
-        Map<String, String> clusterByNode = input.isEmpty()
-                ? Map.of()
-                : leidenWeighter.clusterWeighted(nodeIds, weightedEdges, graphConfig.getGamma());
-        Map<String, Long> clusterSizes = clusterByNode.values().stream()
-                .collect(Collectors.groupingBy(cluster -> cluster, Collectors.counting()));
-
-        // Node id → logical chunk id of the semantic-graph members, plus undirected adjacency of
-        // the semantic edges: both feed the semantic_neighbours metadata of the pointer block.
-        Map<String, String> nodeIdToChunkId = input.stream()
-                .collect(Collectors.toMap(VectorChunk::nodeId, VectorChunk::id, (a, b) -> a));
-        Map<String, Set<String>> adjacency = new HashMap<>();
-        for (SemanticEdge edge : edges) {
-            adjacency.computeIfAbsent(edge.source(), k -> new LinkedHashSet<>()).add(edge.target());
-            adjacency.computeIfAbsent(edge.target(), k -> new LinkedHashSet<>()).add(edge.source());
-        }
-
-        Set<String> graphNodeIds = input.stream().map(VectorChunk::nodeId).collect(Collectors.toSet());
-        List<VectorChunk> updates = new ArrayList<>(projectChunks.size());
-        for (VectorChunk chunk : projectChunks) {
-            boolean inGraph = graphNodeIds.contains(chunk.nodeId());
-            String clusterId = inGraph ? clusterByNode.get(chunk.nodeId()) : null;
-            if (clusterId == null || clusterSizes.getOrDefault(clusterId, 0L) < 2) {
-                clusterId = null;
+        boolean[] excluded = new boolean[nodes.size()];
+        int excludedChunks = 0;
+        for (int node = 0; node < nodes.size(); node++) {
+            if (boilerplate.isBoilerplateFingerprint(fingerprints.get(node))) {
+                excluded[node] = true;
+                excludedChunks++;
             }
-
-            Map<String, String> metadataPatch = new HashMap<>();
-            // null deletes the key in the Lucene document: chunks outside the graph input
-            // (suppressed boilerplate, non-input chunks) must not carry graph metadata.
-            metadataPatch.put(NODE_ID_FIELD, inGraph ? chunk.nodeId() : null);
-            metadataPatch.put(CLUSTER_ID_FIELD, clusterId);
-            metadataPatch.put(NEIGHBOURS_FIELD,
-                    inGraph ? semanticNeighbours(chunk, adjacency, nodeIdToChunkId) : null);
-            updates.add(new VectorChunk(chunk.nodeId(), chunk.id(), chunk.project(), chunk.part(),
-                    null, null, metadataPatch));
         }
 
-        store.upsertAll(updates);
-        writeSidecar(project, input.size(), filtered, graphConfig, embeddingModel);
-        if (!input.isEmpty()) {
-            progress.update(input.size(), input.size());   // final tick: the whole phase is done
+        if (graphConfig.isCalibrate()) {
+            calibrateGamma(project, store, nodes, excluded, graphConfig);
+            return;
         }
-        log.info("Semantic graph for " + project + ": " + input.size() + " nodes"
-                + boilerplateLog(filtered)
-                + ", " + edges.size() + " edges, " + clusterSizes.size() + " clusters, "
-                + updates.size() + " project documents refreshed");
+
+        // ---- Pass 2: one kNN query per graph node, vectors streamed per batch ----
+        EdgeSet edges = edgeBuilder.buildEdgeSet(store, project, nodes, excluded,
+                edgeConfigOf(graphConfig), progress);
+
+        // ---- Leiden over the graph nodes only (boilerplate/foreign nodes stay outside) ----
+        int[] graphIndexOf = new int[nodes.size()];
+        List<Integer> nodeOfGraphIndex = new ArrayList<>(nodes.size());
+        for (int node = 0; node < nodes.size(); node++) {
+            if (excluded[node]) {
+                graphIndexOf[node] = -1;
+            } else {
+                graphIndexOf[node] = nodeOfGraphIndex.size();
+                nodeOfGraphIndex.add(node);
+            }
+        }
+        int[] clusterOfGraph = cluster(nodes, edges, nodeOfGraphIndex, graphConfig.getGamma());
+        int[] clusterLabel = new int[nodes.size()];
+        int[] clusterSizes = new int[maxLabel(clusterOfGraph) + 1];
+        for (int node = 0; node < nodes.size(); node++) {
+            int label = graphIndexOf[node] < 0 ? -1 : clusterOfGraph[graphIndexOf[node]];
+            clusterLabel[node] = label;
+            if (label >= 0) {
+                clusterSizes[label]++;
+            }
+        }
+
+        // ---- Write metadata page by page ----
+        long written = metadataPatcher.patch(project, store,
+                new GraphMetadataPatcher.Input(nodes, clusterLabel, clusterSizes,
+                        edges.toCsr(nodes.size())),
+                GraphMetadataPatcher.DEFAULT_PAGE_SIZE);
+
+        writeSidecar(project, nodeOfGraphIndex.size(), excludedChunks, graphConfig, embeddingModel);
+        if (nodes.size() > 0) {
+            progress.update(nodes.size(), nodes.size());   // final tick: the whole phase is done
+        }
+        log.info("Semantic graph for " + project + ": " + nodes.size() + " nodes"
+                + boilerplateLog(boilerplate, excludedChunks)
+                + ", " + edges.size() + " edges, " + (clusterSizes.length - 1) + " clusters, "
+                + written + " project documents refreshed");
+    }
+
+    /**
+     * Runs Leiden on the graph nodes, with primitive edge arrays in node indices. Isolated nodes
+     * (no edge survived the filters) keep their own singleton cluster, exactly as before.
+     */
+    private int[] cluster(SemanticNodes nodes, EdgeSet edges, List<Integer> nodeOfGraphIndex,
+                          double gamma) {
+        int graphSize = nodeOfGraphIndex.size();
+        if (graphSize == 0) {
+            return new int[0];
+        }
+        int[] indexOfNode = new int[nodes.size()];
+        java.util.Arrays.fill(indexOfNode, -1);
+        for (int graphIndex = 0; graphIndex < graphSize; graphIndex++) {
+            indexOfNode[nodeOfGraphIndex.get(graphIndex)] = graphIndex;
+        }
+
+        int[] sources = new int[edges.size()];
+        int[] targets = new int[edges.size()];
+        double[] strengths = new double[edges.size()];
+        int kept = 0;
+        for (int edge = 0; edge < edges.size(); edge++) {
+            int source = indexOfNode[edges.source(edge)];
+            int target = indexOfNode[edges.target(edge)];
+            if (source < 0 || target < 0) {
+                continue;
+            }
+            sources[kept] = source;
+            targets[kept] = target;
+            strengths[kept] = edges.strength(edge);
+            kept++;
+        }
+        if (kept < sources.length) {
+            sources = java.util.Arrays.copyOf(sources, kept);
+            targets = java.util.Arrays.copyOf(targets, kept);
+            strengths = java.util.Arrays.copyOf(strengths, kept);
+        }
+        return leidenWeighter.clusterWeighted(graphSize, sources, targets, strengths, gamma);
+    }
+
+    /**
+     * Runs the clustering for a range of resolutions and logs the outcome — the tuning path used
+     * during E2E calibration. Nothing is written to the index or the sidecar.
+     */
+    private void calibrateGamma(String project, LuceneEmbeddingStore store, SemanticNodes nodes,
+                                boolean[] excluded, PrjXPConfig.SemanticGraphConfig graphConfig)
+            throws IOException {
+        EdgeSet edges = edgeBuilder.buildEdgeSet(store, project, nodes, excluded,
+                edgeConfigOf(graphConfig), ProgressListener.NOOP);
+        List<Integer> nodeOfGraphIndex = new ArrayList<>(nodes.size());
+        for (int node = 0; node < nodes.size(); node++) {
+            if (!excluded[node]) {
+                nodeOfGraphIndex.add(node);
+            }
+        }
+        log.info("Calibrating gamma for " + nodeOfGraphIndex.size() + " nodes and "
+                + edges.size() + " edges");
+        for (int step = 1; step <= 20; step++) {
+            double gamma = step / 10.0;
+            int[] clusters = cluster(nodes, edges, nodeOfGraphIndex, gamma);
+            int[] sizes = new int[maxLabel(clusters) + 1];
+            for (int label : clusters) {
+                sizes[label]++;
+            }
+            long multiNode = 0;
+            int largest = 0;
+            for (int size : sizes) {
+                if (size > 1) {
+                    multiNode++;
+                }
+                largest = Math.max(largest, size);
+            }
+            log.info(String.format("gamma=%.1f -> %d clusters (%d multi-node), max size %d",
+                    gamma, sizes.length, multiNode, largest));
+        }
+    }
+
+    /** The chunk's file, or null (the boilerplate index maps that to one shared bucket). */
+    private static String fileOf(VectorChunk chunk) {
+        return chunk.metadata() == null ? null : chunk.metadata().get(PxChunk.PXCHUNK_FILE);
+    }
+
+    private static int maxLabel(int[] labels) {
+        int max = -1;
+        for (int label : labels) {
+            max = Math.max(max, label);
+        }
+        return max;
     }
 
     /** The suppression summary for the run log, empty when nothing was excluded. */
-    private static String boilerplateLog(BoilerplateDetector.Result filtered) {
-        if (filtered.excludedChunks() == 0) {
+    private static String boilerplateLog(BoilerplateIndex boilerplate, int excludedChunks) {
+        if (excludedChunks == 0) {
             return "";
         }
-        return " (" + filtered.excludedChunks() + " boilerplate chunks in "
-                + filtered.distinctFingerprints() + " text groups across "
-                + filtered.excludedFiles() + " files excluded)";
-    }
-
-    private void calibrateGamma(
-            String project, LuceneEmbeddingStore store, PrjXPConfig.SemanticGraphConfig graphConfig)
-            throws IOException {
-        List<VectorChunk> input = boilerplateDetector.filter(
-                edgeBuilder.selectInputChunks(store.readAllVectors(projectFilter(project))),
-                graphConfig.getBoilerplateMinFiles()).graphInput();
-        EdgeConfig edgeConfig = edgeConfigOf(graphConfig);
-        List<SemanticEdge> edges = input.isEmpty()
-                ? List.of()
-                : edgeBuilder.buildSemanticEdges(store, project, input, edgeConfig);
-        List<String> nodeIds = input.stream().map(VectorChunk::nodeId).toList();
-        List<WeightedEdge> weightedEdges = edges.stream()
-                .map(edge -> new WeightedEdge(edge.source(), edge.target(), edge.strength()))
-                .toList();
-
-        log.info("Calibrating gamma for " + input.size() + " nodes and " + edges.size() + " edges");
-        for (int step = 1; step <= 20; step++) {
-            double gamma = step / 10.0;
-            Map<String, String> clusters = leidenWeighter.clusterWeighted(nodeIds, weightedEdges, gamma);
-            Map<String, Long> sizes = clusters.values().stream()
-                    .collect(Collectors.groupingBy(cluster -> cluster, Collectors.counting()));
-            long multiNodeClusters = sizes.values().stream().filter(size -> size > 1).count();
-            long largestCluster = sizes.values().stream().mapToLong(Long::longValue).max().orElse(0);
-            log.info(String.format("gamma=%.1f -> %d clusters (%d multi-node), max size %d",
-                    gamma, sizes.size(), multiNodeClusters, largestCluster));
-        }
+        return " (" + excludedChunks + " boilerplate chunks in "
+                + boilerplate.distinctFingerprints() + " text groups across "
+                + boilerplate.excludedFiles() + " files excluded)";
     }
 
     private EdgeConfig edgeConfigOf(PrjXPConfig.SemanticGraphConfig graphConfig) {
@@ -186,30 +257,8 @@ public class SemanticGraphBatch {
                 graphConfig.getParallelism());
     }
 
-    private Filter projectFilter(String project) {
-        return new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project);
-    }
-
-    /**
-     * Comma-separated chunk ids of the chunk's semantic neighbours, or {@code null} to delete the
-     * key (non-input chunks — e.g. methods — never appear in the semantic graph).
-     */
-    private String semanticNeighbours(VectorChunk chunk, Map<String, Set<String>> adjacency,
-                                      Map<String, String> nodeIdToChunkId) {
-        Set<String> neighbourNodeIds = adjacency.get(chunk.nodeId());
-        if (neighbourNodeIds == null || neighbourNodeIds.isEmpty()) {
-            return null;
-        }
-        String neighbours = neighbourNodeIds.stream()
-                .map(nodeIdToChunkId::get)
-                .filter(Objects::nonNull)
-                .limit(MAX_SEMANTIC_NEIGHBOURS)
-                .collect(Collectors.joining(SignatureMetadata.LIST_SEPARATOR));
-        return neighbours.isEmpty() ? null : neighbours;
-    }
-
     private void writeSidecar(
-            String project, int chunkCount, BoilerplateDetector.Result filtered,
+            String project, int nodeCount, int excludedChunks,
             PrjXPConfig.SemanticGraphConfig graphConfig, String embeddingModel) throws IOException {
         SemanticGraphSidecar sidecar = new SemanticGraphSidecar(
                 embeddingModel,
@@ -217,9 +266,9 @@ public class SemanticGraphBatch {
                 graphConfig.getThreshold(),
                 graphConfig.getK(),
                 graphConfig.isRequireMutual(),
-                chunkCount,
+                nodeCount,
                 graphConfig.getBoilerplateMinFiles(),
-                filtered.excludedChunks(),
+                excludedChunks,
                 Instant.now().toString());
         Path indexParent = Path.of(config.getEmbeddingStoreLucene().getIndexPath())
                 .toAbsolutePath()

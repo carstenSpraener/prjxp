@@ -4,6 +4,7 @@ import de.spraener.prjxp.common.model.CodeGraph;
 import de.spraener.prjxp.common.model.GraphEdge;
 import de.spraener.prjxp.common.model.GraphNode;
 import de.spraener.prjxp.common.model.WeightedEdge;
+import de.spraener.prjxp.common.util.LongOpenHashSet;
 import nl.cwts.networkanalysis.Clustering;
 import nl.cwts.networkanalysis.LeidenAlgorithm;
 import nl.cwts.networkanalysis.Network;
@@ -12,6 +13,7 @@ import nl.cwts.util.LargeIntArray;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,47 +86,135 @@ public class LeidenWeighter implements GraphWeighter {
         if (nodeCount == 0) {
             return clusterOf;
         }
-        if (nodeCount == 1) {
-            clusterOf.put(index.keySet().iterator().next(), "s0");
-            return clusterOf;
-        }
 
-        Map<Long, double[]> aggregated = new LinkedHashMap<>();
+        Map<Long, Integer> pairs = new LinkedHashMap<>();
+        List<int[]> endpoints = new ArrayList<>();
+        List<Double> weights = new ArrayList<>();
         for (WeightedEdge edge : weightedEdges) {
             Integer first = index.get(edge.source());
             Integer second = index.get(edge.target());
             if (first == null || second == null || first.equals(second)) {
                 continue;
             }
-
             int low = Math.min(first, second);
             int high = Math.max(first, second);
             long key = ((long) low << 32) | (high & 0xffffffffL);
-            double[] entry = aggregated.get(key);
-            if (entry == null) {
-                aggregated.put(key, new double[]{low, high, edge.weight()});
+            Integer existing = pairs.get(key);
+            if (existing == null) {
+                pairs.put(key, endpoints.size());
+                endpoints.add(new int[]{low, high});
+                weights.add(edge.weight());
             } else {
-                entry[2] += edge.weight();
+                weights.set(existing, weights.get(existing) + edge.weight());
             }
         }
 
-        if (aggregated.isEmpty()) {
-            int cluster = 0;
-            for (String id : index.keySet()) {
-                clusterOf.put(id, "s" + cluster++);
-            }
-            return clusterOf;
+        int[] sources = new int[endpoints.size()];
+        int[] targets = new int[endpoints.size()];
+        double[] strengths = new double[endpoints.size()];
+        for (int i = 0; i < endpoints.size(); i++) {
+            sources[i] = endpoints.get(i)[0];
+            targets[i] = endpoints.get(i)[1];
+            strengths[i] = weights.get(i);
         }
 
-        int edgeCount = aggregated.size();
-        LargeIntArray[] edges = {new LargeIntArray(edgeCount), new LargeIntArray(edgeCount)};
-        LargeDoubleArray edgeWeights = new LargeDoubleArray(edgeCount);
-        int edgeIndex = 0;
-        for (double[] entry : aggregated.values()) {
-            edges[0].set(edgeIndex, (int) entry[0]);
-            edges[1].set(edgeIndex, (int) entry[1]);
-            edgeWeights.set(edgeIndex, entry[2]);
-            edgeIndex++;
+        int[] clusters = clusterWeighted(nodeCount, sources, targets, strengths, gamma);
+        for (Map.Entry<String, Integer> entry : index.entrySet()) {
+            clusterOf.put(entry.getKey(), "s" + clusters[entry.getValue()]);
+        }
+        return clusterOf;
+    }
+
+    /** True when any unordered pair appears more than once (rare: the batch hands in unique edges). */
+    private static boolean hasDuplicatePairs(int[] sources, int[] targets) {
+        LongOpenHashSet seen = new LongOpenHashSet(Math.max(16, sources.length));
+        for (int edge = 0; edge < sources.length; edge++) {
+            if (sources[edge] == targets[edge]) {
+                continue;
+            }
+            if (!seen.add(pairKey(sources[edge], targets[edge]))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static long pairKey(int first, int second) {
+        int low = Math.min(first, second);
+        int high = Math.max(first, second);
+        return ((long) low << 32) | (high & 0xffffffffL);
+    }
+
+    /**
+     * Clusters a graph whose nodes are dense indices and whose edges are primitive arrays.
+     * <p>
+     * Same algorithm, same seed, same iteration count as the id-based overload — the result is
+     * identical, it just avoids the {@code Map<String,Integer>} index, the {@code WeightedEdge}
+     * records and the {@code double[]} aggregation entries. That is what lets the enrichment
+     * batch cluster a project with millions of chunks.
+     *
+     * @param nodeCount number of nodes; every endpoint must be {@code < nodeCount}
+     * @return cluster label per node index
+     */
+    public int[] clusterWeighted(int nodeCount, int[] sources, int[] targets,
+                                 double[] strengths, double gamma) {
+        if (nodeCount <= 0) {
+            return new int[0];
+        }
+        int edgeCount = sources.length;
+        boolean noEdges = true;
+        for (int edge = 0; edge < edgeCount; edge++) {
+            if (sources[edge] != targets[edge]) {
+                noEdges = false;
+                break;
+            }
+        }
+        if (noEdges) {
+            int[] isolated = new int[nodeCount];
+            for (int node = 0; node < nodeCount; node++) {
+                isolated[node] = node;
+            }
+            return isolated;
+        }
+
+        int[] uniqueSources = sources;
+        int[] uniqueTargets = targets;
+        double[] uniqueWeights = strengths;
+        if (hasDuplicatePairs(sources, targets)) {
+            // CWTS rejects repeated endpoints; the id-based overload summed their weights.
+            java.util.LinkedHashMap<Long, Integer> slotByPair = new java.util.LinkedHashMap<>();
+            java.util.List<Integer> slotSources = new ArrayList<>();
+            java.util.List<Integer> slotTargets = new ArrayList<>();
+            java.util.List<Double> slotWeights = new ArrayList<>();
+            for (int edge = 0; edge < edgeCount; edge++) {
+                long key = pairKey(sources[edge], targets[edge]);
+                Integer slot = slotByPair.get(key);
+                if (slot == null) {
+                    slotByPair.put(key, slotSources.size());
+                    slotSources.add(sources[edge]);
+                    slotTargets.add(targets[edge]);
+                    slotWeights.add(strengths[edge]);
+                } else {
+                    slotWeights.set(slot, slotWeights.get(slot) + strengths[edge]);
+                }
+            }
+            uniqueSources = new int[slotSources.size()];
+            uniqueTargets = new int[slotTargets.size()];
+            uniqueWeights = new double[slotWeights.size()];
+            for (int slot = 0; slot < uniqueSources.length; slot++) {
+                uniqueSources[slot] = slotSources.get(slot);
+                uniqueTargets[slot] = slotTargets.get(slot);
+                uniqueWeights[slot] = slotWeights.get(slot);
+            }
+        }
+
+        int uniqueCount = uniqueSources.length;
+        LargeIntArray[] edges = {new LargeIntArray(uniqueCount), new LargeIntArray(uniqueCount)};
+        LargeDoubleArray edgeWeights = new LargeDoubleArray(uniqueCount);
+        for (int edge = 0; edge < uniqueCount; edge++) {
+            edges[0].set(edge, uniqueSources[edge]);
+            edges[1].set(edge, uniqueTargets[edge]);
+            edgeWeights.set(edge, uniqueWeights[edge]);
         }
 
         Network network = new Network(nodeCount, false, edges, edgeWeights, false, true);
@@ -132,10 +222,11 @@ public class LeidenWeighter implements GraphWeighter {
                 gamma, N_ITERATIONS, RANDOMNESS, new Random(SEED));
         Clustering clustering = algorithm.findClustering(network);
         clustering.orderClustersByNNodes();
-        for (Map.Entry<String, Integer> entry : index.entrySet()) {
-            clusterOf.put(entry.getKey(), "s" + clustering.getCluster(entry.getValue()));
+        int[] clusters = new int[nodeCount];
+        for (int node = 0; node < nodeCount; node++) {
+            clusters[node] = clustering.getCluster(node);
         }
-        return clusterOf;
+        return clusters;
     }
 
     /** Maps every node id to its Leiden cluster id ({@code c0}, {@code c1}, …). */

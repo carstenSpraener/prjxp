@@ -97,6 +97,26 @@ class PrjxpToolServiceGrepTest {
     }
 
     @Test
+    void grepRendersSynthesizedProseHitWithoutLineAndPointsToReadChunks() {
+        SearchHit hit = new SearchHit("sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126",
+                0.0, "sgb_2/BJNR295500003.xml", null, null,
+                "Leistungsberechtigte sind ...", "grep", Map.of());
+        when(grepSearchService.searchMatches(eq("Leistungsberechtigte"), eq("p"), isNull(), anyInt(),
+                anyBoolean(), eq(GrepMode.SUBSTRING)))
+                .thenReturn(new GrepResult(List.of(hit), 1, null));
+
+        String out = service.grep("Leistungsberechtigte", "p", null, null, 20, true, null);
+
+        assertThat(out)
+                .contains("sgb_2/BJNR295500003.xml: Leistungsberechtigte sind ...")
+                .contains("[#norm:BJNR295500003BJNE000926126]")
+                .contains("hits without ':line'")
+                .contains("readChunks(ids=\"<file>#<unit>\")")
+                .doesNotContain("sgb_2/BJNR295500003.xml:1")
+                .doesNotContain("offset=1");
+    }
+
+    @Test
     void grepWithNamesReturnsTheFileListWithoutLines() {
         when(grepSearchService.searchFiles(eq("run"), eq("p"), isNull(), anyInt(), anyBoolean(), eq(GrepMode.SUBSTRING)))
                 .thenReturn(new GrepResult(List.of(fileHit("a/A.java"), fileHit("b/B.java")), 2, null));

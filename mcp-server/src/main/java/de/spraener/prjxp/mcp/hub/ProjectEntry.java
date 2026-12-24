@@ -67,6 +67,9 @@ public class ProjectEntry {
     /** True when the configured model differs from the one the index was built with — search is blocked. */
     @lombok.Setter
     private volatile boolean embeddingMismatch;
+    /** True once the "no embedding meta" warning was logged for this entry (avoids 60 s log spam). */
+    @lombok.Setter
+    private volatile boolean missingMetaLogged;
 
     public ProjectEntry(String name, Path rootDir, Kind kind, String source, ProjectDefinition definition, PrjXPEmbeddingStoreReference storeRef) {
         this.name = name;

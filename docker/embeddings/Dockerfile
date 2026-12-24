@@ -52,6 +52,9 @@ ENV GATEWAY_LISTEN=:80
 COPY --from=model-builder /models /models
 COPY --from=gateway-builder /out/prjxp-embed-gateway /usr/local/bin/prjxp-embed-gateway
 COPY --chmod=0755 docker/embeddings/entrypoint.sh /usr/local/bin/prjxp-embed-entrypoint
+# A checkout with core.autocrlf=true (Windows) would ship a CRLF shebang, and the
+# container would die with "bad interpreter" before printing anything.
+RUN sed -i 's/\r$//' /usr/local/bin/prjxp-embed-entrypoint
 COPY --chmod=0644 docker/embeddings/README.md /usr/local/share/prjxp-embed/README.md
 
 EXPOSE 80

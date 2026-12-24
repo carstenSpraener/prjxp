@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -995,6 +996,44 @@ class PipelineOrchestratorTest {
     }
 
     @Test
+    void runLiveUpdate_streamsChunkingAndEmbeddingInFileBatches() throws Exception {
+        Path dir = projectDir("alpha");
+        List<String> files = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            String rel = "F" + i + ".java";
+            Files.writeString(dir.resolve(rel), "public class F" + i + " {}");
+            files.add(rel);
+        }
+        registry.registerProject("alpha", dir);
+        registry.definitionOf("alpha").setTibedBatchSize(2);   // 5 files -> batches 2,2,1
+
+        orchestrator = new PipelineOrchestrator(registry, chunkProcess, exportService, compatibilityChecker, embeddingModel, luceneStore, hub, objMapper, embedder, scanner);
+        stubScanner("alpha", new LinkedHashSet<>(files), Set.of());
+        when(chunkProcess.executeForFiles(any(), any())).thenAnswer(inv -> {
+            List<Path> batch = inv.getArgument(1);
+            return batch.stream().map(path -> {
+                String name = path.getFileName().toString();
+                return chunk("id-" + name, name, "content " + name);
+            }).toList();
+        });
+        when(embedder.embed(any(), any())).thenAnswer(inv -> {
+            List<PxChunk> batch = inv.getArgument(0);
+            return batch.stream().map(c -> EmbeddedChunkRecord.from(c, vec())).toList();
+        });
+
+        orchestrator.enqueueLiveUpdate("alpha");
+        awaitEmbeddingInFlight(registry, "alpha", false);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Path>> captor = ArgumentCaptor.forClass(List.class);
+        verify(chunkProcess, times(3)).executeForFiles(any(), captor.capture());
+        assertThat(captor.getAllValues().stream().map(List::size).toList())
+                .containsExactly(2, 2, 1);
+        assertThat(readJsonlLines(tempRoot.resolve("live").resolve("alpha.live-embedded.jsonl")))
+                .hasSize(5);
+    }
+
+    @Test
     void runLiveUpdate_deletesRemovedFiles() throws Exception {
         registry.registerProject("alpha", projectDir("alpha"));
         indexFileChunk("alpha", "old-1", "old.java");   // in the index, gone from disk
@@ -1045,7 +1084,10 @@ class PipelineOrchestratorTest {
         // the failure (in Phase 1) discards the .tmp and keeps the old index intact
         assertThat(Files.exists(tempRoot.resolve("live").resolve("alpha.live-embedded.jsonl.tmp"))).isFalse();
         assertThat(luceneStore.hasMatch(new IsEqualTo(PxChunk.PXCHUNK_ID, "old-a"))).isTrue();   // old chunk intact
-        assertThat(registry.entry("alpha").orElseThrow().getStatus()).isEqualTo(ProjectStatus.READY);   // stays searchable
+        ProjectEntry failedEntry = registry.entry("alpha").orElseThrow();
+        assertThat(failedEntry.getStatus()).isEqualTo(ProjectStatus.READY);   // stays searchable
+        assertThat(failedEntry.getNextScanAt()).as("failed live update backs off instead of hot-looping")
+                .isGreaterThan(System.currentTimeMillis());
     }
 
     @Test

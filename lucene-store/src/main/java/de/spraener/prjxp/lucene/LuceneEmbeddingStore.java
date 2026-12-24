@@ -10,6 +10,7 @@ import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
 import de.spraener.prjxp.common.model.ChunkPathPreference;
 import de.spraener.prjxp.common.model.PxChunk;
+import de.spraener.prjxp.common.util.LongOpenHashSet;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.KnnFloatVectorField;
@@ -32,6 +33,8 @@ import org.apache.lucene.search.KnnFloatVectorQuery;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreMode;
+import org.apache.lucene.search.SimpleCollector;
+import org.apache.lucene.index.StoredFields;
 import org.apache.lucene.search.SearcherManager;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
@@ -55,6 +58,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 import lombok.extern.java.Log;
 import java.util.stream.Collectors;
 
@@ -397,13 +401,40 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
      * next {@code upsertAll} for the identity removes the stale duplicates.
      */
     public List<VectorChunk> readAllVectors(Filter filter) throws IOException {
+        List<VectorChunk> chunks = new ArrayList<>();
+        streamVectorChunks(filter, chunks::addAll, false);
+        return deduplicateByIdentity(chunks);
+    }
+
+    /**
+     * Streams every chunk of {@code filter} in reader order (segment, then doc id), handing out
+     * batches of at most {@link ChunkStream#BATCH_SIZE} chunks. Vectors are set.
+     * <p>
+     * The searcher lease lives inside this method: it is released when the stream ends or the
+     * consumer throws. Only one batch is alive at a time, so a caller can enrich a project of
+     * any size with a bounded heap.
+     * <p>
+     * Duplicate store identities (an index written before import-side deduplication can hold
+     * several documents for one {@code (project, id, part)}) are skipped: the first document
+     * wins and a warning is logged. {@link #readAllVectors(Filter)} keeps the stricter
+     * "production path wins" rule, because it sees all candidates before deciding.
+     */
+    public void streamVectorChunks(Filter filter, Consumer<List<VectorChunk>> consumer) throws IOException {
+        streamVectorChunks(filter, consumer, true);
+    }
+
+    private void streamVectorChunks(Filter filter, Consumer<List<VectorChunk>> consumer,
+                                    boolean skipDuplicates) throws IOException {
         ensureOpen();
         IndexSearcher searcher = getSearcher();
         try {
             Query query = filter == null ? new MatchAllDocsQuery() : LuceneFilterConverter.convert(filter);
             Weight weight = searcher.createWeight(
                     searcher.rewrite(query), ScoreMode.COMPLETE_NO_SCORES, 1f);
-            List<VectorChunk> chunks = new ArrayList<>();
+            StoredFields storedFields = searcher.storedFields();
+            LongOpenHashSet seen = new LongOpenHashSet();
+            List<VectorChunk> batch = new ArrayList<>(ChunkStream.BATCH_SIZE);
+            int duplicates = 0;
             for (LeafReaderContext leafContext : searcher.getIndexReader().leaves()) {
                 LeafReader leaf = leafContext.reader();
                 FloatVectorValues values = leaf.getFloatVectorValues(VECTOR_FIELD);
@@ -414,24 +445,88 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
                 // Random-access filter membership: the vector iterator is denser than the
                 // filter iterator, and DocIdSetIterator only guarantees forward motion.
                 FixedBitSet matches = FilterDocs.matchingDocs(weight, leafContext);
-                Bits liveDocs = leaf.getLiveDocs();
                 KnnVectorValues.DocIndexIterator vectors = values.iterator();
                 for (int docId = vectors.nextDoc();
                      docId != DocIdSetIterator.NO_MORE_DOCS;
                      docId = vectors.nextDoc()) {
-                    if (liveDocs != null && !liveDocs.get(docId)) {
-                        continue;
-                    }
                     if (!matches.get(docId)) {
                         continue;
                     }
 
                     float[] vector = values.vectorValue(vectors.index()).clone();
-                    Document document = searcher.storedFields().document(leafContext.docBase + docId);
-                    chunks.add(toVectorChunk(document, vector));
+                    Document document = storedFields.document(leafContext.docBase + docId);
+                    VectorChunk chunk = toVectorChunk(document, vector);
+                    if (skipDuplicates
+                            && !seen.add(ChunkStream.identityHash(chunk.project(), chunk.id(), chunk.part()))) {
+                        duplicates++;
+                        log.fine("Skipping duplicate store identity in stream: " + chunk.nodeId());
+                        continue;
+                    }
+                    batch.add(chunk);
+                    if (batch.size() >= ChunkStream.BATCH_SIZE) {
+                        consumer.accept(batch);
+                        batch = new ArrayList<>(ChunkStream.BATCH_SIZE);
+                    }
                 }
             }
-            return deduplicateByIdentity(chunks);
+            if (duplicates > 0) {
+                log.warning("Streaming read skipped " + duplicates
+                        + " document(s) with a duplicate (project, id, part) identity"
+                        + " — the first occurrence wins");
+            }
+            if (!batch.isEmpty()) {
+                consumer.accept(batch);
+            }
+        } finally {
+            releaseSearcher(searcher);
+        }
+    }
+
+    /**
+     * Like {@link #streamVectorChunks(Filter, Consumer)} but without reading vectors:
+     * {@code chunk.vector()} is {@code null} and every live document matching the filter is
+     * delivered, including documents that carry no vector field at all.
+     * <p>
+     * Use it for passes that only need metadata and content — counting nodes, fingerprints.
+     */
+    public void streamStoredChunks(Filter filter, Consumer<List<VectorChunk>> consumer) throws IOException {
+        ensureOpen();
+        IndexSearcher searcher = getSearcher();
+        try {
+            Query query = filter == null ? new MatchAllDocsQuery() : LuceneFilterConverter.convert(filter);
+            Weight weight = searcher.createWeight(
+                    searcher.rewrite(query), ScoreMode.COMPLETE_NO_SCORES, 1f);
+            StoredFields storedFields = searcher.storedFields();
+            LongOpenHashSet seen = new LongOpenHashSet();
+            List<VectorChunk> batch = new ArrayList<>(ChunkStream.BATCH_SIZE);
+            int duplicates = 0;
+            for (LeafReaderContext leafContext : searcher.getIndexReader().leaves()) {
+                FixedBitSet matches = FilterDocs.matchingDocs(weight, leafContext);
+                int docId = matches.nextSetBit(0);
+                while (docId != DocIdSetIterator.NO_MORE_DOCS) {
+                    Document document = storedFields.document(leafContext.docBase + docId);
+                    VectorChunk chunk = toVectorChunk(document, null);
+                    if (!seen.add(ChunkStream.identityHash(chunk.project(), chunk.id(), chunk.part()))) {
+                        duplicates++;
+                    } else {
+                        batch.add(chunk);
+                        if (batch.size() >= ChunkStream.BATCH_SIZE) {
+                            consumer.accept(batch);
+                            batch = new ArrayList<>(ChunkStream.BATCH_SIZE);
+                        }
+                    }
+                    int next = docId + 1;
+                    docId = next < matches.length() ? matches.nextSetBit(next) : DocIdSetIterator.NO_MORE_DOCS;
+                }
+            }
+            if (duplicates > 0) {
+                log.warning("Streaming read skipped " + duplicates
+                        + " document(s) with a duplicate (project, id, part) identity"
+                        + " — the first occurrence wins");
+            }
+            if (!batch.isEmpty()) {
+                consumer.accept(batch);
+            }
         } finally {
             releaseSearcher(searcher);
         }
@@ -933,40 +1028,9 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
         }
     }
 
-    /** Count distinct files for a specific project (paged — no arbitrary cap). */
+    /** Count distinct files for a specific project (streaming — no TopDocs allocation, no paging). */
     public int countFilesByProject(String projectName) {
-        ensureOpen();
-        try {
-            IndexSearcher searcher = getSearcher();
-            try {
-                Query query = new org.apache.lucene.search.TermQuery(
-                    new org.apache.lucene.index.Term(de.spraener.prjxp.common.model.PxChunk.PXCHUNK_PROJECT, projectName));
-                int maxDoc = searcher.getIndexReader().maxDoc();
-                java.util.Set<String> files = new java.util.HashSet<>();
-                int from = 0;
-                final int pageSize = 5000;
-                while (from < maxDoc) {
-                    int size = Math.min(pageSize, maxDoc - from);
-                    TopDocs docs = searcher.search(query, from + size);
-                    int sliceEnd = Math.min(from + size, docs.scoreDocs.length);
-                    for (int i = from; i < sliceEnd; i++) {
-                        Document d = searcher.storedFields().document(docs.scoreDocs[i].doc);
-                        String file = d.get(de.spraener.prjxp.common.model.PxChunk.PXCHUNK_FILE);
-                        if (file != null) files.add(file);
-                    }
-                    if (sliceEnd < docs.totalHits.value()) {
-                        from += size;
-                    } else {
-                        break;
-                    }
-                }
-                return files.size();
-            } finally {
-                releaseSearcher(searcher);
-            }
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to count files for project " + projectName, e);
-        }
+        return listFilesByProject(projectName, null).size();
     }
 
     /**
@@ -978,33 +1042,37 @@ public class LuceneEmbeddingStore implements EmbeddingStore<TextSegment>, org.sp
         try {
             IndexSearcher searcher = getSearcher();
             try {
-                Query query = new org.apache.lucene.search.TermQuery(
-                    new org.apache.lucene.index.Term(de.spraener.prjxp.common.model.PxChunk.PXCHUNK_PROJECT, projectName));
+                Query query = new TermQuery(new Term(PxChunk.PXCHUNK_PROJECT, projectName));
                 if (filter != null) {
                     query = new BooleanQuery.Builder()
                             .add(new BooleanClause(query, BooleanClause.Occur.FILTER))
                             .add(LuceneFilterConverter.convert(filter), BooleanClause.Occur.FILTER)
                             .build();
                 }
-                java.util.Set<String> files = new java.util.HashSet<>();
-                int maxDoc = searcher.getIndexReader().maxDoc();
-                int from = 0;
-                final int pageSize = 5000;
-                while (from < maxDoc) {
-                    int size = Math.min(pageSize, maxDoc - from);
-                    TopDocs docs = searcher.search(query, from + size);
-                    int sliceEnd = Math.min(from + size, docs.scoreDocs.length);
-                    for (int i = from; i < sliceEnd; i++) {
-                        Document d = searcher.storedFields().document(docs.scoreDocs[i].doc);
-                        String file = d.get(de.spraener.prjxp.common.model.PxChunk.PXCHUNK_FILE);
-                        if (file != null) files.add(file);
+                java.util.Set<String> files = new HashSet<>();
+                StoredFields storedFields = searcher.storedFields();
+                searcher.search(query, new SimpleCollector() {
+                    private int docBase;
+
+                    @Override
+                    protected void doSetNextReader(LeafReaderContext context) {
+                        this.docBase = context.docBase;
                     }
-                    if (sliceEnd < docs.totalHits.value()) {
-                        from += size;
-                    } else {
-                        break;
+
+                    @Override
+                    public void collect(int doc) throws IOException {
+                        Document d = storedFields.document(docBase + doc);
+                        String file = d.get(PxChunk.PXCHUNK_FILE);
+                        if (file != null) {
+                            files.add(file);
+                        }
                     }
-                }
+
+                    @Override
+                    public ScoreMode scoreMode() {
+                        return ScoreMode.COMPLETE_NO_SCORES;
+                    }
+                });
                 return files;
             } finally {
                 releaseSearcher(searcher);

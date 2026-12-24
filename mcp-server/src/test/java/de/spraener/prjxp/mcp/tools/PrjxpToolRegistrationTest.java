@@ -41,6 +41,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -87,7 +88,7 @@ class PrjxpToolRegistrationTest {
 
         ToolSpecification grep = specs.stream().filter(s -> s.name().equals("grep")).findFirst().orElseThrow();
         assertThat(grep.parameters().required()).containsExactly("query", "project");
-        // grep -l by default; contentLevel=lines opts into anchored hits
+        // grep -n default (ContentLevel.FULL); contentLevel=names opts into the file list
         assertThat(grep.parameters().properties()).containsKeys("query", "project", "language", "limit", "includeTests", "contentLevel");
 
         ToolSpecification vectorSearch = specs.stream()
@@ -118,7 +119,7 @@ class PrjxpToolRegistrationTest {
         ToolSpecification readChunks = specs.stream()
                 .filter(s -> s.name().equals("readChunks")).findFirst().orElseThrow();
         assertThat(readChunks.parameters().required()).containsExactly("project", "ids");
-        assertThat(readChunks.parameters().properties()).containsKeys("project", "ids");
+        assertThat(readChunks.parameters().properties()).containsKeys("project", "ids", "offset", "limit");
     }
 
     @Test
@@ -190,7 +191,7 @@ class PrjxpToolRegistrationTest {
 
     @Test
     void grepFormatsHits() {
-        // the level is pinned to NAMES: one "count  path" line per file, no content
+        // the level is explicitly NAMES: one "count  path" line per file, no content
         SearchHit hit = new SearchHit("9  Foo.java", 9.0, "Foo.java", null, null,
                 "9  Foo.java", "grep", Map.of());
         when(mcpTool.grepResult(eq("foo"), eq("p1"), any(), any(), any(), eq(ContentLevel.NAMES)))
@@ -665,12 +666,24 @@ class PrjxpToolRegistrationTest {
 
     @Test
     void readChunksToolDelegatesAndFormatsContent() {
-        when(mcpTool.readChunks(eq("demo"), eq("c1,c2"))).thenReturn("## c1\nbody one\n\n## c2\nbody two");
+        when(mcpTool.readChunks(eq("demo"), eq("c1,c2"), isNull(), isNull()))
+                .thenReturn("## c1\nbody one\n\n## c2\nbody two");
 
         String result = execute("readChunks", Map.of("project", "demo", "ids", "c1,c2"));
 
         assertThat(result).contains("## c1", "body one", "## c2", "body two");
-        verify(mcpTool).readChunks("demo", "c1,c2");
+        verify(mcpTool).readChunks("demo", "c1,c2", null, null);
+    }
+
+    @Test
+    void readChunksPassesPagingParametersThrough() {
+        when(mcpTool.readChunks("demo", "c1", 11, 20)).thenReturn("## c1\npage");
+
+        String result = execute("readChunks", Map.of(
+                "project", "demo", "ids", "c1", "offset", 11, "limit", 20));
+
+        assertThat(result).contains("page");
+        verify(mcpTool).readChunks("demo", "c1", 11, 20);
     }
 
     @Test

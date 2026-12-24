@@ -16,19 +16,16 @@ import lombok.extern.java.Log;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 
 @Log
 @Component
@@ -36,8 +33,6 @@ import java.util.stream.Collectors;
 public class SemanticEdgeBuilder {
 
     private final LanguagePackRegistry registry;
-
-    private record Neighbor(String nodeId, double score) {}
 
     /** Start and cap of the kNN window used to see past same-document parts. */
     private static final int MIN_NEIGHBOUR_WINDOW = 20;
@@ -47,8 +42,9 @@ public class SemanticEdgeBuilder {
         return chunks.stream().filter(this::isSemanticNode).toList();
     }
 
-    private boolean isSemanticNode(VectorChunk chunk) {
-        String mime = chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE);
+    /** True when the chunk is a node of the semantic graph (its pack claims the frame level). */
+    public boolean isSemanticNode(VectorChunk chunk) {
+        String mime = chunk.metadata() == null ? null : chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE);
         if (mime == null || mime.isBlank()) {
             return false;
         }
@@ -62,6 +58,12 @@ public class SemanticEdgeBuilder {
         return SourceMimes.DOC_MIMES.contains(mime);
     }
 
+    /** True when the chunk's MIME is a prose/document type (not code). */
+    public boolean isDocMime(VectorChunk chunk) {
+        String mime = chunk.metadata() == null ? null : chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE);
+        return mime != null && SourceMimes.DOC_MIMES.contains(mime);
+    }
+
     public List<SemanticEdge> buildSemanticEdges(
             LuceneEmbeddingStore store, String project, List<VectorChunk> input, EdgeConfig config)
             throws IOException {
@@ -69,56 +71,54 @@ public class SemanticEdgeBuilder {
     }
 
     /**
-     * Like {@link #buildSemanticEdges(LuceneEmbeddingStore, String, List, EdgeConfig)} but
-     * reports kNN search progress (the dominant cost) via {@code listener} as
-     * (completedQueries, input.size()). A {@code null} listener is treated as NOOP.
+     * Legacy entry point for an already materialized input: builds the dense node table from the
+     * list and delegates to {@link #buildEdgeSet}. Kept for callers and tests that hand in
+     * their own chunks.
      */
     public List<SemanticEdge> buildSemanticEdges(
             LuceneEmbeddingStore store, String project, List<VectorChunk> input, EdgeConfig config,
             ProgressListener listener)
             throws IOException {
-        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
-        Set<String> inputNodeIds = input.stream()
-                .map(VectorChunk::nodeId)
-                .collect(Collectors.toSet());
-        // node id -> logical chunk id (= one document/unit). Two parts of the same unit are not
-        // semantic neighbours: their similarity is an artefact of the split, not knowledge.
-        Map<String, String> unitByNode = new HashMap<>();
+        SemanticNodes.Builder builder = SemanticNodes.builder();
         for (VectorChunk chunk : input) {
-            unitByNode.put(chunk.nodeId(), chunk.id() == null ? chunk.nodeId() : chunk.id());
+            builder.add(chunk.nodeId(), chunk.id(), isDocMime(chunk));
         }
-        Map<String, Boolean> isDoc = new HashMap<>();
-        for (VectorChunk chunk : input) {
-            isDoc.put(chunk.nodeId(), SourceMimes.DOC_MIMES.contains(chunk.metadata().get(PxChunk.PXCHUNK_MIME_TYPE)));
+        SemanticNodes nodes = builder.build();
+        EdgeSet edges = buildEdgeSet(store, project, nodes, new boolean[nodes.size()], config, listener);
+        List<SemanticEdge> result = new ArrayList<>(edges.size());
+        for (int edge = 0; edge < edges.size(); edge++) {
+            String first = nodes.nodeId(edges.source(edge));
+            String second = nodes.nodeId(edges.target(edge));
+            // The id-based API always reported the lexicographically smaller endpoint first.
+            result.add(first.compareTo(second) <= 0
+                    ? new SemanticEdge(first, second, edges.strength(edge))
+                    : new SemanticEdge(second, first, edges.strength(edge)));
         }
-
-        Map<String, List<Neighbor>> topK = searchTopK(store, project, input, inputNodeIds, unitByNode, config, progress);
-
-        Map<String, SemanticEdge> edges = new LinkedHashMap<>();
-        for (VectorChunk chunk : input) {
-            for (Neighbor neighbor : topK.getOrDefault(chunk.nodeId(), List.of())) {
-                String neighborId = neighbor.nodeId();
-                if (sameUnit(chunk.nodeId(), neighborId, unitByNode)) {
-                    continue;
-                }
-                if (isCodeCode(chunk.nodeId(), neighborId, isDoc)) {
-                    continue;
-                }
-                if (config.requireMutual() && !isMutual(chunk.nodeId(), neighborId, topK)) {
-                    continue;
-                }
-                String source = chunk.nodeId().compareTo(neighborId) < 0
-                        ? chunk.nodeId()
-                        : neighborId;
-                String target = chunk.nodeId().compareTo(neighborId) < 0
-                        ? neighborId
-                        : chunk.nodeId();
-                String key = source + '\u0000' + target;
-                edges.putIfAbsent(key, new SemanticEdge(source, target, neighbor.score()));
-            }
-        }
-        return new ArrayList<>(edges.values());
+        return result;
     }
+
+    /**
+     * One kNN search per graph node, streaming the vectors batch by batch, then the edge set as
+     * primitive arrays. Only the top-k lists ({@code int[nodeCount][k]}) stay in memory.
+     *
+     * @param excluded nodes that must not take part (boilerplate); they are skipped as query and
+     *                 as neighbour, exactly like the old "input node set" filter
+     */
+    public EdgeSet buildEdgeSet(LuceneEmbeddingStore store, String project, SemanticNodes nodes,
+                                boolean[] excluded, EdgeConfig config, ProgressListener listener)
+            throws IOException {
+        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
+        int nodeCount = nodes.size();
+        if (nodeCount == 0) {
+            return new EdgeSet();
+        }
+
+        NeighbourLists neighbours = searchTopK(store, project, nodes, excluded, config, progress);
+        return edgesOf(nodes, excluded, neighbours, config);
+    }
+
+    /** top-k neighbours per node index, scores in the same order (descending). */
+    private record NeighbourLists(int[][] nodes, double[][] scores) {}
 
     /**
      * Cap for the auto thread count. The flat brute-force kNN scan is <b>memory-bandwidth-bound</b>,
@@ -130,137 +130,208 @@ public class SemanticEdgeBuilder {
      */
     private static final int AUTO_PARALLELISM_CAP = 4;
 
-    /**
-     * Runs one kNN search per input chunk. With {@code parallelism > 1} the searches run on a
-     * fixed thread pool — the search is read-only and Lucene's {@code SearcherManager} is
-     * thread-safe. Results are collected in input order, so the output is identical to a
-     * sequential run.
-     *
-     * <p><b>Scaling note:</b> see {@link #AUTO_PARALLELISM_CAP} — the wall time does <em>not</em>
-     * scale with the core count because the scan is bandwidth-bound. The elapsed time is logged so
-     * the sweet spot can be re-calibrated per machine via {@code parallelism}.
-     */
-    private Map<String, List<Neighbor>> searchTopK(
-            LuceneEmbeddingStore store, String project, List<VectorChunk> input,
-            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config) throws IOException {
-        return searchTopK(store, project, input, inputNodeIds, unitByNode, config, ProgressListener.NOOP);
-    }
-
-    /**
-     * Like {@link #searchTopK(LuceneEmbeddingStore, String, List, Set, Map, EdgeConfig)} but
-     * reports {@code i + 1} of {@code input.size()} after each completed kNN query. Progress is
-     * reported only from the calling thread (the sequential loop, or the futures-{@code get()}
-     * loop in index order) — never from inside the worker threads.
-     */
-    private Map<String, List<Neighbor>> searchTopK(
-            LuceneEmbeddingStore store, String project, List<VectorChunk> input,
-            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config,
-            ProgressListener listener) throws IOException {
+    private NeighbourLists searchTopK(
+            LuceneEmbeddingStore store, String project, SemanticNodes nodes, boolean[] excluded,
+            EdgeConfig config, ProgressListener listener) throws IOException {
         int parallelism = config.parallelism() <= 0
                 ? Math.min(Runtime.getRuntime().availableProcessors(), AUTO_PARALLELISM_CAP)
                 : config.parallelism();
-        Map<String, List<Neighbor>> topK = new HashMap<>(Math.max(16, input.size() * 2));
-        log.info("Semantic kNN search for " + project + ": " + input.size()
+        int nodeCount = nodes.size();
+        int[][] topK = new int[nodeCount][];
+        double[][] topKScore = new double[nodeCount][];
+        int[] processed = {0};
+        log.info("Semantic kNN search for " + project + ": " + nodeCount
                 + " queries on " + parallelism + " thread(s)");
         long startNanos = System.nanoTime();
-        if (parallelism <= 1 || input.size() <= 1) {
-            int done = 0;
-            for (VectorChunk chunk : input) {
-                topK.put(chunk.nodeId(),
-                        searchNeighbours(store, project, chunk, inputNodeIds, unitByNode, config));
-                listener.update(++done, input.size());
-            }
-        } else {
-            ThreadFactory factory = new ThreadFactory() {
-                private final AtomicInteger sequence = new AtomicInteger();
 
-                @Override
-                public Thread newThread(Runnable runnable) {
-                    Thread thread = new Thread(runnable, "semantic-knn-" + sequence.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            };
-            try (ExecutorService pool = Executors.newFixedThreadPool(parallelism, factory)) {
-                List<Future<List<Neighbor>>> futures = new ArrayList<>(input.size());
-                for (VectorChunk chunk : input) {
-                    futures.add(pool.submit(
-                            () -> searchNeighbours(store, project, chunk, inputNodeIds, unitByNode, config)));
-                }
-                for (int i = 0; i < input.size(); i++) {
-                    try {
-                        topK.put(input.get(i).nodeId(), futures.get(i).get());
-                        listener.update(i + 1, input.size());   // index order, calling thread only
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException("Interrupted while building semantic edges", e);
-                    } catch (ExecutionException e) {
-                        Throwable cause = e.getCause();
-                        if (cause instanceof IOException io) {
-                            throw io;
-                        }
-                        throw new IOException(
-                                "kNN search failed for " + input.get(i).nodeId(), cause);
-                    }
-                }
+        ThreadFactory factory = new ThreadFactory() {
+            private final AtomicInteger sequence = new AtomicInteger();
+
+            @Override
+            public Thread newThread(Runnable runnable) {
+                Thread thread = new Thread(runnable, "semantic-knn-" + sequence.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            }
+        };
+
+        try (ExecutorService pool = parallelism <= 1
+                ? null
+                : Executors.newFixedThreadPool(parallelism, factory)) {
+            try {
+                store.streamVectorChunks(new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project),
+                        batch -> processBatchUnchecked(store, project, batch, nodes, excluded, config,
+                                pool, topK, topKScore, processed, nodeCount, listener));
+            } catch (UncheckedIOException e) {
+                throw e.getCause();
             }
         }
+
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         log.info("Semantic kNN search for " + project + " done in " + elapsedMs
-                + " ms (" + String.format("%.1f", input.size() * 1000.0 / Math.max(1, elapsedMs))
+                + " ms (" + String.format("%.1f", nodeCount * 1000.0 / Math.max(1, elapsedMs))
                 + " queries/s)");
-        return topK;
+        return new NeighbourLists(topK, topKScore);
     }
 
-    /** One kNN search plus the input/mutual pre-filtering for a single chunk. */
-    private List<Neighbor> searchNeighbours(
-            LuceneEmbeddingStore store, String project, VectorChunk chunk,
-            Set<String> inputNodeIds, Map<String, String> unitByNode, EdgeConfig config)
+    /** Consumer body of the kNN pass; the streaming reader cannot declare checked exceptions. */
+    private void processBatchUnchecked(LuceneEmbeddingStore store, String project,
+                                       List<VectorChunk> batch, SemanticNodes nodes, boolean[] excluded,
+                                       EdgeConfig config, ExecutorService pool, int[][] topK,
+                                       double[][] topKScore, int[] processed, int nodeCount,
+                                       ProgressListener listener) {
+        try {
+            processBatch(store, project, batch, nodes, excluded, config, pool, topK, topKScore,
+                    processed, nodeCount, listener);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private void processBatch(LuceneEmbeddingStore store, String project, List<VectorChunk> batch,
+                              SemanticNodes nodes, boolean[] excluded, EdgeConfig config,
+                              ExecutorService pool, int[][] topK, double[][] topKScore,
+                              int[] processed, int nodeCount, ProgressListener listener)
             throws IOException {
-        String ownUnit = unitByNode.get(chunk.nodeId());
-        Embedding query = Embedding.from(chunk.vector());
+        List<Future<Neighbours>> futures = new ArrayList<>(batch.size());
+        for (VectorChunk chunk : batch) {
+            Integer node = nodes.indexOf(chunk.nodeId());
+            if (node == null || excluded[node] || chunk.vector() == null) {
+                continue;
+            }
+            NeighbourQuery query = new NeighbourQuery(chunk.vector(), node);
+            if (pool == null) {
+                storeTopK(topK, topKScore, searchNeighbours(store, project, query, nodes, excluded, config));
+                listener.update(++processed[0], nodeCount);
+            } else {
+                futures.add(pool.submit(
+                        () -> searchNeighbours(store, project, query, nodes, excluded, config)));
+            }
+        }
+        for (Future<Neighbours> future : futures) {
+            try {
+                storeTopK(topK, topKScore, future.get());
+                listener.update(++processed[0], nodeCount);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while building semantic edges", e);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException io) {
+                    throw io;
+                }
+                throw new IOException("kNN search failed", cause);
+            }
+        }
+    }
+
+
+    private static void storeTopK(int[][] topK, double[][] topKScore, Neighbours found) {
+        topK[found.node()] = found.neighbours();
+        topKScore[found.node()] = found.scores();
+    }
+
+    /** Query vector of one node plus its dense index. */
+    private record NeighbourQuery(float[] vector, int node) {}
+
+    /** Neighbours of one node: node indices, best first, and the matching scores. */
+    private record Neighbours(int node, int[] neighbours, double[] scores) {}
+
+    /** One kNN search plus the input/mutual pre-filtering for a single chunk. */
+    private Neighbours searchNeighbours(LuceneEmbeddingStore store, String project,
+                                        NeighbourQuery query, SemanticNodes nodes,
+                                        boolean[] excluded, EdgeConfig config) throws IOException {
+        int ownIndex = query.node();
+        String ownUnit = nodes.unitId(ownIndex);
+        Embedding embedding = Embedding.from(query.vector());
         int window = Math.max(config.k(), MIN_NEIGHBOUR_WINDOW);
         while (true) {
             List<EmbeddingMatch<TextSegment>> matches = store.searchKnn(
-                    query, window + 1, config.minScore(),
+                    embedding, window + 1, config.minScore(),
                     new IsEqualTo(PxChunk.PXCHUNK_PROJECT, project));
-            List<Neighbor> neighbors = new ArrayList<>();
+            int[] neighbours = new int[config.k()];
+            double[] scores = new double[config.k()];
+            int count = 0;
             for (EmbeddingMatch<TextSegment> match : matches) {
-                String neighborId = match.embeddingId();
-                if (neighborId.equals(chunk.nodeId()) || !inputNodeIds.contains(neighborId)) {
+                Integer neighbourIndex = nodes.indexOf(match.embeddingId());
+                if (neighbourIndex == null || neighbourIndex == ownIndex || excluded[neighbourIndex]) {
                     continue;
                 }
                 if (match.score() < config.minScore()) {
                     continue;
                 }
-                // Parts of the same document are not neighbours — see buildSemanticEdges.
-                if (ownUnit != null && ownUnit.equals(unitByNode.get(neighborId))) {
+                // Parts of the same document are not neighbours — see edgesOf().
+                String neighbourUnit = nodes.unitId(neighbourIndex);
+                if (ownUnit != null && ownUnit.equals(neighbourUnit)) {
                     continue;
                 }
-                neighbors.add(new Neighbor(neighborId, match.score()));
-                if (neighbors.size() >= config.k()) {
+                neighbours[count] = neighbourIndex;
+                scores[count] = match.score();
+                if (++count >= config.k()) {
                     break;
                 }
             }
             boolean exhausted = matches.size() < window + 1;
-            if (neighbors.size() >= config.k() || exhausted || window >= MAX_NEIGHBOUR_WINDOW) {
-                return neighbors;
+            if (count >= config.k() || exhausted || window >= MAX_NEIGHBOUR_WINDOW) {
+                return new Neighbours(ownIndex, Arrays.copyOf(neighbours, count), Arrays.copyOf(scores, count));
             }
             window = Math.min(MAX_NEIGHBOUR_WINDOW, window * 2);
         }
     }
 
-    private static boolean sameUnit(String first, String second, Map<String, String> unitByNode) {
-        String firstUnit = unitByNode.get(first);
-        return firstUnit != null && firstUnit.equals(unitByNode.get(second));
+    /**
+     * Turns the top-k lists into an edge set: same-unit parts and code↔code pairs are dropped,
+     * and with {@code requireMutual} an edge survives only if both nodes list each other.
+     */
+    private EdgeSet edgesOf(SemanticNodes nodes, boolean[] excluded, NeighbourLists neighbours,
+                            EdgeConfig config) {
+        EdgeSet edges = new EdgeSet();
+        int[][] topK = neighbours.nodes();
+        for (int node = 0; node < nodes.size(); node++) {
+            int[] neighboursOfNode = topK[node];
+            if (neighboursOfNode == null) {
+                continue;
+            }
+            for (int neighbour : neighboursOfNode) {
+                if (excluded[neighbour]) {
+                    continue;
+                }
+                if (nodes.unitId(node) != null && nodes.unitId(node).equals(nodes.unitId(neighbour))) {
+                    continue;
+                }
+                if (!nodes.isDoc(node) && !nodes.isDoc(neighbour)) {
+                    continue;
+                }
+                if (config.requireMutual() && !isMutual(topK, neighbour, node)) {
+                    continue;
+                }
+                edges.add(node, neighbour, strengthOf(neighbours, node, neighbour));
+            }
+        }
+        return edges;
     }
 
-    private boolean isCodeCode(String first, String second, Map<String, Boolean> isDoc) {
-        return !isDoc.getOrDefault(first, false) && !isDoc.getOrDefault(second, false);
+    /** The score the first direction reported, like the old score-keyed edge map. */
+    private static double strengthOf(NeighbourLists neighbours, int node, int neighbour) {
+        int[] neighboursOfNode = neighbours.nodes()[node];
+        for (int i = 0; i < neighboursOfNode.length; i++) {
+            if (neighboursOfNode[i] == neighbour) {
+                return neighbours.scores()[node][i];
+            }
+        }
+        return 0d;
     }
 
-    private boolean isMutual(String first, String second, Map<String, List<Neighbor>> topK) {
-        return topK.getOrDefault(second, List.of()).stream()
-                .anyMatch(neighbor -> neighbor.nodeId().equals(first));
+    private static boolean isMutual(int[][] topK, int node, int candidate) {
+        int[] neighboursOfNode = topK[node];
+        if (neighboursOfNode == null) {
+            return false;
+        }
+        for (int neighbour : neighboursOfNode) {
+            if (neighbour == candidate) {
+                return true;
+            }
+        }
+        return false;
     }
 }

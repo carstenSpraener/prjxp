@@ -319,6 +319,7 @@ prjxp:
     k: 20
     requireMutual: true
     parallelism: 0
+    maxNodes: 0
 ```
 
 | Property | Default | Description |
@@ -330,6 +331,7 @@ prjxp:
 | `k` | `20` | Number of nearest neighbours per chunk. |
 | `requireMutual` | `true` | Edge is kept only if both chunks rank each other in their top-k. |
 | `parallelism` | `0` | Thread pool size for the per-chunk kNN search. `0` = available processors. The search is read-only and Lucene's `SearcherManager` is thread-safe, so the speedup is near-linear. |
+| `maxNodes` | `0` | Runtime guard. Above this many graph nodes (class frames, norms, prose chunks — not project chunks) the phase is skipped with a single warning and the index stays complete and searchable (only clusters/graph metadata are missing). Memory itself is bounded by the streaming pipeline, so the guard only exists for runs whose wall time would be unreasonable. `0` disables it. |
 
 ### Signatures (Null-LLM keyword layer)
 
@@ -339,9 +341,14 @@ prjxp:
     enabled: true
     topN: 8
     minTermLength: 3
+    maxChunks: 0
 ```
 
 Writes TF-IDF keywords per chunk and c-TF-IDF keywords per cluster as chunk metadata after embedding. No LLM call is required.
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `maxChunks` | `0` | Runtime guard for the signature pass. Above this many indexed chunks the layer is skipped with a single warning; the index itself is unaffected. `0` disables the guard. |
 
 ### Graph Reranking
 

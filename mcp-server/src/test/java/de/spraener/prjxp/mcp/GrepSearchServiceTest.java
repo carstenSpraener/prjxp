@@ -9,6 +9,7 @@ import de.spraener.prjxp.common.store.PxChunkDao;
 import de.spraener.prjxp.common.store.PxChunkDaoProvider;
 import de.spraener.prjxp.common.util.ContentSplitter;
 import de.spraener.prjxp.common.retrieval.ContentLevel;
+import de.spraener.prjxp.common.reader.FileViewProvider;
 import de.spraener.prjxp.common.retrieval.GoldenRetriever;
 import de.spraener.prjxp.common.retrieval.SearchParams;
 import de.spraener.prjxp.gldrtrvr.RetrieverRegistry;
@@ -813,6 +814,82 @@ class GrepSearchServiceTest {
         // the synthetic signature line would map to line 3, which is not a real source anchor
         GrepResult syntheticHit = service.searchMatches("syntheticSignature", "p", null, 20, true, GrepMode.SUBSTRING);
         assertThat(syntheticHit.hits()).isEmpty();
+    }
+
+    @Test
+    void synthesizedProseViewOmitsLineAnchorButKeepsChunkAddress() {
+        LanguagePack prosePack = new LanguagePack() {
+            @Override public String language() { return "sgb-xml"; }
+            @Override public String mimeType() { return "text/x-sgb-xml"; }
+            @Override public boolean prose() { return true; }
+            @Override public Optional<FileViewProvider> fileViewProvider() {
+                return Optional.of(new FileViewProvider() {
+                    @Override public String mimeType() { return "text/x-sgb-xml"; }
+                    @Override public String language() { return "sgb-xml"; }
+                    @Override public String render(List<PxChunk> units) { return "synthesized view\n"; }
+                });
+            }
+        };
+        service = new GrepSearchService(provider, retrieverRegistry,
+                new LanguagePackRegistry(List.of(prosePack), List.of()), projectRegistry, queryStats);
+        PxChunk norm = lineChunk("sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126",
+                "sgb_2/BJNR295500003.xml", "40",
+                "SGB 2 § 7 – Leistungsberechtigte\nLeistungsberechtigte sind ...");
+        norm.setMimeType("text/x-sgb-xml");
+        stubAllChunks(norm);
+
+        GrepResult result = service.searchMatches("Leistungsberechtigte", "p", null, 20, true,
+                GrepMode.SUBSTRING);
+
+        assertThat(result.hits()).isNotEmpty();
+        assertThat(result.hits()).allMatch(hit -> hit.lineFrom() == null
+                && hit.file().equals("sgb_2/BJNR295500003.xml")
+                && hit.chunkId().equals("sgb_2/BJNR295500003.xml#norm:BJNR295500003BJNE000926126"));
+    }
+
+    @Test
+    void prosePackWithoutCustomViewKeepsLineAnchors() {
+        LanguagePack plainProse = new LanguagePack() {
+            @Override public String language() { return "mathematics"; }
+            @Override public String mimeType() { return "text/x-mathematics"; }
+            @Override public boolean prose() { return true; }
+        };
+        service = new GrepSearchService(provider, retrieverRegistry,
+                new LanguagePackRegistry(List.of(plainProse), List.of()), projectRegistry, queryStats);
+        PxChunk chunk = lineChunk("mathe#thm:mvt", "notes.tex", "10",
+                "\\begin{thm}\nMean value theorem\n\\end{thm}");
+        chunk.setMimeType("text/x-mathematics");
+        stubAllChunks(chunk);
+
+        GrepResult result = service.searchMatches("Mean value", "p", null, 20, true, GrepMode.SUBSTRING);
+
+        assertThat(result.hits()).hasSize(1);
+        assertThat(result.hits().get(0).lineFrom()).isEqualTo(11);
+    }
+
+    @Test
+    void codePackWithCustomViewKeepsLineAnchors() {
+        LanguagePack codeWithView = new LanguagePack() {
+            @Override public String language() { return "cobol"; }
+            @Override public String mimeType() { return "text/x-cobol"; }
+            @Override public Optional<FileViewProvider> fileViewProvider() {
+                return Optional.of(new FileViewProvider() {
+                    @Override public String mimeType() { return "text/x-cobol"; }
+                    @Override public String language() { return "cobol"; }
+                    @Override public String render(List<PxChunk> units) { return "rendered code view\n"; }
+                });
+            }
+        };
+        service = new GrepSearchService(provider, retrieverRegistry,
+                new LanguagePackRegistry(List.of(codeWithView), List.of()), projectRegistry, queryStats);
+        PxChunk chunk = lineChunk("prog.cbl", "PROG.cbl", "100", "       DISPLAY 'RUN'");
+        chunk.setMimeType("text/x-cobol");
+        stubAllChunks(chunk);
+
+        GrepResult result = service.searchMatches("RUN", "p", null, 20, true, GrepMode.SUBSTRING);
+
+        assertThat(result.hits()).hasSize(1);
+        assertThat(result.hits().get(0).lineFrom()).isEqualTo(100);
     }
 
     @Test

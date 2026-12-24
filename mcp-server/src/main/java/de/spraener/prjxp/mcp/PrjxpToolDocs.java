@@ -26,10 +26,11 @@ public final class PrjxpToolDocs {
     public static final String GREP = """
             Find a known text and get file:line plus the matching line (grep -n), ranked by hit
             count. A unit-addressed hit also shows its [#unit], which with the file is the
-            chunk id for readChunks. mode=substring (default) | exact (whole word) | regex. Use
-            it for identifiers, error strings and call sites; use vectorSearch when you only
-            know the concept. contentLevel=names returns the file list only. Tests default on;
-            limit defaults to 20 hits.
+            chunk id for readChunks. Prose views without 1:1 lines omit ':line'; address them by
+            chunk id. mode=substring (default) | exact (whole word) | regex. Use it for
+            identifiers, error strings and call sites; use vectorSearch when you only know the
+            concept. contentLevel=names returns the file list only. Tests default on; limit
+            defaults to 20 hits.
             """;
 
     public static final String READ_FILE = """
@@ -95,5 +96,6 @@ public final class PrjxpToolDocs {
 
     public static final String READ_CHUNKS = """
             Full content of chunks by id from vectorSearch. Comma-separated ids, max 10; prefer 1–3.
+            Long content stays whole up to the output cap; page with offset/limit (1-based lines).
             """;
 }

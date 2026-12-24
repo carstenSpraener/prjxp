@@ -74,15 +74,25 @@ public class LiveUpdateScanner {
         Set<String> docPipeFiles = luceneStore.listFilesByProject(entry.getName(),
                 new IsEqualTo(PxChunk.metadataFieldKey(DocumentSource.DOCPIPE_GENERATED), "true"));
 
+        // Legacy installation with an existing index but no state/watermark (e.g. an upgraded
+        // hub): treat the files already present in the index as the baseline instead of
+        // re-embedding the whole project just because every mtime is > 0.
+        boolean bootstrapFromIndex = previousState == null && generatedAt <= 0 && !indexFiles.isEmpty();
+
         Set<String> toEmbed = new HashSet<>();
         for (String file : diskFiles) {
-            boolean changed = previousState != null
-                    ? !diskState.get(file).equals(previousState.files().get(file))
-                    : mtimeOf(entry, file) > generatedAt;
+            boolean changed;
+            if (previousState != null) {
+                changed = !java.util.Objects.equals(diskState.get(file), previousState.files().get(file));
+            } else if (bootstrapFromIndex) {
+                changed = !indexFiles.contains(file);
+            } else {
+                changed = mtimeOf(entry, file) > generatedAt || !indexFiles.contains(file);
+            }
             // After a successful state publication, a missing index entry can be intentional (for
             // example an unsupported or empty file that produced no chunks). Only the first scan
             // uses the index as a completeness signal; later scans follow the source state.
-            if (changed || (previousState == null && !indexFiles.contains(file))) {
+            if (changed) {
                 toEmbed.add(file);
             }
         }
@@ -126,6 +136,11 @@ public class LiveUpdateScanner {
             log.warn("Could not walk source tree of {}: {}", entry.getName(), e.toString());
         }
         return files;
+    }
+
+    /** True when a persisted source state exists (bootstrap/checkpoint checks). */
+    public boolean hasSourceState(ProjectEntry entry) {
+        return Files.isRegularFile(liveStatePath(entry));
     }
 
     /** Atomically records the source view that was successfully submitted for indexing. */
