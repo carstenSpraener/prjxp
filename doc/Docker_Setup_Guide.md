@@ -67,6 +67,10 @@ prjxp:
       rootDir: ${PRJXP_ROOT_DIR:/app-source}   # Docker mount point (don't change)
       jsonlFile: "px-chunks.jsonl"              # Output from chunking
       chunoWhiteList: "cs,java,ts"              # File types to chunk (comma-separated; defaults to all supported)
+      excludeDirNames: node_modules,.git,build,target   # Directory names never indexed (default shown)
+      sourceDirNames: src                       # Directory names that mark a source tree (default shown)
+      # excludePaths: "BOLibrary/**/test/**"    # Path globs never indexed (wins over sourcePaths)
+      # sourcePaths: "target/generated-sources/**"   # Path globs that stay source even below target/build
       tibedBatchSize: 50                        # Chunks per embedding batch
       tibedResetStore: true                     # Reset index on re-embed
 
@@ -89,6 +93,9 @@ server:
 - `rootDir` **must** be `/app-source` — this is the Docker mount point
 - `chunoWhiteList` determines which file types are chunked: `java`, `ts`, `js`, `py`, etc.
 - `tibedResetStore: true` clears the old index before re-embedding (useful for updates)
+- `excludePaths`/`sourcePaths` are project-relative path globs (`**` crosses directories,
+  anchored at `rootDir`; case-insensitive on Windows, case-sensitive on Linux). `sourcePaths`
+  lifts only the directory-name/build-artifact vetos — everything else below `target` stays out.
 - `OPEN_AI` embedding nutzt einen OpenAI-kompatiblen Endpoint (z. B. TEI auf Port 80)
 
 ---
@@ -345,7 +352,7 @@ Notes:
 - **Re-import:** dropping an archive with an existing project name replaces it — old index data is wiped and the new archive is processed from scratch.
 - **Failed archives** are renamed to `*.tar.failed` (not retried); delete them once fixed.
 - **Restart:** on hub startup, projects whose chunks are already in the index come up `ready` immediately; others re-run the pipeline.
-- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default: the union of all loaded language packs' extensions, e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`; fallback `java,ts`), `tibedBatchSize` (default 32).
+- **Optional config:** a `prjxp.yaml` at the archive root can override defaults — `name`, `rootDir`, `jsonlFile`, `chunoWhiteList` (default: the union of all loaded language packs' extensions, e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`; fallback `java,ts`), `tibedBatchSize` (default 32), `excludeDirNames`/`sourceDirNames` (default: the vendor/VCS/build names and `src`), `excludePaths`/`sourcePaths` (project-relative path globs, empty by default).
 
 ### Live Projects (prjxp.yaml Marker)
 
@@ -369,7 +376,8 @@ live tree. The hub never writes into your project — its JSONL output goes to
   directory name. A name already registered under a different path is skipped (warn log).
 
 The marker file doubles as the per-project config (`name`, `rootDir`,
-`chunoWhiteList`, `tibedBatchSize`) — the JSONL location is hub-managed for live projects.
+`chunoWhiteList`, `tibedBatchSize`, `excludeDirNames`/`sourceDirNames`,
+`excludePaths`/`sourcePaths`) — the JSONL location is hub-managed for live projects.
 
 ### Excluding Directories from the Live Scan
 

@@ -178,7 +178,7 @@ flowchart LR
     PROC["ChunkProcess<br/>walk   vetoes   dispatch<br/>JSONL writer (± encrypted)<br/>post-walk"]
     FACT["ChunkerFactory<br/>extends AnnotationBasedChunkerBrokerImpl<br/>+ ServiceLoader brokers"]
     LPB["LanguagePackBroker<br/>(pack chunkers: Java<br/>+ external plugin packs:<br/>csharp gdscript visualbasic typescript<br/>cobol jcl pl1 mathematics)"]
-    VETO["VetoRegistry<br/>BeanPostProcessor over @ChunkVeto<br/>StandardVetos:<br/>build artifacts   size>1MB<br/>hidden   images   whitelist"]
+    VETO["VetoRegistry<br/>BeanPostProcessor over @ChunkVeto<br/>StandardVetos: build artifacts, size>1MB,<br/>hidden, images, whitelist<br/>DirectoryVetos: excludeDirNames, excludePaths<br/>lifted by sourceDirNames, sourcePaths"]
     subgraph chunkers ["PxChunker implementations"]
         JC["JavaCodeChunker<br/>JavaParser: imports   methods+javadoc<br/>class frames   symbol_* metadata"]
         MC["MarkdownChunker<br/>file/section/paragraph units"]
@@ -210,6 +210,11 @@ flowchart LR
   `chunkoverlap:100`) into parts sharing the unit id. Method chunks carry an
   `embeddingPrefix` (`package ClassName`) for vector disambiguation and `symbol_*`
   metadata (FQN, name, type, container FQN, SHA-256 signature hash) for `readBySignature`.
+- **File selection:** `VetoRegistry` runs every `@ChunkVeto` per file (no directory pruning).
+  `DirectoryVetos.isExcludedDir` matches `excludeDirNames`/`excludePaths`, and
+  `StandardVetos.isBuildArtifact` matches the hard-coded `target`/`build`; both share the
+  positional `scan()` and both are lifted by `sourceDirNames` or a `sourcePaths` glob
+  (`target/generated-sources/**`) — see [08](08_cross_cutting_concepts.md) § File Selection.
 - **Document pipeline:** `DocConversionRouter` + `ConversionRoutesConfig` route formats to
   conversion agents (accuracy/cost-estimated routes); results feed the Markdown/Text/PDF
   chunkers. `MetaInfReader` handles META-INF resources. The text fallback

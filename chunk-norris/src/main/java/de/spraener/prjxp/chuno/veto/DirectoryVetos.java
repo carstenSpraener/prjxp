@@ -17,10 +17,12 @@ import java.util.Set;
 /**
  * Vetoes files that sit under a directory whose name is listed in the project's
  * {@code excludeDirNames} (any path segment, case-insensitive) — unless the path is inside
- * a source directory ({@code sourceDirNames}, default {@code src}). This is what keeps vendor
- * trees like {@code node_modules} and build output like {@code target} out of the index, while
+ * a source directory ({@code sourceDirNames}, default {@code src}) or matches one of the
+ * project's {@code sourcePaths} globs. This is what keeps vendor trees like
+ * {@code node_modules} and build output like {@code target} out of the index, while
  * preserving source packages that merely happen to be named like build directories
- * (e.g. {@code src/.../target/CodeTarget.java}).
+ * (e.g. {@code src/.../target/CodeTarget.java}) and generated sources declared via
+ * {@code sourcePaths} (e.g. {@code target/generated-sources/**}).
  */
 @Service
 @RequiredArgsConstructor
@@ -32,6 +34,8 @@ import java.util.Set;
 public class DirectoryVetos {
     private final PrjXPConfig cfg;
     private final VetoContext vetoContext;
+    /** Glob matcher shared with {@link StandardVetos} for {@code excludePaths}/{@code sourcePaths}. */
+    private final PathGlobs globs = new PathGlobs();
 
     @ChunkVeto
     public boolean isExcludedDir(Path p) {
@@ -39,7 +43,27 @@ public class DirectoryVetos {
         if (def == null || !StringUtils.hasText(def.getExcludeDirNames())) {
             return false;
         }
-        return scan(projectRelative(p, def), toSet(def.getExcludeDirNames()), sourceDirNames(def));
+        Path relative = projectRelative(p, def);
+        if (globs.anyMatches(def.getSourcePaths(), relative)) {
+            return false;
+        }
+        return scan(relative, toSet(def.getExcludeDirNames()), sourceDirNames(def));
+    }
+
+    /**
+     * Vetoes files that match one of the project's {@code excludePaths} globs (project-relative,
+     * {@code /}-separated, e.g. {@code BOLibrary/**}{@code /test/**}). Unlike
+     * {@link #isExcludedDir(Path)} these are explicit paths, so the source-tree exception of
+     * {@code excludeDirNames} does not apply: a pattern always wins — including over
+     * {@code sourcePaths}.
+     */
+    @ChunkVeto
+    public boolean isExcludedPath(Path p) {
+        ProjectDefinition def = resolveDefinition();
+        if (def == null || !StringUtils.hasText(def.getExcludePaths())) {
+            return false;
+        }
+        return globs.anyMatches(def.getExcludePaths(), projectRelative(p, def));
     }
 
     /**

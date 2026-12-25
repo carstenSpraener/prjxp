@@ -59,14 +59,45 @@ Any other metadata key is stored under `pxchunk_metadata.<key>` in the index.
 Fallback: with no project configured, a synthetic **`cwd`** project (rootDir `.`,
 whitelist `java,ts`) is created — the "just works" default.
 
-## 8.4 SPI & Annotation-based Extensibility
+## 8.4 File Selection (directory names, path globs, vetoes)
+
+Every walk (`ChunkProcess.executeForProject`, live update, graph builder) evaluates the same
+`@ChunkVeto` chain **per file** — there is no directory pruning, so a veto deep below an
+excluded directory still gets the chance to lift it. Two rules decide whether a file is
+ingested at all:
+
+| Rule | Source | Matching | Lifted by |
+|---|---|---|---|
+| Excluded directory names | `excludeDirNames` (default: vendor/VCS/build/IDE names, incl. `target`, `build`) | any path segment, case-insensitive | `sourceDirNames`, `sourcePaths` |
+| Build artifacts | `StandardVetos.isBuildArtifact` (`target`, `build`, hard-coded) | positional segment scan | `sourceDirNames`, `sourcePaths` |
+
+The segment scan is **monotonic**: entering a source directory makes the rest of the path sacred
+(`src/.../target/CodeTarget.java` is source), while a source tree *below* build output
+(`build/generated/src/Foo.java`) is vetoed at `build` and never reaches its `src`.
+
+Name matching alone cannot express "generated sources are source code" — the veto fires at
+`target` before `generated-sources` is seen, and adding `target` to `sourceDirNames` would
+sacrifice the whole build directory. Two declared **path glob** lists close that gap. Both are
+project-relative, `/`-separated and anchored at the project root (`**` crosses directories, so a
+submodule needs `**/target/...`):
+
+- `excludePaths` — explicit exclusions (`BOLibrary/**/test/**`, `BODefinition/data/**`).
+  Applies everywhere, even inside a source tree.
+- `sourcePaths` — explicit source trees (`target/generated-sources/**`). Lifts only the two rules
+  above; size/hidden/image/whitelist vetos still apply, and an `excludePaths` match wins
+  (they are separate `@ChunkVeto`s, combined with `anyMatch`).
+
+Glob matching follows the file system the process runs on (`PathGlobs`): case-insensitive on
+Windows, case-sensitive on Linux/macOS. Directory *names* stay case-insensitive on every platform.
+
+## 8.5 SPI & Annotation-based Extensibility
 
 | Extension point | Mechanism | Example implementations |
 |---|---|---|
 | Chunker broker | Java `ServiceLoader` (`META-INF/services/de.spraener.chuno.ChunkerBroker`) + classpath scan for `@ChunkNorrisComponent` | `ChunkerFactory` (built-in), third-party JARs drop in |
 | Chunker | `@Chunker(fileTypes = PxFileType.…)` on methods (or classes) returning `Stream<PxChunk>` | Java code chunker (built-in), TS/C#/VB/GDScript/COBOL/JCL/PL/I/Mathematics via plugin packs, Markdown, Text, PDF chapter |
 | Post-walk chunker | `@PostWalkChunker` (no-arg methods, run after the tree walk) | `JavaDependenciesChunker` (jgrapht project dependency graph) |
-| File veto | `@ChunkVeto` on `boolean(Path)` methods, collected by a `BeanPostProcessor` | build artifacts, >1 MB files, hidden files, images, whitelist misses |
+| File veto | `@ChunkVeto` on `boolean(Path)` methods, collected by a `BeanPostProcessor` | build artifacts, `excludeDirNames`/`excludePaths`, >1 MB files, hidden files, images, whitelist misses — lifted by `sourceDirNames`/`sourcePaths` |
 | File view reader | `FileViewProvider` beans (mime → renderer), registry in mcp-server | Java/Markdown providers + TS/C#/VB/GDScript/COBOL/JCL/PLI via their plugin packs + `GenericFileViewProvider` fallback |
 | Chat model supplier | `ChatModelSupplier` beans (`canProvide`/`provide`) | Ollama, OpenAI-compatible, Gemini, LM Studio, Azure |
 | Retriever | `RetrieverRegistry` (merged view: pack-provided retrievers + plain `GoldenRetriever` beans) | Java retriever pack, Markdown retriever, plugin retrievers (`lp-typescript`, `lp-csharp`, `lp-visualbasic`, `lp-gdscript`, `lp-cobol`, `lp-jcl`, `lp-pl1`) |
@@ -77,7 +108,7 @@ side) — as a Spring bean for built-in languages, or as a **plugin JAR** in
 `./language-packs` for external ones (no core changes, no rebuild of the host; see
 [09](09_design_decisions.md) D15).
 
-## 8.5 Multi-Project Separation (one shared index)
+## 8.6 Multi-Project Separation (one shared index)
 
 - Every chunk is **stamped with its project name at embed time** (`pxchunk_project`).
 - `LucenePxChunkDao` scopes *every* query (vector, full-text, index, find-by-id) with
@@ -87,7 +118,7 @@ side) — as a Spring bean for built-in languages, or as a **plugin JAR** in
   directory-driven, lifecycle-aware; only `READY` projects are searchable/listed; unknown
   names fail explicitly with the available list).
 
-## 8.6 Content Budgets & Token Economy
+## 8.7 Content Budgets & Token Economy
 
 Context handed to an LLM is capped at three levels (all configurable):
 
@@ -100,7 +131,7 @@ Context handed to an LLM is capped at three levels (all configurable):
 Skipped trees/retrievers are reported in the output (transparency), and vector search
 reports its effective similarity threshold + fallback round count.
 
-## 8.7 Error Handling & Exit Codes
+## 8.8 Error Handling & Exit Codes
 
 - `PxLogService` collects structured log messages (`PxLogMessage`) with levels; CLI apps
   print a summary of `SEVERE` messages and exit non-zero (docpipe: `System.exit(1)`).
@@ -109,7 +140,7 @@ reports its effective similarity threshold + fallback round count.
 - Embedding failures are logged **per batch** — the pipeline continues with remaining batches.
 - DevTools is excluded from fat JARs specifically to keep error exit codes honest in Docker.
 
-## 8.8 Bean Wiring Discipline (multi-module app)
+## 8.9 Bean Wiring Discipline (multi-module app)
 
 - `McpServer` uses `@ComponentScan("de.spraener.prjxp")` — all module beans are visible in
   the hub process; other apps scan narrower package sets.
@@ -119,7 +150,7 @@ reports its effective similarity threshold + fallback round count.
 - `spring.main.allow-bean-definition-overriding=true` is set to tolerate the overlapping
   component scans.
 
-## 8.9 Code Graph (typed neighbourhood)
+## 8.10 Code Graph (typed neighbourhood)
 
 The code graph is an **optional language-pack capability** (`LanguagePack#codeGraph()`),
 built during the same walk as the chunks and consumed by the `graph*` MCP tools.
@@ -162,14 +193,14 @@ GDScript also `IMPORT`. Every code pack stamps `graph_node` on its type/member c
 all eight languages appear in graph queries. `lp-mathematics` is a prose pack and ships
 no graph builder.
 
-## 8.10 Semantic Graph (documentation ↔ code)
+## 8.11 Semantic Graph (documentation ↔ code)
 
 The semantic graph is built by **tibed** after embedding (`SemanticGraphBatch`, hub phase
 `ENRICHING`): chunks are nodes, kNN embedding-neighbour similarities become edges
 (`prjxp.semanticGraph.*`: threshold, k, requireMutual, gamma), and Leiden assigns
 `semantic_cluster_id`. It maps *documentation*, not code structure: edges are kept only
 between doc and code nodes (code↔code edges are dropped); code-to-code relations belong
-to the code graph (§ 8.9). Edge selection is host policy; **node selection is a language
+to the code graph (§ 8.10). Edge selection is host policy; **node selection is a language
 pack decision**:
 
 | Aspect | Rule |
@@ -181,7 +212,7 @@ pack decision**:
 | Metadata keys | Raw Lucene field names (`pxchunk_metadata.<key>`); packs use `PxChunk.metadataFieldKey(...)` rather than hard-coding the prefix. |
 | Host guards | Same-logical-id neighbours are skipped (a document is not its own neighbour); boilerplate chunks repeated across `boilerplateMinFiles` files are excluded (D20). |
 
-## 8.11 MCP Client Infrastructure (prjxp-common)
+## 8.12 MCP Client Infrastructure (prjxp-common)
 
 `McpClientManager` initializes MCP clients at startup from `PrjXPConfig.mcpServers[]`.
 Two transport types are supported:

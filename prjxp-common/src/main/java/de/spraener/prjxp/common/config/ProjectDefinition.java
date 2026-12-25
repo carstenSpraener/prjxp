@@ -9,7 +9,8 @@ import java.nio.file.Paths;
 public class ProjectDefinition {
     /**
      * Default directory names that are never indexed, matched against any path segment
-     * (case-insensitive), unless the path is inside a source directory (see {@link #sourceDirNames}).
+     * (case-insensitive), unless the path is inside a source directory (see {@link #sourceDirNames})
+     * or matches a declared source path (see {@link #sourcePaths}).
      * Covers common vendor/VCS/build/IDE directories. {@code build} and {@code target} are listed
      * here and share the source-directory exception with {@code StandardVetos.isBuildArtifact}.
      * {@code .prjxp-data} is prjxp's own working directory (Lucene index, transfer downloads,
@@ -35,6 +36,23 @@ public class ProjectDefinition {
     private String excludeDirNames = DEFAULT_EXCLUDE_DIR_NAMES;
     /** Comma-separated directory names that mark a source tree; inside them, excludeDirNames does not apply. */
     private String sourceDirNames = DEFAULT_SOURCE_DIR_NAMES;
+    /**
+     * Comma-separated glob patterns of project-relative paths that are never indexed, e.g.
+     * {@code BOLibrary/**}{@code /test/**}, {@code BODefinition/data/**}. Unlike
+     * {@link #excludeDirNames} (name matching, disabled inside a source tree) these are explicit
+     * paths and therefore apply everywhere — they are the precise tool for "this subtree is
+     * generated test data". Matching follows the platform file system: case-insensitive on
+     * Windows, case-sensitive elsewhere.
+     */
+    private String excludePaths = "";
+    /**
+     * Comma-separated glob patterns of project-relative paths that always count as a source tree,
+     * even below an excluded directory: {@code sourcePaths: target/generated-sources/**}. Mirrors
+     * {@link #excludePaths} (same glob dialect and platform-dependent case handling) and only
+     * disables the directory-name/build-artifact vetoes — size, hidden, image and whitelist vetos
+     * still apply, and an explicit {@link #excludePaths} match still wins.
+     */
+    private String sourcePaths = "";
     private int tibedBatchSize = 32;
     private boolean tibedResetStore = false;
     /** Optional: parallel full-text copy of every indexed file for lossless readFile (default off). */

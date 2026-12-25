@@ -24,6 +24,8 @@ public class StandardVetos {
     private long maxSize;
     private final PrjXPConfig cfg;
     private final VetoContext vetoContext;
+    /** Glob matcher shared with {@link DirectoryVetos} for {@code sourcePaths}. */
+    private final PathGlobs globs = new PathGlobs();
 
     @ChunkVeto
     public boolean isBuildArtifact(Path p) {
@@ -31,10 +33,16 @@ public class StandardVetos {
         if (def == null) {
             def = cfg.getActiveProject().orElse(null);
         }
+        Path relative = DirectoryVetos.projectRelative(p, def);
+        // An explicitly declared source path wins over the hard-coded target/build names,
+        // e.g. target/generated-sources/** — the rest of target stays a build artifact.
+        if (def != null && globs.anyMatches(def.getSourcePaths(), relative)) {
+            return false;
+        }
         String sourceDirNames = (def != null && StringUtils.hasText(def.getSourceDirNames()))
                 ? def.getSourceDirNames()
                 : ProjectDefinition.DEFAULT_SOURCE_DIR_NAMES;
-        return DirectoryVetos.scan(DirectoryVetos.projectRelative(p, def),
+        return DirectoryVetos.scan(relative,
                 Set.of("target", "build"), DirectoryVetos.toSet(sourceDirNames));
     }
 

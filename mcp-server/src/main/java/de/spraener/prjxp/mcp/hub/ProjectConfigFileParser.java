@@ -57,6 +57,8 @@ public class ProjectConfigFileParser {
             def.setChunoWhiteList(stringOf(map.get("chunoWhiteList"), "java,ts"));
             def.setExcludeDirNames(stringOf(map.get("excludeDirNames"), ProjectDefinition.DEFAULT_EXCLUDE_DIR_NAMES));
             def.setSourceDirNames(stringOf(map.get("sourceDirNames"), ProjectDefinition.DEFAULT_SOURCE_DIR_NAMES));
+            def.setExcludePaths(stringOf(map.get("excludePaths"), ""));
+            def.setSourcePaths(stringOf(map.get("sourcePaths"), ""));
             def.setTibedBatchSize(intOf(map.get("tibedBatchSize"), 32));
             // Embedding overrides: absent -> null (inherit); present -> verbatim, so an
             // explicitly empty query prompt survives as "" instead of collapsing to null.
@@ -185,6 +187,8 @@ public class ProjectConfigFileParser {
             appendLineIfNotBlank(yaml, "chunoWhiteList", definition.getChunoWhiteList());
             appendLineIfNotBlank(yaml, "excludeDirNames", definition.getExcludeDirNames());
             appendLineIfNotBlank(yaml, "sourceDirNames", definition.getSourceDirNames());
+            appendLineIfNotBlank(yaml, "excludePaths", definition.getExcludePaths());
+            appendLineIfNotBlank(yaml, "sourcePaths", definition.getSourcePaths());
             if (definition.getTibedBatchSize() != 32) {
                 yaml.append("tibedBatchSize: ").append(definition.getTibedBatchSize()).append("\n");
             }

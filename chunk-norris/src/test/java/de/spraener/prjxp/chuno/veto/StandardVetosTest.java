@@ -44,6 +44,22 @@ class StandardVetosTest {
     }
 
     @Test
+    void sourcePathsExemptGeneratedSourcesFromTheHardCodedTargetName() {
+        de.spraener.prjxp.common.config.ProjectDefinition def = mock(de.spraener.prjxp.common.config.ProjectDefinition.class);
+        VetoContext ctx = mock(VetoContext.class);
+        when(ctx.get()).thenReturn(def);
+        when(def.getSourcePaths()).thenReturn("target/generated-sources/**");
+        vetos = new StandardVetos(config, ctx);
+
+        assertThat(vetos.isBuildArtifact(Path.of("target/generated-sources/x/Foo.java"))).isFalse();
+        // the rest of target/build stays vetoed
+        assertThat(vetos.isBuildArtifact(Path.of("target/classes/Foo.class"))).isTrue();
+        assertThat(vetos.isBuildArtifact(Path.of("build/generated-sources/Foo.java"))).isTrue();
+        // the globs are anchored at the project root: a nested module needs a leading **/
+        assertThat(vetos.isBuildArtifact(Path.of("module/target/generated-sources/x/Foo.java"))).isTrue();
+    }
+
+    @Test
     void fileNameContainingTargetSubstringIsNotBuildArtifact() {
         Path p = Path.of("src/main/java/com/foo/MyTarget.java");
         assertThat(vetos.isBuildArtifact(p)).isFalse();

@@ -39,6 +39,103 @@ class DirectoryVetosTest {
     }
 
     @Test
+    void excludePathsGlobMatchesTheConfiguredSubtreeOnly() {
+        when(def.getExcludePaths()).thenReturn("BOLibrary/**/test/**,BODefinition/data/**");
+        when(def.getRootDir()).thenReturn("/work/proj");
+        when(def.getSourceDirNames()).thenReturn("src");
+
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BOLibrary/Contract/test/data.xml"))).isTrue();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BOLibrary/a/b/test/x.xml"))).isTrue();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BOLibrary/test/x.xml"))).isTrue();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BODefinition/data/guid.xml"))).isTrue();
+        // not below the pattern: production code and a differently named dir stay indexed
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BOLibrary/Contract/main.xml"))).isFalse();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BOLibrary/Contract/testdata/x.xml"))).isFalse();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/BODefinition/model/x.xml"))).isFalse();
+    }
+
+    @Test
+    void excludePathsAlsoAppliesInsideASourceTree() {
+        // Unlike excludeDirNames, an explicit path is precise and must not be bypassed by "src".
+        when(def.getExcludePaths()).thenReturn("src/test/**");
+        when(def.getRootDir()).thenReturn("/work/proj");
+        when(def.getSourceDirNames()).thenReturn("src");
+
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/src/test/java/Foo.java"))).isTrue();
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/src/main/java/Foo.java"))).isFalse();
+        // and the name-based rule still exempts src, as before
+        when(def.getExcludeDirNames()).thenReturn("test");
+        assertThat(vetos.isExcludedDir(Path.of("/work/proj/src/test/java/Foo.java"))).isFalse();
+    }
+
+    @Test
+    void excludePathsTolerantWhenUnset() {
+        when(def.getExcludePaths()).thenReturn("");
+        assertThat(vetos.isExcludedPath(Path.of("/work/proj/anything/x.xml"))).isFalse();
+    }
+
+    // ------------------------------------------------------------------ sourcePaths
+
+    @Test
+    void sourcePathsExemptsGeneratedSourcesInsideTarget() {
+        when(def.getExcludeDirNames()).thenReturn("target,build");
+        when(def.getSourcePaths()).thenReturn("target/generated-sources/**");
+
+        assertThat(vetos.isExcludedDir(Path.of("target/generated-sources/x/Foo.java"))).isFalse();
+        assertThat(vetos.isExcludedDir(Path.of("target/generated-sources/annotations/x/Foo.java"))).isFalse();
+        // everything else below target stays a build artifact
+        assertThat(vetos.isExcludedDir(Path.of("target/classes/Foo.class"))).isTrue();
+        assertThat(vetos.isExcludedDir(Path.of("target/maven-status/x.txt"))).isTrue();
+        // no accidental prefix match, and other build dirs are unaffected
+        assertThat(vetos.isExcludedDir(Path.of("target/generated-sources-extra/Foo.java"))).isTrue();
+        assertThat(vetos.isExcludedDir(Path.of("build/generated/src/Foo.java"))).isTrue();
+    }
+
+    @Test
+    void sourcePathsWorksEvenWithoutAnExcludedDirectoryInThePath() {
+        // The guard is not restricted to subtrees of excludeDirNames.
+        when(def.getExcludeDirNames()).thenReturn("node_modules");
+        when(def.getSourcePaths()).thenReturn("docs/api/**");
+
+        assertThat(vetos.isExcludedDir(Path.of("docs/api/x.md"))).isFalse();
+        assertThat(vetos.isExcludedDir(Path.of("docs/x.md"))).isFalse();
+        assertThat(vetos.isExcludedDir(Path.of("docs/node_modules/x.js"))).isTrue();
+    }
+
+    @Test
+    void sourcePathsIsRelativeToTheProjectRoot() {
+        when(def.getExcludeDirNames()).thenReturn("target");
+        when(def.getSourcePaths()).thenReturn("target/generated-sources/**");
+        when(def.getRootDir()).thenReturn("/work/proj");
+
+        assertThat(vetos.isExcludedDir(Path.of("/work/proj/target/generated-sources/x/Foo.java"))).isFalse();
+        assertThat(vetos.isExcludedDir(Path.of("/other/target/generated-sources/x/Foo.java"))).isTrue();
+    }
+
+    @Test
+    void excludePathWinsOverSourcePath() {
+        when(def.getExcludePaths()).thenReturn("target/generated-sources/test/**");
+        when(def.getSourcePaths()).thenReturn("target/generated-sources/**");
+        when(def.getExcludeDirNames()).thenReturn("target");
+
+        // the source exception lifts the name-based veto ...
+        assertThat(vetos.isExcludedDir(Path.of("target/generated-sources/test/x/Foo.java"))).isFalse();
+        // ... but an explicit exclusion is still a veto of its own
+        assertThat(vetos.isExcludedPath(Path.of("target/generated-sources/test/x/Foo.java"))).isTrue();
+        assertThat(vetos.isExcludedPath(Path.of("target/generated-sources/main/x/Foo.java"))).isFalse();
+    }
+
+    @Test
+    void sourcePathsTolerantWhenUnset() {
+        when(def.getExcludeDirNames()).thenReturn("target");
+        when(def.getSourcePaths()).thenReturn("");
+        assertThat(vetos.isExcludedDir(Path.of("target/Foo.java"))).isTrue();
+
+        when(def.getSourcePaths()).thenReturn(null);
+        assertThat(vetos.isExcludedDir(Path.of("target/Foo.java"))).isTrue();
+    }
+
+    @Test
     void excludedDirectoryAboveTheProjectRootDoesNotVetoTheProjectTree() {
         when(def.getExcludeDirNames()).thenReturn(ProjectDefinition.DEFAULT_EXCLUDE_DIR_NAMES);
         when(def.getRootDir()).thenReturn("/home/deck/Projects/prjxp/.prjxp-data/github/upe");

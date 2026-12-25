@@ -335,3 +335,28 @@ reflected in code and the phase documents under `doc/Tasks/` and `docs/`).
   MIME literals; (−) a new pack that forgets the override is silently absent from the
   semantic graph — documented as the default trap in the plug-in guide and pinned by
   golden tests per pack.
+
+## D23 — Path globs (`excludePaths`/`sourcePaths`) instead of widening `sourceDirNames`
+
+- **Context:** generated sources under `target/generated-sources/...` (`Foo.java`) were never
+  indexed. The positional scan vetoes at the first excluded segment, i.e. at `target`, so
+  `generated-sources` is never reached; a slash entry in `sourceDirNames` matches no single
+  segment, and adding `target` to `sourceDirNames` would mark the entire build directory as
+  sacred (including `target/classes`, stale artifacts) — it also defeats
+  `StandardVetos.isBuildArtifact`, because both vetoes read the same `sourceDirNames`.
+- **Decision:** file selection keeps two kinds of rules. Directory *names*
+  (`excludeDirNames`/`sourceDirNames`) stay a cheap, case-insensitive segment scan. Precise
+  subtrees are expressed as **project-relative globs** instead: `excludePaths` as a veto of its
+  own, `sourcePaths` as an early lift inside both name-based vetoes
+  (`DirectoryVetos.isExcludedDir` and `StandardVetos.isBuildArtifact`). `sourcePaths` only
+  disables those two rules — size/hidden/image/whitelist vetos still apply — and `excludePaths`
+  wins because the vetoes are OR-ed. Matching follows the platform file system (case-insensitive
+  on Windows, case-sensitive on Linux/macOS) via `PathGlobs`, so the rule mirrors what the OS
+  itself would consider the same path.
+- **Consequences:** (+) `target/generated-sources/**` is indexable while the rest of `target`
+  stays a build artifact; (+) no order-dependent config semantics — a veto is still a pure
+  predicate; (+) the shared guard lives in both name-based vetoes, so the hard-coded
+  `target`/`build` set needed no weakening; (−) one more config field per direction, which must
+  also be round-tripped by the yaml parser/writer (flat keys in the `prjxp.yaml` marker file);
+  (−) globs are anchored at the project root, so a multi-module project writes
+  `**/target/generated-sources/**`.

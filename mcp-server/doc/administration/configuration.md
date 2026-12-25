@@ -21,6 +21,40 @@ Key differences between the two profiles:
 
 Both profiles share the same `server.port` (default `7007`) and the MCP server protocol (`STREAMABLE`).
 
+### Project files (`prjxp.yaml`)
+
+Level 2 of the configuration layering is the **per-project** `prjxp.yaml` (or `prjxp.yml`) marker
+file next to the sources — in the hub, its presence also registers a live project. All keys are
+flat; omitted keys keep the default shown here (or, for the embedding profile, inherit level 1).
+The parser/writer is `ProjectConfigFileParser`, so every key below survives a UI save round-trip.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `name` | directory name | Project name — the value stamped on every chunk (`pxchunk_project`). |
+| `rootDir` | `.` | Project root; all globs and exclusions are relative to it. |
+| `jsonlFile` | `px-chunks.jsonl` | Chunk output file (hub-managed for live projects). |
+| `graphFile` | derived | Code-graph artifact; defaults next to the JSONL (`*.graph.json`). |
+| `chunoWhiteList` | union of the loaded packs' extensions | Comma-separated file extensions that may be chunked. |
+| `excludeDirNames` | vendor/VCS/build/IDE names (incl. `target`, `build`) | Directory *names* never indexed (any path segment, case-insensitive). |
+| `sourceDirNames` | `src` | Directory names that mark a source tree; inside them `excludeDirNames` no longer applies. |
+| `excludePaths` | empty | Project-relative path globs never indexed; applies everywhere and wins over `sourcePaths`. |
+| `sourcePaths` | empty | Project-relative path globs that stay source even below `target`/`build` (e.g. `target/generated-sources/**`). |
+| `tibedBatchSize` | `32` | Chunks per embedding batch. |
+| `tibedResetStore` | `false` | Clear the project's documents before re-embedding. |
+| `fulltext` | `false` | Write a lossless full-text copy of every file for `readFile`. |
+| `liveUpdate` | `true` | Per-project opt-out for the hub's live updates. |
+| `prompt` | — | Standing instructions prepended to chat conversations (`${ENV}` placeholders allowed). |
+| `embeddingsFile` | — | Pre-computed embeddings (JSONL) to import instead of chunking. |
+| `embedDependencies` / `dependencyDepth` / `dependencyWhitelist` | `false` / `2` / empty | Embed resolved build dependencies as library projects. |
+| `mavenDependency`, `gitUrl`, `gitToken` | — | Origin markers written by the hub for library/GitHub-imported projects. |
+| `embeddingModel`, `embeddingType`, `embeddingApiBaseURL`, `embeddingApiKey`, `embeddingDimension`, `embeddingTimeout`, `embeddingQueryPrompt` | `null` = inherit | Per-project embedding profile (see [Per-project overrides](#per-project-overrides)); `embeddingQueryPrompt: ""` means explicitly no prefix. |
+
+**Path globs** (`excludePaths`, `sourcePaths`) use `**` (crosses directories), `*` (one segment)
+and `?` (one character), are anchored at `rootDir` — so a submodule needs `**/target/...` — and
+follow the file system's case handling: case-insensitive on Windows, case-sensitive on Linux/macOS.
+A ready-to-copy example is in
+[mcp-server/README.md → Project Configuration](../../README.md#project-configuration-prjxpyaml).
+
 ## Environment Variables
 
 Every environment variable referenced in the configuration, with its default and the property it overrides:

@@ -344,6 +344,31 @@ class ProjectConfigFileParserTest {
                 .isEqualTo("code");
     }
 
+    // ------------------------------------------------------------------ path globs
+
+    @Test
+    void excludeAndSourcePathsRoundTrip() throws Exception {
+        ProjectDefinition def = new ProjectDefinition();
+        def.setName("alpha");
+        def.setExcludePaths("BOLibrary/**/test/**,BODefinition/data/**");
+        def.setSourcePaths("target/generated-sources/**");
+
+        parser.save(projectDir, def);
+
+        ProjectDefinition parsed = parser.parse(projectDir, "alpha");
+        assertThat(parsed.getExcludePaths()).isEqualTo("BOLibrary/**/test/**,BODefinition/data/**");
+        assertThat(parsed.getSourcePaths()).isEqualTo("target/generated-sources/**");
+    }
+
+    @Test
+    void missingPathGlobKeysYieldEmptyDefaults() throws Exception {
+        Files.writeString(projectDir.resolve("prjxp.yaml"), "name: alpha\n");
+
+        ProjectDefinition parsed = parser.parse(projectDir, "alpha");
+        assertThat(parsed.getExcludePaths()).isEmpty();
+        assertThat(parsed.getSourcePaths()).isEmpty();
+    }
+
     // ------------------------------------------------------------------ dependency embedding config
 
     @Test

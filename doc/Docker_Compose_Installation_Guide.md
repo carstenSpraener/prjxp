@@ -432,7 +432,11 @@ writes into your project (JSONL output goes to `/data/chunks/<name>.jsonl`).
 The marker file doubles as per-project config (`name`, `rootDir`,
 `chunoWhiteList` — omitted = the union of all loaded language packs' extensions,
 e.g. `bas,bms,cbl,cob,cpy,cs,frm,gd,java,jcl,pl1,pli,prc,proc,tex,ts,vb`, with `java,ts` only as fallback —
-`tibedBatchSize`, default 32).
+`tibedBatchSize`, default 32; plus file selection: `excludeDirNames`/`sourceDirNames`
+(directory names, default: vendor/VCS/build names + `src`) and `excludePaths`/`sourcePaths`
+(project-relative path globs anchored at the project root, e.g. `sourcePaths: "target/generated-sources/**"`;
+`excludePaths` wins, and glob case handling follows the OS: case-insensitive on Windows,
+case-sensitive on Linux).
 **Remove:** delete the marker file or the directory → deregistered on next poll,
 index data wiped.
 

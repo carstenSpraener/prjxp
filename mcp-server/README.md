@@ -391,6 +391,8 @@ jsonlFile: px-chunks.jsonl
 chunoWhiteList: java,ts   # default: all extensions supported by the loaded packs (e.g. bas,cls,cs,frm,gd,java,tex,ts,vb)
 excludeDirNames: node_modules,.git
 sourceDirNames: src
+# excludePaths: BOLibrary/**/test/**,BODefinition/data/**   # explicit paths, veto applies everywhere
+# sourcePaths: target/generated-sources/**                 # explicit source paths, even below target/build
 tibedBatchSize: 32
 fulltext: false
 liveUpdate: true
@@ -404,6 +406,12 @@ liveUpdate: true
 # prompt: |
 #   Focus on the service layer.
 ```
+
+**Path globs** (`excludePaths`, `sourcePaths`) are project-relative, `/`-separated and anchored at
+the project root (`**` spans directories, so a submodule needs `**/target/...`). Matching follows
+the file system: case-insensitive on Windows, case-sensitive on Linux/macOS. `sourcePaths` only
+lifts the directory-name and build-artifact vetos; size/hidden/image/whitelist vetos still apply,
+and an explicit `excludePaths` match wins.
 
 ---
 

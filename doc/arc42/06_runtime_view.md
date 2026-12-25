@@ -19,7 +19,7 @@ sequenceDiagram
     Note over CN: language pack plugins loaded at startup<br/>(./language-packs, own class loaders)
     CN->>FS: walk project tree
     loop per file
-        CN->>CN: vetoes (build/size/hidden/image/whitelist)
+        CN->>CN: vetoes (excludeDirNames/excludePaths,<br/>target/build artifacts, size, hidden, image, whitelist;<br/>lifted by sourceDirNames/sourcePaths)
         CN->>CN: select chunker(s) via SPI + pack brokers, chunk (parallel)
     end
     CN->>FS: write px-chunks.jsonl (± encrypted)

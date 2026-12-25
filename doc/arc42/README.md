@@ -25,7 +25,7 @@ Dr. Peter Hruschka, Dr. Gernot Starke and contributors. See <https://arc42.org>.
 | 5 | Building Block View (static view: modules, components) | [05_building_block_view.md](05_building_block_view.md) |
 | 6 | Runtime View (scenarios: pipeline, MCP queries, hub import, …) | [06_runtime_view.md](06_runtime_view.md) |
 | 7 | Deployment View (Docker image, modes, volumes, local dev) | [07_deployment_view.md](07_deployment_view.md) |
-| 8 | Cross-cutting Concepts (PxChunk, JSONL, SPI, config, multi-project) | [08_cross_cutting_concepts.md](08_cross_cutting_concepts.md) |
+| 8 | Cross-cutting Concepts (PxChunk, JSONL, SPI, config, file selection, multi-project) | [08_cross_cutting_concepts.md](08_cross_cutting_concepts.md) |
 | 9 | Design Decisions (ADR-style) | [09_design_decisions.md](09_design_decisions.md) |
 | 10 | Quality Requirements and Scenarios | [10_quality_scenarios.md](10_quality_scenarios.md) |
 | 11 | Risks and Technical Debt | [11_risks_and_technical_debt.md](11_risks_and_technical_debt.md) |
